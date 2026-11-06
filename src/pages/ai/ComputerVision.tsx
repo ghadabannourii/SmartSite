@@ -1,0 +1,831 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  AlertTriangle, Ban, Camera, CheckCircle2, Eye, Flag, Layers, Loader2,
+  MapPin, RefreshCw, Shield, ShieldAlert, Upload, XCircle,
+} from 'lucide-react';
+import DashboardLayout from '@/components/dashboard/DashboardLayout';
+import { PageHeader } from '@/components/common/PageHeader';
+import { StatCard } from '@/components/common/StatCard';
+import { EmptyState } from '@/components/common/EmptyState';
+import { ConfirmDialog } from '@/components/common/ConfirmDialog';
+import { Field, FieldGrid, SelectInput, TextInput } from '@/components/common/FormFields';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { aiMockService, type DetectionReview } from '@/services/mock/ai.mock-service';
+import { projectsMockService } from '@/services/mock/projects.mock-service';
+import { useAuthStore } from '@/stores/auth-store';
+import type { CVAnalysis, CVDetection, IncidentSeverity, Project } from '@/types';
+import { cn } from '@/lib/utils';
+import { toast } from 'sonner';
+
+const ANALYSIS_TYPE_LABELS: Record<CVAnalysis['analysisType'], string> = {
+  ppe: 'Détection EPI', site_safety: 'Sécurité chantier', progress: 'Avancement', defect: 'Détection défauts',
+};
+
+const ANALYSIS_TYPE_COLORS: Record<CVAnalysis['analysisType'], string> = {
+  ppe: 'bg-red-500/10 text-red-400 border-red-500/20',
+  site_safety: 'bg-orange-500/10 text-orange-400 border-orange-500/20',
+  progress: 'bg-blue-500/10 text-blue-400 border-blue-500/20',
+  defect: 'bg-yellow-500/10 text-yellow-400 border-yellow-500/20',
+};
+
+const STATUS_META: Record<CVAnalysis['status'], { label: string; className: string }> = {
+  pending: { label: 'En attente', className: 'bg-muted/50 text-muted-foreground border-border' },
+  processing: { label: 'En cours', className: 'bg-blue-500/10 text-blue-400 border-blue-500/20' },
+  completed: { label: 'Terminée', className: 'bg-green-500/10 text-green-400 border-green-500/20' },
+  failed: { label: 'Échouée', className: 'bg-destructive/10 text-destructive border-destructive/20' },
+};
+
+const SEVERITY_LABELS: Record<IncidentSeverity, string> = {
+  low: 'Faible', medium: 'Moyenne', high: 'Élevée', critical: 'Critique',
+};
+
+const RISK_KEYWORDS = ['sans', 'absence', 'risque', 'non conforme', 'anomalie', 'fissure', 'délaminage', 'encombr', 'obstruct', 'défaut', 'danger', 'expos'];
+
+const THUMB_MAX_EDGE = 480;
+const THUMB_QUALITY = 0.65;
+
+const isRisky = (label: string) => RISK_KEYWORDS.some(keyword => label.toLowerCase().includes(keyword));
+const keyOf = (analysisId: string, index: number) => `${analysisId}#${index}`;
+
+/** Réduit l'image côté navigateur : seule la miniature est persistée, elle survit au rechargement. */
+async function downscaleToDataUrl(file: File): Promise<string> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new window.Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Fichier image illisible.'));
+      el.src = objectUrl;
+    });
+    const longest = Math.max(img.naturalWidth, img.naturalHeight);
+    if (longest === 0) throw new Error('Fichier image vide.');
+    const scale = Math.min(1, THUMB_MAX_EDGE / longest);
+    const width = Math.max(1, Math.round(img.naturalWidth * scale));
+    const height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas indisponible dans ce navigateur.');
+    ctx.drawImage(img, 0, 0, width, height);
+    return canvas.toDataURL('image/jpeg', THUMB_QUALITY);
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+const SCENE_HUES: Record<string, number> = {
+  'ppe-cran': 205, grue: 198, structure: 215, dalle: 222, maconnerie: 32, coffrage: 250,
+};
+
+/** Schéma de démonstration pour les analyses livrées sans fichier réel (`demo://…`). */
+function sceneDataUrl(sceneId: string): string {
+  const hue = SCENE_HUES[sceneId.replace('demo://scene/', '')] ?? 205;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 320">
+<rect width="480" height="320" fill="hsl(${hue},30%,14%)"/>
+<rect y="250" width="480" height="70" fill="hsl(${hue},16%,20%)"/>
+<rect x="34" y="118" width="150" height="132" fill="hsl(${hue},22%,28%)"/>
+<rect x="52" y="94" width="114" height="24" fill="hsl(${hue},24%,34%)"/>
+<rect x="208" y="152" width="122" height="98" fill="hsl(${hue},20%,25%)"/>
+<rect x="300" y="56" width="12" height="194" fill="hsl(${hue},14%,38%)"/>
+<rect x="250" y="56" width="128" height="10" fill="hsl(${hue},14%,38%)"/>
+<g fill="hsl(${(hue + 24) % 360},55%,52%)" opacity="0.55">
+<rect x="80" y="198" width="15" height="42"/><rect x="148" y="190" width="15" height="50"/><rect x="268" y="204" width="15" height="36"/>
+</g></svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+const resolveImageSrc = (imageUrl: string) => (imageUrl.startsWith('demo://') ? sceneDataUrl(imageUrl) : imageUrl);
+
+function SafetyScoreBadge({ score }: { score: number }) {
+  const color = score >= 80 ? 'text-green-400 bg-green-500/10 border-green-500/20' : score >= 60 ? 'text-yellow-400 bg-yellow-500/10 border-yellow-500/20' : 'text-destructive bg-destructive/10 border-destructive/20';
+  return (
+    <div className={cn('flex items-center gap-1.5 px-2 py-1 rounded-lg border text-xs font-bold', color)}>
+      <Shield className="w-3 h-3" />
+      Score: {score}/100
+    </div>
+  );
+}
+
+function ReviewBadge({ status }: { status: DetectionReview['status'] }) {
+  return (
+    <span className={cn(
+      'text-[10px] px-2 py-0.5 rounded-full border whitespace-nowrap',
+      status === 'accepted' ? 'bg-green-500/10 text-green-400 border-green-500/20' : 'bg-muted/50 text-muted-foreground border-border',
+    )}>
+      {status === 'accepted' ? 'Acceptée' : 'Refusée'}
+    </span>
+  );
+}
+
+function BboxOverlay({ detections, reviewOf, activeIndex }: {
+  detections: CVDetection[];
+  reviewOf: (index: number) => DetectionReview | undefined;
+  activeIndex: number | null;
+}) {
+  return (
+    <>
+      {detections.map((det, index) => {
+        if (!det.bbox) return null;
+        const review = reviewOf(index);
+        const accepted = review?.status === 'accepted';
+        const border = review?.status === 'rejected'
+          ? 'border-muted-foreground/70'
+          : accepted
+            ? isRisky(det.label) ? 'border-red-400' : 'border-green-400'
+            : 'border-yellow-400/90';
+        const chip = review?.status === 'rejected'
+          ? 'bg-muted-foreground text-background'
+          : accepted
+            ? isRisky(det.label) ? 'bg-red-400 text-background' : 'bg-green-400 text-background'
+            : 'bg-yellow-400 text-background';
+        return (
+          <div
+            key={index}
+            className={cn('absolute border-2 rounded-sm transition-shadow', border, activeIndex === index && 'ring-2 ring-primary shadow-[0_0_18px_rgba(0,0,0,0.55)]')}
+            style={{ left: `${det.bbox[0]}%`, top: `${det.bbox[1]}%`, width: `${det.bbox[2]}%`, height: `${det.bbox[3]}%` }}
+          >
+            <span className={cn('absolute -top-[15px] left-0 max-w-[180px] truncate rounded-sm px-1 text-[9px] font-semibold leading-[15px]', chip)}>
+              {det.label}
+            </span>
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+interface AnalysisCardProps {
+  analysis: CVAnalysis;
+  projectName: string;
+  reviewedCount: number;
+  incidentCount: number;
+  reanalyzing: boolean;
+  onOpen: () => void;
+  onReanalyze: () => void;
+}
+
+function AnalysisCard({ analysis, projectName, reviewedCount, incidentCount, reanalyzing, onOpen, onReanalyze }: AnalysisCardProps) {
+  const [imgError, setImgError] = useState(false);
+  const src = useMemo(() => resolveImageSrc(analysis.imageUrl), [analysis.imageUrl]);
+  const pending = analysis.detections.length - reviewedCount;
+
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={onOpen}
+      onKeyDown={e => { if (e.key === 'Enter') onOpen(); }}
+      className="glass-card overflow-hidden hover:shadow-lg transition-all cursor-pointer"
+    >
+      <div className="relative h-40 bg-muted/20 overflow-hidden">
+        {!imgError ? (
+          <img
+            src={src}
+            alt={analysis.imageName}
+            className="w-full h-full object-cover"
+            onError={() => setImgError(true)}
+          />
+        ) : (
+          <div className="w-full h-full flex items-center justify-center">
+            <Camera className="w-10 h-10 text-muted-foreground/30" />
+          </div>
+        )}
+        <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent" />
+        <div className="absolute top-2 left-3">
+          <span className={cn('text-[10px] px-1.5 py-0.5 rounded-full border', STATUS_META[analysis.status].className)}>
+            {STATUS_META[analysis.status].label}
+          </span>
+        </div>
+        <div className="absolute bottom-2 left-3 right-3 flex items-end justify-between gap-2">
+          <span className={cn('text-[10px] px-1.5 py-0.5 rounded-full border truncate max-w-[55%]', ANALYSIS_TYPE_COLORS[analysis.analysisType])}>
+            {ANALYSIS_TYPE_LABELS[analysis.analysisType]}
+          </span>
+          {analysis.status === 'completed' && <SafetyScoreBadge score={analysis.safetyScore} />}
+        </div>
+      </div>
+
+      <div className="p-4">
+        <p className="text-xs font-medium truncate mb-1">{analysis.imageName}</p>
+        <p className="text-[10px] text-muted-foreground truncate mb-2">{projectName}</p>
+
+        {analysis.status === 'completed' ? (
+          <>
+            <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide mb-2">
+              Détections ({analysis.detections.length})
+            </p>
+            <div className="space-y-1.5">
+              {analysis.detections.slice(0, 4).map((det, i) => (
+                <div key={i} className="flex items-center gap-2">
+                  <div className={cn('w-1.5 h-1.5 rounded-full flex-shrink-0', det.confidence > 0.85 ? 'bg-green-400' : det.confidence > 0.70 ? 'bg-yellow-400' : 'bg-muted-foreground')} />
+                  <span className="text-xs text-muted-foreground flex-1 truncate">{det.label}</span>
+                  <span className="text-[10px] font-mono text-muted-foreground">{Math.round(det.confidence * 100)}%</span>
+                </div>
+              ))}
+              {analysis.detections.length > 4 && (
+                <p className="text-[10px] text-muted-foreground">+ {analysis.detections.length - 4} autre(s) détection(s)</p>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 mt-3 border-t border-border pt-2">
+              <span className={cn('text-[10px] px-2 py-0.5 rounded-full border', pending === 0 ? 'bg-green-500/10 text-green-400 border-green-500/20' : 'bg-yellow-500/10 text-yellow-400 border-yellow-500/20')}>
+                {pending === 0 ? `${reviewedCount}/${analysis.detections.length} validée(s)` : `${pending} à valider`}
+              </span>
+              {incidentCount > 0 && (
+                <span className="text-[10px] px-2 py-0.5 rounded-full border bg-destructive/10 text-destructive border-destructive/20">
+                  {incidentCount} incident(s)
+                </span>
+              )}
+            </div>
+            {analysis.notes && (
+              <p className="text-[10px] text-muted-foreground mt-2 italic">{analysis.notes}</p>
+            )}
+          </>
+        ) : analysis.status === 'processing' ? (
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            Analyse en cours...
+          </div>
+        ) : (
+          <div className="space-y-2">
+            <div className="flex items-center gap-2 text-xs text-destructive">
+              <AlertTriangle className="w-3.5 h-3.5" /> Analyse échouée
+            </div>
+            {analysis.notes && <p className="text-[10px] text-muted-foreground italic">{analysis.notes}</p>}
+            <button
+              onClick={e => { e.stopPropagation(); onReanalyze(); }}
+              disabled={reanalyzing}
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-border text-[11px] hover:border-primary/40 hover:bg-primary/5 disabled:opacity-60 transition-colors"
+            >
+              {reanalyzing ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
+              Relancer l'analyse
+            </button>
+          </div>
+        )}
+
+        <div className="mt-2 text-[10px] text-muted-foreground">
+          {new Date(analysis.uploadedAt).toLocaleDateString('fr-FR')}
+          {analysis.analyzedAt && ` · Analysé en ${Math.round((new Date(analysis.analyzedAt).getTime() - new Date(analysis.uploadedAt).getTime()) / 1000)}s`}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function ComputerVision() {
+  const { user } = useAuthStore();
+  const navigate = useNavigate();
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const [analyses, setAnalyses] = useState<CVAnalysis[]>([]);
+  const [reviews, setReviews] = useState<DetectionReview[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [uploading, setUploading] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [reanalyzingId, setReanalyzingId] = useState<string | null>(null);
+
+  const [analysisType, setAnalysisType] = useState<CVAnalysis['analysisType']>('ppe');
+  const [uploadProjectId, setUploadProjectId] = useState('');
+  const [typeFilter, setTypeFilter] = useState<'all' | CVAnalysis['analysisType']>('all');
+  const [projectFilter, setProjectFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [hoverIndex, setHoverIndex] = useState<number | null>(null);
+  const [incidentIndex, setIncidentIndex] = useState<number | null>(null);
+  const [incidentForm, setIncidentForm] = useState<{ severity: IncidentSeverity; location: string; projectId: string }>({ severity: 'high', location: '', projectId: '' });
+  const [confirmOpen, setConfirmOpen] = useState(false);
+
+  const load = useCallback(async () => {
+    const [analysesData, reviewsData, projectsData] = await Promise.all([
+      aiMockService.listAnalyses(),
+      aiMockService.listDetectionReviews(),
+      projectsMockService.getAll(),
+    ]);
+    setAnalyses(analysesData);
+    setReviews(reviewsData);
+    setProjects(projectsData);
+  }, []);
+
+  useEffect(() => {
+    const bootstrap = async () => {
+      setLoading(true);
+      await load();
+      setLoading(false);
+    };
+    bootstrap();
+  }, [load]);
+
+  useEffect(() => {
+    if (!uploadProjectId && projects.length > 0) setUploadProjectId(projects[0].id);
+  }, [projects, uploadProjectId]);
+
+  const reviewIndex = useMemo(() => new Map(reviews.map(r => [keyOf(r.analysisId, r.detectionIndex), r])), [reviews]);
+  const projectById = useMemo(() => new Map(projects.map(p => [p.id, p])), [projects]);
+  const projectName = useCallback((id?: string) => (id ? projectById.get(id)?.name ?? 'Projet supprimé' : 'Sans projet'), [projectById]);
+
+  const scopedAnalyses = useMemo(
+    () => analyses.filter(a => (!projectFilter || a.projectId === projectFilter) && (!statusFilter || a.status === statusFilter)),
+    [analyses, projectFilter, statusFilter],
+  );
+
+  const visibleAnalyses = useMemo(
+    () => scopedAnalyses.filter(a => typeFilter === 'all' || a.analysisType === typeFilter),
+    [scopedAnalyses, typeFilter],
+  );
+
+  const scopedReviews = useMemo(() => {
+    const ids = new Set(visibleAnalyses.map(a => a.id));
+    return reviews.filter(r => ids.has(r.analysisId));
+  }, [reviews, visibleAnalyses]);
+
+  const completedAnalyses = useMemo(() => visibleAnalyses.filter(a => a.status === 'completed'), [visibleAnalyses]);
+  const avgScore = completedAnalyses.length
+    ? Math.round(completedAnalyses.reduce((s, a) => s + a.safetyScore, 0) / completedAnalyses.length)
+    : 0;
+  const lowScoreCount = completedAnalyses.filter(a => a.safetyScore < 70).length;
+  const totalDetections = completedAnalyses.reduce((s, a) => s + a.detections.length, 0);
+  const acceptedCount = scopedReviews.filter(r => r.status === 'accepted').length;
+  const rejectedCount = scopedReviews.filter(r => r.status === 'rejected').length;
+  const pendingCount = Math.max(0, totalDetections - scopedReviews.length);
+  const incidentCount = scopedReviews.filter(r => r.incidentReference).length;
+
+  const openAnalysis = useMemo(() => analyses.find(a => a.id === openId) ?? null, [analyses, openId]);
+
+  const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !user) return;
+    setUploading(true);
+    try {
+      const imageUrl = await downscaleToDataUrl(file);
+      const result = await aiMockService.analyzeImage({
+        imageUrl,
+        imageName: file.name,
+        analysisType,
+        projectId: uploadProjectId || undefined,
+        uploadedById: user.id,
+      });
+      if (result.status === 'completed') {
+        toast.success(`Analyse terminée · ${result.detections.length} détection(s) à valider`);
+      } else {
+        toast.error('Analyse échouée : relancez-la depuis la carte.');
+      }
+      await load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Erreur lors de l\'analyse');
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleReanalyze = async (analysisId: string) => {
+    setReanalyzingId(analysisId);
+    try {
+      const updated = await aiMockService.reanalyze(analysisId);
+      if (updated) toast.success('Analyse relancée · résultat simulé');
+      else toast.error('Analyse introuvable');
+      await load();
+    } catch {
+      toast.error('La relance a échoué');
+    } finally {
+      setReanalyzingId(null);
+    }
+  };
+
+  const handleReview = async (analysis: CVAnalysis, index: number, detection: CVDetection, status: DetectionReview['status']) => {
+    if (!user) return;
+    setBusy(true);
+    try {
+      await aiMockService.setDetectionReview({
+        analysisId: analysis.id,
+        detectionIndex: index,
+        label: detection.label,
+        status,
+        reviewedById: user.id,
+      });
+      setReviews(await aiMockService.listDetectionReviews());
+      toast.success(status === 'accepted' ? `« ${detection.label} » acceptée` : `« ${detection.label} » refusée`);
+    } catch {
+      toast.error('La revue n\'a pas pu être enregistrée');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openIncidentForm = (index: number) => {
+    const projectId = openAnalysis?.projectId ?? uploadProjectId ?? projects[0]?.id ?? '';
+    const project = projectById.get(projectId);
+    setIncidentForm({ severity: 'high', location: project?.address || 'Zone du chantier', projectId });
+    setIncidentIndex(index);
+  };
+
+  const changeIncidentProject = (projectId: string) => {
+    const project = projectById.get(projectId);
+    setIncidentForm(prev => ({ ...prev, projectId, location: project?.address ?? prev.location }));
+  };
+
+  const submitIncident = () => {
+    if (!incidentForm.projectId) {
+      toast.error('Sélectionnez un projet pour rattacher l\'incident.');
+      return;
+    }
+    if (!incidentForm.location.trim()) {
+      toast.error('Précisez la localisation sur le chantier.');
+      return;
+    }
+    setConfirmOpen(true);
+  };
+
+  const createIncident = async () => {
+    if (!openAnalysis || incidentIndex === null || !user) return;
+    const detection = openAnalysis.detections[incidentIndex];
+    setBusy(true);
+    try {
+      const { reference } = await aiMockService.createIncidentFromDetection({
+        analysisId: openAnalysis.id,
+        detectionIndex: incidentIndex,
+        label: detection.label,
+        projectId: incidentForm.projectId,
+        location: incidentForm.location.trim(),
+        reportedById: user.id,
+        severity: incidentForm.severity,
+        confidence: detection.confidence,
+      });
+      setReviews(await aiMockService.listDetectionReviews());
+      setIncidentIndex(null);
+      toast.success(`Incident ${reference} déclaré`, {
+        action: { label: 'Ouvrir les incidents', onClick: () => navigate('/incidents') },
+      });
+    } catch {
+      toast.error('Création de l\'incident impossible');
+    } finally {
+      setBusy(false);
+      setConfirmOpen(false);
+    }
+  };
+
+  const resetFilters = () => {
+    setTypeFilter('all');
+    setProjectFilter('');
+    setStatusFilter('');
+  };
+
+  const filtersActive = typeFilter !== 'all' || projectFilter !== '' || statusFilter !== '';
+  const reviewerName = user ? `${user.firstName} ${user.lastName}` : 'Utilisateur';
+
+  return (
+    <DashboardLayout>
+      <PageHeader
+        title="Vision par Ordinateur"
+        subtitle="Analyse automatique des images de chantier et validation humaine des détections"
+        icon={<Eye className="w-5 h-5" />}
+        actions={
+          <div className="flex items-center gap-2">
+            <select
+              value={uploadProjectId}
+              onChange={e => setUploadProjectId(e.target.value)}
+              className="h-9 px-3 rounded-xl bg-muted/40 border border-border text-sm focus:outline-none"
+            >
+              {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+            <select
+              value={analysisType}
+              onChange={e => setAnalysisType(e.target.value as CVAnalysis['analysisType'])}
+              className="h-9 px-3 rounded-xl bg-muted/40 border border-border text-sm focus:outline-none"
+            >
+              {Object.entries(ANALYSIS_TYPE_LABELS).map(([v, l]) => (
+                <option key={v} value={v}>{l}</option>
+              ))}
+            </select>
+            <input ref={fileInputRef} type="file" accept="image/*" onChange={handleUpload} className="hidden" />
+            <button
+              onClick={() => fileInputRef.current?.click()}
+              disabled={uploading || projects.length === 0}
+              className="flex items-center gap-2 px-4 py-2 rounded-xl bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 disabled:opacity-60"
+            >
+              {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+              {uploading ? 'Analyse...' : 'Analyser image'}
+            </button>
+          </div>
+        }
+      />
+
+      <div className="flex items-center gap-3 p-3 mb-5 rounded-xl bg-yellow-500/5 border border-yellow-500/20">
+        <AlertTriangle className="w-4 h-4 text-yellow-400 flex-shrink-0" />
+        <p className="text-xs text-muted-foreground">
+          <strong className="text-yellow-400">Mode démonstration</strong> — Les détections sont simulées par le moteur de démonstration :
+          elles ne sont pas déduites des pixels de votre image. L'image est réduite en miniature puis stockée en local, elle reste donc visible
+          après rechargement. Chaque détection doit être acceptée ou refusée avant déclaration d'un incident.
+        </p>
+      </div>
+
+      <div className="grid grid-cols-2 lg:grid-cols-3 gap-4 mb-6">
+        <StatCard title="Images analysées" value={completedAnalyses.length} subtitle={`sur ${visibleAnalyses.length} analyse(s) filtrée(s)`} icon={<Camera className="w-5 h-5" />} color="primary" />
+        <StatCard title="Score sécurité moyen" value={completedAnalyses.length ? `${avgScore}/100` : '—'} subtitle="sur la sélection filtrée" icon={<Shield className="w-5 h-5" />} color={avgScore >= 80 ? 'primary' : avgScore >= 60 ? 'orange' : 'red'} />
+        <StatCard title="Alertes sécurité" value={lowScoreCount} subtitle="Score < 70" icon={<AlertTriangle className="w-5 h-5" />} color="red" />
+        <StatCard title="Détections à valider" value={pendingCount} subtitle={`${totalDetections} détection(s) au total`} icon={<Layers className="w-5 h-5" />} color="purple" />
+        <StatCard title="Avis humains" value={`${acceptedCount} / ${rejectedCount}`} subtitle="Acceptées / Refusées" icon={<CheckCircle2 className="w-5 h-5" />} color="cyan" />
+        <StatCard title="Incidents déclarés" value={incidentCount} subtitle="Depuis les détections validées" icon={<ShieldAlert className="w-5 h-5" />} color="orange" />
+      </div>
+
+      <div className="flex flex-wrap gap-2 mb-4">
+        <button
+          onClick={() => setTypeFilter('all')}
+          className={cn(
+            'px-3 py-1.5 rounded-xl text-xs border transition-colors',
+            typeFilter === 'all' ? 'bg-primary text-primary-foreground border-primary' : 'bg-muted/40 text-muted-foreground border-border hover:text-foreground',
+          )}
+        >
+          Toutes ({scopedAnalyses.length})
+        </button>
+        {(Object.entries(ANALYSIS_TYPE_LABELS) as [CVAnalysis['analysisType'], string][]).map(([value, label]) => {
+          const count = scopedAnalyses.filter(a => a.analysisType === value).length;
+          const selected = typeFilter === value;
+          return (
+            <button
+              key={value}
+              onClick={() => setTypeFilter(selected ? 'all' : value)}
+              className={cn(
+                'px-3 py-1.5 rounded-xl text-xs border transition-colors',
+                ANALYSIS_TYPE_COLORS[value],
+                selected ? 'ring-1 ring-primary/50 font-semibold' : 'opacity-80 hover:opacity-100',
+              )}
+            >
+              {label} ({count})
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 mb-5">
+        <select
+          value={projectFilter}
+          onChange={e => setProjectFilter(e.target.value)}
+          className="h-9 px-3 rounded-xl bg-muted/40 border border-border text-sm text-muted-foreground focus:outline-none"
+        >
+          <option value="">Tous les projets</option>
+          {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </select>
+        <select
+          value={statusFilter}
+          onChange={e => setStatusFilter(e.target.value)}
+          className="h-9 px-3 rounded-xl bg-muted/40 border border-border text-sm text-muted-foreground focus:outline-none"
+        >
+          <option value="">Tous les statuts</option>
+          {Object.entries(STATUS_META).map(([value, meta]) => <option key={value} value={value}>{meta.label}</option>)}
+        </select>
+        <span className="text-xs text-muted-foreground">{visibleAnalyses.length} analyse(s) affichée(s)</span>
+        {filtersActive && (
+          <button onClick={resetFilters} className="text-xs text-muted-foreground hover:text-foreground underline underline-offset-2">
+            Réinitialiser
+          </button>
+        )}
+      </div>
+
+      {loading ? (
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {Array.from({ length: 4 }).map((_, i) => <div key={i} className="glass-card h-72 animate-pulse" />)}
+        </div>
+      ) : analyses.length === 0 ? (
+        <EmptyState
+          icon={<Camera className="w-8 h-8" />}
+          title="Aucune analyse disponible"
+          description="Importez une image de chantier pour démarrer l'analyse automatique."
+          action={<button onClick={() => fileInputRef.current?.click()} className="px-4 py-2 rounded-xl bg-primary text-primary-foreground text-sm">Analyser une image</button>}
+        />
+      ) : visibleAnalyses.length === 0 ? (
+        <EmptyState
+          icon={<Layers className="w-8 h-8" />}
+          title="Aucun résultat pour ces filtres"
+          description="Ajustez le type d'analyse, le projet ou le statut pour retrouver des images."
+          action={<button onClick={resetFilters} className="px-4 py-2 rounded-xl border border-border text-sm hover:bg-muted/50">Réinitialiser les filtres</button>}
+        />
+      ) : (
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {visibleAnalyses.map(analysis => {
+            const analysisReviews = reviews.filter(r => r.analysisId === analysis.id);
+            return (
+              <AnalysisCard
+                key={analysis.id}
+                analysis={analysis}
+                projectName={projectName(analysis.projectId)}
+                reviewedCount={analysis.detections.filter((_, i) => analysisReviews.some(r => r.detectionIndex === i)).length}
+                incidentCount={analysisReviews.filter(r => r.incidentReference).length}
+                reanalyzing={reanalyzingId === analysis.id}
+                onOpen={() => { setOpenId(analysis.id); setIncidentIndex(null); setHoverIndex(null); }}
+                onReanalyze={() => handleReanalyze(analysis.id)}
+              />
+            );
+          })}
+        </div>
+      )}
+
+      <Dialog open={openId !== null} onOpenChange={open => { if (!open) { setOpenId(null); setIncidentIndex(null); } }}>
+        {openAnalysis && (
+          <DialogContent className="max-w-4xl gap-0 p-0 overflow-hidden">
+            <div className="flex items-start justify-between gap-3 p-5 pb-4 border-b border-border pr-14">
+              <div className="min-w-0">
+                <DialogTitle className="truncate text-base">{openAnalysis.imageName}</DialogTitle>
+                <DialogDescription className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+                  <span className={cn('px-1.5 py-0.5 rounded-full border', ANALYSIS_TYPE_COLORS[openAnalysis.analysisType])}>
+                    {ANALYSIS_TYPE_LABELS[openAnalysis.analysisType]}
+                  </span>
+                  <span className={cn('px-1.5 py-0.5 rounded-full border', STATUS_META[openAnalysis.status].className)}>
+                    {STATUS_META[openAnalysis.status].label}
+                  </span>
+                  <span>{projectName(openAnalysis.projectId)}</span>
+                  <span>{new Date(openAnalysis.uploadedAt).toLocaleString('fr-FR')}</span>
+                </DialogDescription>
+              </div>
+              {openAnalysis.status === 'completed' && <SafetyScoreBadge score={openAnalysis.safetyScore} />}
+            </div>
+
+            <div className="p-5 pt-4 max-h-[70vh] overflow-y-auto space-y-4">
+              {openAnalysis.status === 'failed' ? (
+                <div className="space-y-3 rounded-xl border border-destructive/20 bg-destructive/5 p-4">
+                  <p className="text-xs text-destructive flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4" /> {openAnalysis.notes ?? 'Analyse échouée.'}
+                  </p>
+                  <button
+                    onClick={() => handleReanalyze(openAnalysis.id)}
+                    disabled={reanalyzingId === openAnalysis.id}
+                    className="flex items-center gap-2 px-3 py-2 rounded-xl bg-primary text-primary-foreground text-xs font-medium hover:bg-primary/90 disabled:opacity-60"
+                  >
+                    {reanalyzingId === openAnalysis.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                    Relancer l'analyse
+                  </button>
+                </div>
+              ) : openAnalysis.status === 'processing' ? (
+                <p className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" /> Analyse en file d'attente — les détections apparaîtront ici.
+                </p>
+              ) : (
+                <>
+                  <div className="grid lg:grid-cols-2 gap-4">
+                    <div className="relative rounded-xl overflow-hidden border border-border bg-muted/20">
+                      <img src={resolveImageSrc(openAnalysis.imageUrl)} alt={openAnalysis.imageName} className="w-full block" />
+                      <BboxOverlay detections={openAnalysis.detections} activeIndex={hoverIndex} reviewOf={index => reviewIndex.get(keyOf(openAnalysis.id, index))} />
+                    </div>
+                    <div className="space-y-2">
+                      <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                        Validation humaine ({openAnalysis.detections.length} détection(s))
+                      </p>
+                      {openAnalysis.detections.length === 0 ? (
+                        <p className="text-xs text-muted-foreground">Aucune détection renvoyée par le moteur de démonstration.</p>
+                      ) : openAnalysis.detections.map((det, index) => {
+                        const review = reviewIndex.get(keyOf(openAnalysis.id, index));
+                        return (
+                          <div
+                            key={index}
+                            onMouseEnter={() => setHoverIndex(index)}
+                            onMouseLeave={() => setHoverIndex(null)}
+                            className={cn('rounded-xl border p-3 space-y-2 transition-colors', det.bbox ? 'cursor-pointer' : '', hoverIndex === index ? 'border-primary/40 bg-primary/5' : 'border-border')}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="text-xs font-medium flex items-center gap-1.5">
+                                  {det.label}
+                                  {isRisky(det.label) && <ShieldAlert className="w-3 h-3 text-destructive flex-shrink-0" />}
+                                </p>
+                                <p className="text-[10px] text-muted-foreground mt-0.5">
+                                  Confiance {Math.round(det.confidence * 100)} % · {det.bbox ? `zone localisée (${det.bbox[0]}, ${det.bbox[1]})` : 'zone non localisée'}
+                                </p>
+                              </div>
+                              {review
+                                ? <ReviewBadge status={review.status} />
+                                : <span className="text-[10px] px-2 py-0.5 rounded-full border whitespace-nowrap bg-yellow-500/10 text-yellow-400 border-yellow-500/20">À valider</span>}
+                            </div>
+                            {review && (
+                              <p className="text-[10px] text-muted-foreground">
+                                Revu par {review.reviewedById === user?.id ? reviewerName : review.reviewedById} le {new Date(review.reviewedAt).toLocaleDateString('fr-FR')}
+                                {review.incidentReference && ` · incident ${review.incidentReference}`}
+                              </p>
+                            )}
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                onClick={() => handleReview(openAnalysis, index, det, 'accepted')}
+                                disabled={busy}
+                                className={cn(
+                                  'flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] transition-colors disabled:opacity-60',
+                                  review?.status === 'accepted' ? 'bg-green-500/15 text-green-400 border-green-500/30' : 'border-border hover:border-green-500/40 hover:bg-green-500/5',
+                                )}
+                              >
+                                <CheckCircle2 className="w-3 h-3" /> Accepter
+                              </button>
+                              <button
+                                onClick={() => handleReview(openAnalysis, index, det, 'rejected')}
+                                disabled={busy}
+                                className={cn(
+                                  'flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] transition-colors disabled:opacity-60',
+                                  review?.status === 'rejected' ? 'bg-muted/60 text-muted-foreground border-border' : 'border-border hover:border-muted-foreground/50 hover:bg-muted/30',
+                                )}
+                              >
+                                <Ban className="w-3 h-3" /> Refuser
+                              </button>
+                              {review?.status === 'accepted' && isRisky(det.label) && !review.incidentReference && (
+                                <button
+                                  onClick={() => openIncidentForm(index)}
+                                  className={cn(
+                                    'flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] transition-colors',
+                                    incidentIndex === index ? 'bg-destructive/15 text-destructive border-destructive/30' : 'border-destructive/30 text-destructive hover:bg-destructive/10',
+                                  )}
+                                >
+                                  <Flag className="w-3 h-3" /> Déclarer un incident
+                                </button>
+                              )}
+                              {review?.incidentReference && (
+                                <button
+                                  onClick={() => navigate('/incidents')}
+                                  className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-border text-[11px] text-muted-foreground hover:text-foreground hover:border-primary/40 transition-colors"
+                                >
+                                  <XCircle className="w-3 h-3" /> {review.incidentReference}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {incidentIndex !== null && openAnalysis.detections[incidentIndex] && (
+                    <div className="rounded-xl border border-destructive/20 bg-destructive/5 p-4 space-y-3">
+                      <p className="text-xs font-semibold">
+                        Déclarer un incident — « {openAnalysis.detections[incidentIndex].label} »
+                      </p>
+                      <FieldGrid cols={2}>
+                        <Field label="Projet" required>
+                          <SelectInput
+                            value={incidentForm.projectId}
+                            options={projects.map(p => ({ value: p.id, label: p.name }))}
+                            onChange={e => changeIncidentProject(e.target.value)}
+                          />
+                        </Field>
+                        <Field label="Gravité" required>
+                          <SelectInput
+                            value={incidentForm.severity}
+                            options={(Object.keys(SEVERITY_LABELS) as IncidentSeverity[]).map(s => ({ value: s, label: SEVERITY_LABELS[s] }))}
+                            onChange={e => setIncidentForm(prev => ({ ...prev, severity: e.target.value as IncidentSeverity }))}
+                          />
+                        </Field>
+                      </FieldGrid>
+                      <Field label="Localisation" required hint="Pré-remplie depuis l'adresse du projet, modifiable si la zone est plus précise.">
+                        <div className="relative">
+                          <MapPin className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
+                          <TextInput
+                            value={incidentForm.location}
+                            onChange={e => setIncidentForm(prev => ({ ...prev, location: e.target.value }))}
+                            className="pl-9"
+                          />
+                        </div>
+                      </Field>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          onClick={submitIncident}
+                          disabled={busy}
+                          className="flex items-center gap-2 px-3 py-2 rounded-xl bg-destructive text-destructive-foreground text-xs font-medium hover:bg-destructive/90 disabled:opacity-60"
+                        >
+                          {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Flag className="w-3.5 h-3.5" />}
+                          Créer la fiche incident
+                        </button>
+                        <button
+                          onClick={() => setIncidentIndex(null)}
+                          className="px-3 py-2 rounded-xl border border-border text-xs text-muted-foreground hover:bg-muted/50"
+                        >
+                          Annuler
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {openAnalysis.notes && openAnalysis.status === 'completed' && (
+                <p className="text-[10px] text-muted-foreground italic border-t border-border pt-3">{openAnalysis.notes}</p>
+              )}
+            </div>
+          </DialogContent>
+        )}
+      </Dialog>
+
+      <ConfirmDialog
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        variant="destructive"
+        title="Déclarer un incident depuis cette détection ?"
+        description={
+          <>
+            Une fiche incident réelle sera créée dans le jeu de démonstration : gravité{' '}
+            <strong>{SEVERITY_LABELS[incidentForm.severity]}</strong>, localisation <strong>{incidentForm.location || '—'}</strong>, projet{' '}
+            <strong>{projectName(incidentForm.projectId)}</strong>. Vous pourrez ensuite la compléter depuis l'écran Incidents.
+          </>
+        }
+        confirmLabel="Créer l'incident"
+        cancelLabel="Annuler"
+        onConfirm={createIncident}
+      />
+    </DashboardLayout>
+  );
+}

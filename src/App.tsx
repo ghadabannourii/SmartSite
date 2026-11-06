@@ -1,78 +1,205 @@
-import { Toaster } from "@/components/ui/toaster";
-import { Toaster as Sonner } from "@/components/ui/sonner";
-import { TooltipProvider } from "@/components/ui/tooltip";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
-import { useAuthStore } from "@/stores/auth-store";
-import Index from "./pages/Index";
-import Login from "./pages/Login";
-import Register from "./pages/Register";
-import Dashboard from "./pages/Dashboard";
-import Sites from "./pages/Sites";
-import AIInsights from "./pages/AIInsights";
-import Projects from "./pages/Projects";
-import Teams from "./pages/Teams";
-import Safety from "./pages/Safety";
-import Materials from "./pages/Materials";
-import Planning from "./pages/Planning";
-import Reports from "./pages/Reports";
-import Finance from "./pages/Finance";
-import Alerts from "./pages/Alerts";
-import Incidents from "./pages/Incidents";
-import Settings from "./pages/Settings";
-import SubcontractorPortal from "./pages/portal/SubcontractorPortal";
-import ClientPortal from "./pages/portal/ClientPortal";
-import NotFound from "./pages/NotFound";
+import { Suspense, lazy } from 'react';
+import { Toaster } from '@/components/ui/toaster';
+import { Toaster as Sonner } from '@/components/ui/sonner';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { useAuthStore } from '@/stores/auth-store';
+import { usePermissionsStore, effectivePermissions } from '@/stores/permissions-store';
+import type { Permission, UserRole } from '@/types';
+import { PageSkeleton } from '@/components/common/LoadingSkeleton';
 
-const queryClient = new QueryClient();
+// ─── Lazy page imports ─────────────────────────────────────────
+// Public
+const Index = lazy(() => import('./pages/Index'));
+const Login = lazy(() => import('./pages/Login'));
+const Register = lazy(() => import('./pages/Register'));
+const NotFound = lazy(() => import('./pages/NotFound'));
+const Unauthorized = lazy(() => import('./pages/Unauthorized'));
 
-function ProtectedRoute({ children }: { children: React.ReactNode }) {
-  const { isAuthenticated } = useAuthStore();
-  if (!isAuthenticated) return <Navigate to="/login" replace />;
+// Dashboard
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+
+// Management
+const Projects = lazy(() => import('./pages/projects/Projects'));
+const ProjectDetail = lazy(() => import('./pages/projects/ProjectDetail'));
+const ProjectForm = lazy(() => import('./pages/projects/ProjectForm'));
+const Employees = lazy(() => import('./pages/employees/Employees'));
+const Clients = lazy(() => import('./pages/clients/Clients'));
+const ClientDetail = lazy(() => import('./pages/clients/ClientDetail'));
+const Suppliers = lazy(() => import('./pages/suppliers/Suppliers'));
+const SupplierDetail = lazy(() => import('./pages/suppliers/SupplierDetail'));
+
+// Materials
+const Materials = lazy(() => import('./pages/materials/MaterialsEnhanced'));
+const Procurement = lazy(() => import('./pages/procurement/Procurement'));
+const Planning = lazy(() => import('./pages/planning/Planning'));
+const Progress = lazy(() => import('./pages/progress/Progress'));
+const Incidents = lazy(() => import('./pages/incidents/Incidents'));
+const IncidentDetail = lazy(() => import('./pages/incidents/IncidentDetail'));
+
+// Intelligence
+const AICopilot = lazy(() => import('./pages/ai/AICopilot'));
+const AIPredictions = lazy(() => import('./pages/ai/AIPredictions'));
+const RAG = lazy(() => import('./pages/ai/RAG'));
+const ComputerVision = lazy(() => import('./pages/ai/ComputerVision'));
+const ToolCalling = lazy(() => import('./pages/ai/ToolCalling'));
+const Reports = lazy(() => import('./pages/reports/Reports'));
+
+// Administration
+const Users = lazy(() => import('./pages/users/Users'));
+const Permissions = lazy(() => import('./pages/admin/Permissions'));
+const Notifications = lazy(() => import('./pages/notifications/Notifications'));
+const AuditLogs = lazy(() => import('./pages/audit/AuditLogs'));
+const Settings = lazy(() => import('./pages/settings/Settings'));
+
+// Client Portal
+const ClientPortal = lazy(() => import('./pages/portal/ClientPortal'));
+
+// ─── Query Client ───────────────────────────────────────────────
+const queryClient = new QueryClient({
+  defaultOptions: { queries: { retry: 1, staleTime: 30000 } },
+});
+
+// ─── Guards ────────────────────────────────────────────────────
+/** The client portal is a sealed space: no internal screen is reachable from it. */
+const CLIENT_ZONES = ['/client', '/notifications', '/settings'];
+
+function ProtectedRoute({
+  children,
+  permission,
+  mode = 'all',
+  allowedRoles,
+}: {
+  children: React.ReactNode;
+  /** Capability required to open the screen, read from the live matrix. */
+  permission?: Permission | Permission[];
+  mode?: 'all' | 'any';
+  allowedRoles?: UserRole[];
+}) {
+  const { isAuthenticated, user } = useAuthStore();
+  const matrix = usePermissionsStore(s => s.matrix);
+  const overrides = usePermissionsStore(s => s.overrides);
+  const location = useLocation();
+
+  if (!isAuthenticated || !user) return <Navigate to="/login" replace />;
+
+  if (user.role === 'CLIENT' && !CLIENT_ZONES.some(zone => location.pathname.startsWith(zone))) {
+    return <Navigate to="/unauthorized" replace />;
+  }
+
+  if (allowedRoles && !allowedRoles.includes(user.role)) {
+    return <Navigate to="/unauthorized" replace />;
+  }
+
+  if (permission) {
+    const held = effectivePermissions({ matrix, overrides }, user.role, user.id);
+    const required = Array.isArray(permission) ? permission : [permission];
+    const granted = mode === 'any'
+      ? required.some(p => held.includes(p))
+      : required.every(p => held.includes(p));
+    if (!granted) return <Navigate to="/unauthorized" replace />;
+  }
+
   return <>{children}</>;
 }
+
+function PublicRoute({ children }: { children: React.ReactNode }) {
+  const { isAuthenticated, user } = useAuthStore();
+  if (isAuthenticated && user) {
+    const redirects: Record<UserRole, string> = {
+      SUPER_ADMIN: '/dashboard',
+      DIRECTOR: '/dashboard',
+      PROJECT_MANAGER: '/dashboard',
+      SITE_MANAGER: '/dashboard',
+      PROCUREMENT_MANAGER: '/procurement',
+      QHSE_MANAGER: '/incidents',
+      CLIENT: '/client/overview',
+    };
+    return <Navigate to={redirects[user.role] ?? '/dashboard'} replace />;
+  }
+  return <>{children}</>;
+}
+
+// ─── Fallback ──────────────────────────────────────────────────
+function SuspenseFallback() {
+  return (
+    <div className="min-h-screen bg-background p-6">
+      <PageSkeleton />
+    </div>
+  );
+}
+
+// ─── App ───────────────────────────────────────────────────────
+const NON_CLIENT_ROLES: UserRole[] = ['SUPER_ADMIN', 'DIRECTOR', 'PROJECT_MANAGER', 'SITE_MANAGER', 'PROCUREMENT_MANAGER', 'QHSE_MANAGER'];
 
 const App = () => (
   <QueryClientProvider client={queryClient}>
     <TooltipProvider>
       <Toaster />
-      <Sonner />
+      <Sonner position="top-right" />
       <BrowserRouter>
-        <Routes>
-          <Route path="/" element={<Index />} />
-          <Route path="/login" element={<Login />} />
-          <Route path="/register" element={<Register />} />
-          <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
-          <Route path="/sites" element={<ProtectedRoute><Sites /></ProtectedRoute>} />
-          <Route path="/ai-insights" element={<ProtectedRoute><AIInsights /></ProtectedRoute>} />
-          <Route path="/projects" element={<ProtectedRoute><Projects /></ProtectedRoute>} />
-          <Route path="/teams" element={<ProtectedRoute><Teams /></ProtectedRoute>} />
-          <Route path="/safety" element={<ProtectedRoute><Safety /></ProtectedRoute>} />
-          <Route path="/materials" element={<ProtectedRoute><Materials /></ProtectedRoute>} />
-          <Route path="/planning" element={<ProtectedRoute><Planning /></ProtectedRoute>} />
-          <Route path="/reports" element={<ProtectedRoute><Reports /></ProtectedRoute>} />
-          <Route path="/finance" element={<ProtectedRoute><Finance /></ProtectedRoute>} />
-          <Route path="/alerts" element={<ProtectedRoute><Alerts /></ProtectedRoute>} />
-          <Route path="/incidents" element={<ProtectedRoute><Incidents /></ProtectedRoute>} />
-          <Route path="/settings" element={<ProtectedRoute><Settings /></ProtectedRoute>} />
-          {/* Subcontractor Portal */}
-          <Route path="/portal/projects" element={<ProtectedRoute><SubcontractorPortal /></ProtectedRoute>} />
-          <Route path="/portal/tasks" element={<ProtectedRoute><SubcontractorPortal /></ProtectedRoute>} />
-          <Route path="/portal/documents" element={<ProtectedRoute><SubcontractorPortal /></ProtectedRoute>} />
-          <Route path="/portal/attendance" element={<ProtectedRoute><SubcontractorPortal /></ProtectedRoute>} />
-          <Route path="/portal/messages" element={<ProtectedRoute><SubcontractorPortal /></ProtectedRoute>} />
-          <Route path="/portal/notifications" element={<ProtectedRoute><SubcontractorPortal /></ProtectedRoute>} />
-          <Route path="/portal/profile" element={<ProtectedRoute><SubcontractorPortal /></ProtectedRoute>} />
-          {/* Client Portal */}
-          <Route path="/client/overview" element={<ProtectedRoute><ClientPortal /></ProtectedRoute>} />
-          <Route path="/client/progress" element={<ProtectedRoute><ClientPortal /></ProtectedRoute>} />
-          <Route path="/client/milestones" element={<ProtectedRoute><ClientPortal /></ProtectedRoute>} />
-          <Route path="/client/media" element={<ProtectedRoute><ClientPortal /></ProtectedRoute>} />
-          <Route path="/client/reports" element={<ProtectedRoute><ClientPortal /></ProtectedRoute>} />
-          <Route path="/client/documents" element={<ProtectedRoute><ClientPortal /></ProtectedRoute>} />
-          <Route path="/client/messages" element={<ProtectedRoute><ClientPortal /></ProtectedRoute>} />
-          <Route path="*" element={<NotFound />} />
-        </Routes>
+        <Suspense fallback={<SuspenseFallback />}>
+          <Routes>
+            {/* ─── Public ─────────────────────────────────────── */}
+            <Route path="/" element={<PublicRoute><Index /></PublicRoute>} />
+            <Route path="/login" element={<PublicRoute><Login /></PublicRoute>} />
+            <Route path="/register" element={<PublicRoute><Register /></PublicRoute>} />
+            <Route path="/unauthorized" element={<Unauthorized />} />
+
+            {/* ─── Dashboard ──────────────────────────────────── */}
+            <Route path="/dashboard" element={<ProtectedRoute allowedRoles={NON_CLIENT_ROLES}><Dashboard /></ProtectedRoute>} />
+
+            {/* ─── Management ─────────────────────────────────── */}
+            <Route path="/projects" element={<ProtectedRoute permission="projects.read"><Projects /></ProtectedRoute>} />
+            <Route path="/projects/new" element={<ProtectedRoute permission="projects.create"><ProjectForm /></ProtectedRoute>} />
+            <Route path="/projects/:id" element={<ProtectedRoute permission="projects.read"><ProjectDetail /></ProtectedRoute>} />
+            <Route path="/projects/:id/edit" element={<ProtectedRoute permission="projects.update"><ProjectForm /></ProtectedRoute>} />
+            <Route path="/employees" element={<ProtectedRoute permission="employees.read"><Employees /></ProtectedRoute>} />
+            <Route path="/clients" element={<ProtectedRoute permission="clients.read"><Clients /></ProtectedRoute>} />
+            <Route path="/clients/:id" element={<ProtectedRoute permission="clients.read"><ClientDetail /></ProtectedRoute>} />
+            <Route path="/suppliers" element={<ProtectedRoute permission="suppliers.read"><Suppliers /></ProtectedRoute>} />
+            <Route path="/suppliers/:id" element={<ProtectedRoute permission="suppliers.read"><SupplierDetail /></ProtectedRoute>} />
+
+            {/* ─── Operations ─────────────────────────────────── */}
+            <Route path="/materials" element={<ProtectedRoute permission="materials.read"><Materials /></ProtectedRoute>} />
+            <Route path="/procurement" element={<ProtectedRoute permission={['orders.read', 'deliveries.read']} mode="any"><Procurement /></ProtectedRoute>} />
+            <Route path="/planning" element={<ProtectedRoute permission="tasks.read"><Planning /></ProtectedRoute>} />
+            <Route path="/progress" element={<ProtectedRoute permission="projects.read"><Progress /></ProtectedRoute>} />
+            <Route path="/incidents" element={<ProtectedRoute permission="incidents.read"><Incidents /></ProtectedRoute>} />
+            <Route path="/incidents/:id" element={<ProtectedRoute permission="incidents.read"><IncidentDetail /></ProtectedRoute>} />
+
+            {/* ─── Intelligence ───────────────────────────────── */}
+            <Route path="/ai-copilot" element={<ProtectedRoute allowedRoles={NON_CLIENT_ROLES}><AICopilot /></ProtectedRoute>} />
+            <Route path="/ai-predictions" element={<ProtectedRoute allowedRoles={NON_CLIENT_ROLES}><AIPredictions /></ProtectedRoute>} />
+            <Route path="/rag" element={<ProtectedRoute allowedRoles={NON_CLIENT_ROLES}><RAG /></ProtectedRoute>} />
+            <Route path="/computer-vision" element={<ProtectedRoute allowedRoles={NON_CLIENT_ROLES}><ComputerVision /></ProtectedRoute>} />
+            <Route path="/tool-calling" element={<ProtectedRoute allowedRoles={NON_CLIENT_ROLES}><ToolCalling /></ProtectedRoute>} />
+            <Route path="/reports" element={<ProtectedRoute permission="reports.read"><Reports /></ProtectedRoute>} />
+
+            {/* ─── Administration ─────────────────────────────── */}
+            <Route path="/users" element={<ProtectedRoute permission={['users.create', 'users.update', 'users.delete']} mode="any"><Users /></ProtectedRoute>} />
+            <Route path="/permissions" element={<ProtectedRoute permission="permissions.read"><Permissions /></ProtectedRoute>} />
+            <Route path="/notifications" element={<ProtectedRoute permission="notifications.read"><Notifications /></ProtectedRoute>} />
+            <Route path="/audit" element={<ProtectedRoute permission="audit.read"><AuditLogs /></ProtectedRoute>} />
+            <Route path="/settings" element={<ProtectedRoute permission="settings.read"><Settings /></ProtectedRoute>} />
+
+            {/* ─── Client Portal ───────────────────────────────── */}
+            <Route path="/client/*" element={<ProtectedRoute allowedRoles={['CLIENT']}><ClientPortal /></ProtectedRoute>} />
+
+            {/* ─── Legacy routes redirect ─────────────────────── */}
+            <Route path="/sites" element={<Navigate to="/projects" replace />} />
+            <Route path="/teams" element={<Navigate to="/employees" replace />} />
+            <Route path="/safety" element={<Navigate to="/incidents" replace />} />
+            <Route path="/ai-insights" element={<Navigate to="/ai-predictions" replace />} />
+            <Route path="/finance" element={<Navigate to="/reports" replace />} />
+            <Route path="/alerts" element={<Navigate to="/notifications" replace />} />
+            <Route path="/portal/*" element={<Navigate to="/dashboard" replace />} />
+
+            {/* ─── 404 ─────────────────────────────────────────── */}
+            <Route path="*" element={<NotFound />} />
+          </Routes>
+        </Suspense>
       </BrowserRouter>
     </TooltipProvider>
   </QueryClientProvider>
