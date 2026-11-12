@@ -36,8 +36,8 @@ export default function LandingPage() {
       >
         <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
           <Link to="/" className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-primary/20 flex items-center justify-center">
-              <Building2 className="w-5 h-5 text-primary" />
+            <div className="w-9 h-9 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center overflow-hidden">
+              <img src="/smartsite.png" alt="SmartSite AI" className="w-7 h-7 object-contain" />
             </div>
             <span className="font-bold text-lg gradient-text">SMARTSITE</span>
           </Link>
@@ -195,10 +195,12 @@ export default function LandingPage() {
         <div className="max-w-7xl mx-auto px-6">
           <div className="flex flex-col md:flex-row items-center justify-between gap-4">
             <div className="flex items-center gap-2">
-              <Building2 className="w-5 h-5 text-primary" />
-              <span className="font-bold gradient-text">SMARTSITE</span>
+              <div className="w-8 h-8 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center overflow-hidden">
+                <img src="/smartsite.png" alt="SmartSite AI" className="w-6 h-6 object-contain" />
+              </div>
+              <span className="font-bold gradient-text">SMARTSITE AI</span>
             </div>
-            <p className="text-sm text-muted-foreground">© 2026 SmartSite AI. All rights reserved.</p>
+            <p className="text-sm text-muted-foreground">© 2026 SmartSite AI. Tous droits réservés.</p>
           </div>
         </div>
       </footer>

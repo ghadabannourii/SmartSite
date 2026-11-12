@@ -205,8 +205,8 @@ export default function Login() {
           <div className="relative z-10 flex flex-col h-full p-10 pointer-events-none">
             {/* Logo */}
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-primary/20 border border-primary/30 flex items-center justify-center glow-green">
-                <Building2 className="w-5 h-5 text-primary" />
+              <div className="w-10 h-10 rounded-xl bg-primary/10 border border-primary/30 flex items-center justify-center overflow-hidden glow-green">
+                <img src="/smartsite.png" alt="SmartSite AI" className="w-8 h-8 object-contain" />
               </div>
               <div>
                 <div className="font-black text-lg gradient-text tracking-wide">SMARTSITE AI</div>
@@ -255,8 +255,8 @@ export default function Login() {
             {/* Mobile logo */}
             <div className="lg:hidden flex items-center justify-between gap-2 mb-8">
               <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-lg bg-primary/20 flex items-center justify-center">
-                  <Building2 className="w-4 h-4 text-primary" />
+                <div className="w-8 h-8 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center overflow-hidden">
+                  <img src="/smartsite.png" alt="SmartSite AI" className="w-6 h-6 object-contain" />
                 </div>
                 <span className="font-black gradient-text tracking-wide">SMARTSITE AI</span>
               </div>

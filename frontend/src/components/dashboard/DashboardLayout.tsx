@@ -434,8 +434,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       {/* Logo */}
       <div className="flex items-center h-16 px-4 border-b border-border flex-shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-8 h-8 rounded-lg bg-primary/20 flex items-center justify-center flex-shrink-0 glow-green">
-            <Building2 className="w-4 h-4 text-primary" />
+          <div className="w-8 h-8 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center flex-shrink-0 overflow-hidden">
+            <img src="/smartsite.png" alt="SmartSite AI" className="w-6 h-6 object-contain" />
           </div>
           <AnimatePresence>
             {!collapsed && (
@@ -550,8 +550,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             >
               <div className="flex items-center justify-between h-16 px-4 border-b border-border">
                 <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-lg bg-primary/20 flex items-center justify-center">
-                    <Building2 className="w-4 h-4 text-primary" />
+                  <div className="w-8 h-8 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center overflow-hidden">
+                    <img src="/smartsite.png" alt="SmartSite AI" className="w-6 h-6 object-contain" />
                   </div>
                   <span className="font-bold text-sm gradient-text">SMARTSITE AI</span>
                 </div>
