@@ -1,126 +1,635 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# SmartSite AI — Backend
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+API REST NestJS de la plateforme intelligente de gestion de chantiers **SmartSite AI**.
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+---
 
-## Description
+## Table des matières
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+1. [Présentation](#1-présentation)
+2. [Architecture](#2-architecture)
+3. [Stack technique](#3-stack-technique)
+4. [Prérequis](#4-prérequis)
+5. [Installation](#5-installation)
+6. [Configuration MongoDB](#6-configuration-mongodb)
+7. [Variables d'environnement](#7-variables-denvironnement)
+8. [Bootstrap administrateur](#8-bootstrap-administrateur)
+9. [Configuration email](#9-configuration-email)
+10. [Configuration CAPTCHA](#10-configuration-captcha)
+11. [Lancement local](#11-lancement-local)
+12. [Docker](#12-docker)
+13. [Tests](#13-tests)
+14. [Swagger](#14-swagger)
+15. [Structure des modules](#15-structure-des-modules)
+16. [Sécurité](#16-sécurité)
+17. [Endpoints principaux](#17-endpoints-principaux)
+18. [Dépannage](#18-dépannage)
 
-## Project setup
+---
 
-```bash
-$ npm install
+## 1. Présentation
+
+SmartSite AI Backend est un **monolithe modulaire NestJS** qui expose une API REST complète pour :
+
+- Gestion des projets de construction et chantiers
+- RBAC à 7 rôles avec permissions granulaires
+- Authentification sécurisée : JWT + OTP email (2FA obligatoire) + reCAPTCHA
+- Gestion des employés, équipes, clients, fournisseurs
+- Catalogue matériaux, stock, mouvements, demandes, achats, livraisons
+- Planning et tâches avec dépendances
+- Incidents QHSE et actions correctives
+- Notifications, journal d'audit, rapports et analytics
+- Upload de fichiers sécurisé
+
+---
+
+## 2. Architecture
+
+```
+backend/
+├── src/
+│   ├── main.ts                    # Point d'entrée ESM
+│   ├── app.module.ts              # Module racine — registre de tous les modules
+│   ├── configure-app.ts           # Pipeline HTTP (Helmet, CORS, Swagger, pipes)
+│   │
+│   ├── common/
+│   │   ├── constants/             # enums.ts, permissions.ts
+│   │   ├── decorators/            # @CurrentUser, @Public, @Permissions, @Roles
+│   │   ├── dto/                   # PaginationQueryDto, paginate()
+│   │   ├── exceptions/            # BusinessException avec ERROR_CODES
+│   │   ├── filters/               # AllExceptionsFilter (global)
+│   │   ├── guards/                # JwtAuthGuard, RolesGuard, PermissionsGuard
+│   │   ├── interceptors/          # ResponseInterceptor (enveloppe standard)
+│   │   ├── interfaces/            # AuthenticatedUser, JwtPayload
+│   │   ├── middleware/            # RequestId, Sanitize, OriginCheck
+│   │   ├── pipes/                 # ParseObjectIdPipe
+│   │   ├── security/              # PasswordService (Argon2id)
+│   │   └── utils/                 # crypto, mongo, password-policy, query, reference, serialize, time
+│   │
+│   ├── config/
+│   │   └── configuration.ts       # AppConfiguration + validateEnvironment (fail-fast)
+│   │
+│   ├── database/
+│   │   └── database.module.ts     # Connexion Mongoose configurable
+│   │
+│   ├── modules/
+│   │   ├── auth/                  # Login + OTP + JWT + refresh token + forgot password
+│   │   ├── users/                 # CRUD utilisateurs + gestion rôles/statuts
+│   │   ├── roles/                 # Rôles système
+│   │   ├── permissions/           # Matrice rôle→permissions + overrides par utilisateur
+│   │   ├── audit/                 # Journal d'audit immuable
+│   │   ├── mail/                  # MailService (smtp/console/memory)
+│   │   ├── health/                # /health/live + /health/ready
+│   │   ├── settings/              # Paramètres plateforme + préférences utilisateur
+│   │   │
+│   │   ├── projects/              # Projets et chantiers
+│   │   ├── clients/               # Clients
+│   │   ├── employees/             # Employés
+│   │   ├── teams/                 # Équipes
+│   │   ├── suppliers/             # Fournisseurs
+│   │   │
+│   │   ├── materials/             # Catalogue matériaux
+│   │   ├── inventory/             # Stock par matériau × entrepôt
+│   │   ├── warehouses/            # Entrepôts
+│   │   ├── stock-movements/       # Mouvements de stock (IN/OUT/TRANSFER…)
+│   │   ├── material-requests/     # Demandes de matériaux (workflow 12 statuts)
+│   │   ├── purchase-orders/       # Bons de commande
+│   │   ├── deliveries/            # Livraisons et réception
+│   │   │
+│   │   ├── tasks/                 # Tâches planning avec dépendances
+│   │   ├── progress/              # Suivi d'avancement
+│   │   ├── incidents/             # Incidents QHSE + actions correctives
+│   │   │
+│   │   ├── notifications/         # Notifications in-app avec TTL 90 jours
+│   │   ├── reports/               # Dashboard KPIs + analytics MongoDB
+│   │   └── files/                 # Upload/download sécurisé
+│   │
+│   └── scripts/
+│       ├── bootstrap-admin.ts     # Création du premier SUPER_ADMIN
+│       └── seed-reference.ts      # Seed données de référence (rôles)
+│
+├── test/
+│   └── app.e2e-spec.ts
+├── .env.example
+├── Dockerfile
+└── docker-compose.yml
 ```
 
-## Compile and run the project
+---
+
+## 3. Stack technique
+
+| Élément | Version | Notes |
+|---|---|---|
+| NestJS | v12 | Monolithe modulaire |
+| TypeScript | v6 | ESM strict, imports en `.js` |
+| MongoDB | v7 | Via Mongoose v9 |
+| Mongoose | v9 | ODM + agrégations |
+| Authentification | Passport JWT | Access token + refresh cookie |
+| Hash mots de passe | Argon2id | `argon2` v0.45 |
+| Validation | class-validator + class-transformer | `whitelist: true` global |
+| Swagger | @nestjs/swagger v12 | `/api/docs` hors production |
+| Rate limiting | @nestjs/throttler v6 | Par IP, configurable |
+| Email | Nodemailer | smtp / console / memory |
+| CAPTCHA | Google reCAPTCHA v3 | Vérifié côté serveur |
+| Tests | Vitest + mongodb-memory-server | `vi.fn()` pas `jest.fn()` |
+| Upload | Multer (memory storage) | Validation MIME + extension |
+| Conteneurisation | Docker + Compose | Multi-stage build |
+
+---
+
+## 4. Prérequis
+
+- **Node.js** >= 22 (LTS)
+- **npm** >= 10
+- **MongoDB** >= 6 (locale ou Atlas)
+- Optionnel : Docker + Docker Compose pour le déploiement conteneurisé
+
+---
+
+## 5. Installation
 
 ```bash
-# development
-$ npm run start
+# Cloner le dépôt et entrer dans le backend
+cd backend
 
-# watch mode
-$ npm run start:dev
+# Installer les dépendances
+npm install
 
-# production mode
-$ npm run start:prod
+# Copier le fichier d'environnement
+cp .env.example .env
+# Éditer .env et remplir tous les champs obligatoires
 ```
 
-## Run tests
+---
+
+## 6. Configuration MongoDB
+
+### Développement local
 
 ```bash
-# unit tests
-$ npm run test
+# Démarrer MongoDB avec Docker (recommandé)
+docker run -d --name smartsite-mongo -p 27017:27017 mongo:7
 
-# e2e tests
-$ npm run test:e2e
-
-# test coverage
-$ npm run test:cov
+# Ou utiliser une instance locale existante
+# .env : MONGODB_URI=mongodb://localhost:27017/smartsite_ai
 ```
 
-## Deployment
+### Transactions
 
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
-
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
+Les transactions MongoDB nécessitent un **replica set** (même à un seul nœud) :
 
 ```bash
-$ npm install -g @nestjs/mau
-$ mau deploy
+# Démarrer un replica set à un nœud pour le développement
+docker run -d --name smartsite-mongo \
+  -p 27017:27017 \
+  mongo:7 --replSet rs0
+
+# Initialiser le replica set
+docker exec smartsite-mongo mongosh --eval "rs.initiate()"
+
+# Activer les transactions dans .env
+MONGODB_TRANSACTIONS=true
 ```
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
+### Production
 
-## Observability
+Utiliser MongoDB Atlas ou un replica set auto-géré. Ne jamais exposer le port MongoDB publiquement.
 
-In production applications, observability is essential for understanding how your system behaves, detecting issues early, and maintaining reliable performance.
+---
 
-[NestJS Observe](https://observe.nestjs.com) automatically instruments your NestJS application, giving you deep visibility into your system with minimal setup:
+## 7. Variables d'environnement
 
-- **Distributed tracing:** Follow requests across services and understand how they flow through your system.
-- **Waterfall analysis:** Visualize request execution and identify slow operations, bottlenecks, and unexpected delays.
-- **Performance analysis:** Analyze application performance in real time and quickly pinpoint areas that need optimization.
-- **Metrics:** Track key application and infrastructure metrics to understand system health and performance trends.
-- **Logging:** Centralize and correlate logs with traces and other telemetry to make debugging easier.
-- **Error tracking:** Detect errors quickly and investigate their root causes with the surrounding context.
-- **SLA monitoring:** Track service-level objectives and identify when your application is approaching or exceeding defined thresholds.
-- **Alarms and alerts:** Set up alerts for critical errors, performance degradation, SLA violations, and other anomalies so your team can react quickly.
+Toutes les variables sont documentées dans `.env.example`.
 
-This project is already instrumented. To connect it, run this and approve the code it prints at [observe.nestjs.com/link](https://observe.nestjs.com/link) - signing up for free if you have no account:
+**Variables obligatoires au démarrage :**
+
+```env
+MONGODB_URI=mongodb://localhost:27017/smartsite_ai
+JWT_ACCESS_SECRET=<min 32 caractères hexadécimaux>
+JWT_REFRESH_SECRET=<min 32 caractères hexadécimaux — différent du précédent>
+OTP_HASH_SECRET=<min 32 caractères hexadécimaux>
+```
+
+**Générer des secrets sécurisés :**
 
 ```bash
-$ npx @nestjs/observe link
+node -e "console.log(require('node:crypto').randomBytes(48).toString('hex'))"
 ```
 
-It writes the app key and secret into `.env` and makes every `nest start` script (`start`, `start:dev`, `start:debug`) load it. In production, set `OBSERVE_APP_KEY` and `OBSERVE_APP_SECRET` in the environment instead.
+**Contraintes de production** (vérifiées au démarrage, refus de boot si non respectées) :
 
-Or do it by hand: create an application and an API key at [observe.nestjs.com](https://observe.nestjs.com), and set the pair as `OBSERVE_APP_KEY` and `OBSERVE_APP_SECRET` in the environment the app runs in.
+| Variable | Valeur requise |
+|---|---|
+| `CORS_ORIGINS` | URL(s) explicites du frontend |
+| `RECAPTCHA_ENABLED` | `true` |
+| `RECAPTCHA_SECRET_KEY` | Clé secrète Google |
+| `MAIL_TRANSPORT` | `smtp` |
+| `MAIL_HOST` | Serveur SMTP |
+| `COOKIE_SECURE` | `true` |
+| `AUTH_REFRESH_TOKEN_IN_BODY` | `false` |
 
-The free plan needs no payment details and covers 300,000 events a month. You can also browse the [live demo](https://www.observe-demo.nestjs.com/dashboard) first - the whole dashboard over a busy service's data, with nothing to install.
+---
 
-## Resources
+## 8. Bootstrap administrateur
 
-Check out a few resources that may come in handy when working with NestJS:
+Le premier compte `SUPER_ADMIN` est créé via un script sécurisé, **jamais via l'inscription publique**.
 
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Auto-instrument your application with [NestJS Observe](https://observe.nestjs.com). Distributed tracing, metrics, and logging made easy. Error tracking and performance monitoring for your NestJS applications.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
+**Étape 1 — remplir les variables bootstrap dans `.env` :**
 
-## Support
+```env
+INITIAL_ADMIN_EMAIL=admin@votredomaine.com
+INITIAL_ADMIN_PASSWORD=MonMotDePasse@2026!
+INITIAL_ADMIN_FIRST_NAME=Admin
+INITIAL_ADMIN_LAST_NAME=SmartSite
+```
 
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
+**Étape 2 — exécuter le script :**
 
-## Stay in touch
+```bash
+npm run bootstrap:admin
+```
 
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
+Le script :
+- Vérifie qu'aucun SUPER_ADMIN n'existe déjà (idempotent)
+- Valide la robustesse du mot de passe
+- Hash le mot de passe avec Argon2id
+- N'affiche jamais le mot de passe dans les logs
+- Supprime les variables bootstrap de la mémoire après utilisation
 
-## License
+**Le script refuse de créer un second administrateur si un SUPER_ADMIN existe déjà.**
 
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+---
+
+## 9. Configuration email
+
+### Mode développement (console)
+
+```env
+MAIL_TRANSPORT=console
+```
+
+Les emails s'affichent dans les logs — aucun serveur SMTP requis.
+
+### Mode fichier (outbox)
+
+```env
+MAIL_TRANSPORT=memory
+MAIL_OUTBOX_DIR=var/mail-outbox
+```
+
+Les emails sont sauvegardés en JSON dans `var/mail-outbox/`.
+
+### Mode SMTP (production)
+
+```env
+MAIL_TRANSPORT=smtp
+MAIL_HOST=smtp.votrefournisseur.com
+MAIL_PORT=587
+MAIL_USER=votre@email.com
+MAIL_PASSWORD=motdepasse_smtp
+MAIL_FROM=SmartSite AI <no-reply@votredomaine.com>
+MAIL_SECURE=false
+```
+
+**Templates d'emails disponibles :**
+
+| Template | Déclencheur |
+|---|---|
+| `verify-email` | Inscription — vérification de l'adresse |
+| `login-otp` | Connexion — code 2FA |
+| `reset-password` | Mot de passe oublié |
+| `welcome` | Première connexion validée |
+| `change-password` | Confirmation changement de mot de passe |
+| `invite` | Invitation d'un utilisateur interne |
+
+---
+
+## 10. Configuration CAPTCHA
+
+### Développement (désactivé)
+
+```env
+RECAPTCHA_ENABLED=false
+```
+
+### Production (obligatoire)
+
+1. Créer un site sur [Google reCAPTCHA](https://www.google.com/recaptcha/admin) (type v3)
+2. Renseigner les clés :
+
+```env
+RECAPTCHA_ENABLED=true
+RECAPTCHA_SITE_KEY=6L...     # Clé publique → frontend React
+RECAPTCHA_SECRET_KEY=6L...   # Clé secrète → backend uniquement, ne jamais exposer
+RECAPTCHA_MIN_SCORE=0.5
+RECAPTCHA_EXPECTED_HOSTNAME=votredomaine.com
+```
+
+Le frontend doit envoyer un token `captchaToken` dans le body des routes protégées :
+- `POST /api/v1/auth/login`
+- `POST /api/v1/auth/register`
+- `POST /api/v1/auth/forgot-password`
+- `POST /api/v1/auth/resend-otp`
+
+---
+
+## 11. Lancement local
+
+```bash
+# Développement avec hot-reload
+npm run start:dev
+
+# Build de production
+npm run build
+
+# Démarrer en production
+npm run start:prod
+
+# Linter
+npm run lint
+```
+
+L'API est disponible sur `http://localhost:3000/api/v1`.
+
+---
+
+## 12. Docker
+
+### Démarrage rapide
+
+```bash
+# Depuis le dossier backend/
+cp .env.example .env
+# Remplir les secrets dans .env
+
+docker compose up -d
+```
+
+### Services
+
+| Service | Port | Description |
+|---|---|---|
+| `api` | 3000 | Backend NestJS |
+| `mongo` | 27017 (interne) | MongoDB 7 |
+
+### Bootstrap admin avec Docker
+
+```bash
+docker compose run --rm api node dist/scripts/bootstrap-admin.js
+```
+
+### Volumes persistants
+
+| Volume | Contenu |
+|---|---|
+| `mongo-data` | Données MongoDB |
+| `uploads` | Fichiers uploadés |
+| `mailoutbox` | Emails de développement |
+
+### Arrêt et nettoyage
+
+```bash
+# Arrêter sans supprimer les volumes
+docker compose down
+
+# Arrêter ET supprimer les volumes (perte de données)
+docker compose down -v
+```
+
+---
+
+## 13. Tests
+
+```bash
+# Tests unitaires (vitest)
+npm test
+
+# Tests avec couverture
+npm run test:cov
+
+# Tests e2e (mongodb-memory-server)
+npm run test:e2e
+
+# Mode watch
+npm run test:watch
+```
+
+**Configuration :**
+- Framework : **Vitest** (pas Jest) — les mocks utilisent `vi.fn()`
+- Base de test : `mongodb-memory-server` (isolée, nettoyée entre les suites)
+- Les tests e2e exercent exactement le même pipeline HTTP que la production (`configureApplication`)
+
+---
+
+## 14. Swagger
+
+Accessible en développement à : **`http://localhost:3000/api/docs`**
+
+- Authentification Bearer JWT
+- Cookie refresh token
+- Tous les endpoints documentés avec leurs DTOs et codes de réponse
+- Désactivé en production sauf si `SWAGGER_ENABLED=true` explicitement
+
+---
+
+## 15. Structure des modules
+
+### Modules enregistrés (25 au total)
+
+| Module | Routes | Permission requise |
+|---|---|---|
+| **auth** | `/auth/*` | Public (login, register) + authentifié |
+| **users** | `/users` | `users.*` |
+| **roles** | `/roles` | `permissions.read/update` |
+| **permissions** | `/permissions` | `permissions.read/update` |
+| **audit** | `/audit` | `audit.read` |
+| **settings** | `/settings` | `settings.read/update` |
+| **health** | `/health` | Public |
+| **projects** | `/projects` | `projects.*` |
+| **clients** | `/clients` | `clients.*` |
+| **employees** | `/employees` | `employees.*` |
+| **teams** | `/teams` | `employees.*` |
+| **suppliers** | `/suppliers` | `suppliers.*` |
+| **materials** | `/materials` | `materials.*` |
+| **inventory** | `/inventory` | `inventory.*` |
+| **warehouses** | `/warehouses` | `inventory.read` |
+| **stock-movements** | `/stock-movements` | `inventory.*` |
+| **material-requests** | `/material-requests` | `materials.*` |
+| **purchase-orders** | `/purchase-orders` | `orders.*` |
+| **deliveries** | `/deliveries` | `deliveries.*` |
+| **tasks** | `/tasks` | `tasks.*` |
+| **progress** | `/progress` | `projects.read` |
+| **incidents** | `/incidents` | `incidents.*` |
+| **notifications** | `/notifications` | `notifications.read` |
+| **reports** | `/reports` | `reports.read` |
+| **files** | `/files` | `projects.read` |
+
+### Collections MongoDB (25)
+
+```
+users               roles               permissions
+refresh_tokens      login_attempts      otp_challenges
+password_reset_tickets  ip_throttles    audit_logs
+projects            clients             employees
+teams               suppliers           materials
+inventory           warehouses          stock_movements
+material_requests   purchase_orders     deliveries
+tasks               progress_updates    incidents
+notifications       files               counters (séquences)
+settings            user_preferences
+```
+
+---
+
+## 16. Sécurité
+
+### Authentification
+
+- **Argon2id** : hash des mots de passe (memoryCost=19456, timeCost=2)
+- **JWT access token** : durée courte (10min), contient `sub`, `jti`, `sid`, `role`
+- **Refresh token rotatif** : HttpOnly cookie, hashé en base, révocable
+- **OTP email 2FA** : obligatoire à chaque connexion, code 6 chiffres, TTL 5min, usage unique
+- **Anti-brute-force** : blocage après 5 échecs, minimum 30s, progressif configurable
+- **reCAPTCHA** : vérifié côté serveur sur login/register/forgot-password
+- **Anti-énumération** : réponses génériques sur login et forgot-password
+
+### Autorisations
+
+- **RBAC** : 7 rôles, 54 permissions granulaires
+- **Resource-level auth** : un client ne peut pas accéder aux données d'un autre client
+- **Anti-IDOR** : tous les endpoints vérifient l'ownership avant de retourner une ressource
+- **Anti-élévation** : un utilisateur ne peut pas s'attribuer un rôle supérieur
+- **Protection SUPER_ADMIN** : non modifiable par des routes ordinaires
+
+### HTTP
+
+- **Helmet** : headers de sécurité (CSP, HSTS, etc.)
+- **CORS** : allowlist explicite, credentials: true
+- **Global ValidationPipe** : `whitelist: true`, `forbidNonWhitelisted: true`
+- **ParseObjectIdPipe** : validation stricte des MongoDB ObjectId
+- **SanitizeMiddleware** : nettoyage des inputs avant traitement
+- **Rate limiting** : @nestjs/throttler, configurable par route
+
+### Données
+
+- Mots de passe jamais retournés dans les réponses (`serialize()` filtre `passwordHash`)
+- Logs d'audit jamais modifiables par les utilisateurs ordinaires
+- Fichiers uploadés : validation MIME + extension, noms randomisés, protection path traversal
+
+---
+
+## 17. Endpoints principaux
+
+### Authentification
+
+```http
+POST   /api/v1/auth/register
+POST   /api/v1/auth/login
+POST   /api/v1/auth/verify-login-otp
+POST   /api/v1/auth/resend-otp
+POST   /api/v1/auth/refresh
+POST   /api/v1/auth/logout
+POST   /api/v1/auth/logout-all
+GET    /api/v1/auth/me
+GET    /api/v1/auth/sessions
+DELETE /api/v1/auth/sessions/:sessionId
+POST   /api/v1/auth/forgot-password
+POST   /api/v1/auth/verify-reset-otp
+POST   /api/v1/auth/reset-password
+PATCH  /api/v1/auth/change-password
+```
+
+### Flux de connexion (2FA obligatoire)
+
+```
+POST /auth/login
+  → { otpRequired: true, challengeId, expiresIn, email: "ad***@..." }
+
+POST /auth/verify-login-otp  { challengeId, code }
+  → { user: {...}, tokens: { accessToken, expiresIn } }
+     + Set-Cookie: smartsite_rt=<token>; HttpOnly; Secure; SameSite=strict
+```
+
+### Gestion des ressources
+
+```http
+# Pagination standard
+GET /api/v1/projects?page=1&limit=20&search=marina&status=active&sortBy=createdAt&sortOrder=desc
+
+# Réponse standard
+{
+  "success": true,
+  "data": [...],
+  "meta": { "page": 1, "limit": 20, "total": 42, "totalPages": 3 }
+}
+
+# Erreur standard
+{
+  "success": false,
+  "code": "NOT_FOUND",
+  "message": "Projet introuvable.",
+  "statusCode": 404
+}
+```
+
+### Dashboard (selon le rôle de l'utilisateur connecté)
+
+```http
+GET /api/v1/reports/dashboard
+GET /api/v1/reports/project-progress?period=month
+GET /api/v1/reports/incident-trend?period=quarter
+GET /api/v1/reports/budget-consumption
+GET /api/v1/reports/stock-alerts
+GET /api/v1/reports/project-status-distribution
+```
+
+---
+
+## 18. Dépannage
+
+### Le backend ne démarre pas
+
+```
+Error: Invalid environment configuration:
+- JWT_ACCESS_SECRET is required (min length 32)
+```
+→ Remplir toutes les variables obligatoires dans `.env`.
+
+### Erreur de connexion MongoDB
+
+```
+MongoNetworkError: connect ECONNREFUSED
+```
+→ Vérifier que MongoDB est démarré et que `MONGODB_URI` est correct.
+
+### OTP non reçu
+
+1. Vérifier `MAIL_TRANSPORT` dans `.env`
+2. En mode `console` : l'OTP s'affiche dans les logs du serveur
+3. En mode `memory` : vérifier `var/mail-outbox/`
+4. En mode `smtp` : vérifier les credentials SMTP et les logs d'erreur
+
+### Blocage anti-brute-force
+
+```json
+{ "code": "ACCOUNT_LOCKED", "message": "Compte temporairement bloqué." }
+```
+→ Attendre `AUTH_LOCK_SECONDS` secondes (défaut : 30s) puis réessayer.
+→ Un administrateur peut débloquer manuellement via `PATCH /api/v1/users/:id/toggle-status`.
+
+### Build TypeScript en erreur
+
+```bash
+# Nettoyer le cache de compilation
+rm -rf dist/
+npm run build
+```
+
+### Tests e2e échouent
+
+```bash
+# mongodb-memory-server télécharge un binaire MongoDB au premier lancement
+# Peut nécessiter une connexion internet et prendre ~1 minute
+npm run test:e2e
+```

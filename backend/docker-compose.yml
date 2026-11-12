@@ -1,0 +1,75 @@
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    command: ["--wiredTigerCacheSizeGB", "0.5"]
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - smartsite
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      MONGODB_URI: mongodb://mongo:27017/smartsite_ai
+      MONGODB_DB_NAME: smartsite_ai
+      TRUST_PROXY: "true"
+      COOKIE_SECURE: "true"
+    ports:
+      - "3000:3000"
+    volumes:
+      - uploads:/app/var/uploads
+      - mailoutbox:/app/var/mail-outbox
+    depends_on:
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/v1/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    networks:
+      - smartsite
+
+  # ── Development helpers (not started by default) ───────────────────
+  # mongo-express:
+  #   image: mongo-express:1
+  #   restart: unless-stopped
+  #   environment:
+  #     ME_CONFIG_MONGODB_URL: mongodb://mongo:27017/
+  #     ME_CONFIG_BASICAUTH_USERNAME: admin
+  #     ME_CONFIG_BASICAUTH_PASSWORD: changeme
+  #   ports:
+  #     - "8081:8081"
+  #   depends_on:
+  #     - mongo
+  #   networks:
+  #     - smartsite
+
+volumes:
+  mongo-data:
+  uploads:
+  mailoutbox:
+
+networks:
+  smartsite:
+    driver: bridge

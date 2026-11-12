@@ -1,0 +1,136 @@
+import {
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Post,
+  Query,
+  Res,
+  UploadedFile,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import {
+  ApiBearerAuth,
+  ApiBody,
+  ApiConsumes,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
+import { type Response } from 'express';
+import { memoryStorage } from 'multer';
+import { CurrentUser, Permissions } from '../../common/decorators/index.js';
+import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface.js';
+import { ParseObjectIdPipe } from '../../common/pipes/parse-object-id.pipe.js';
+import { AuditService } from '../audit/audit.service.js';
+import { FileUploadQueryDto, ListFilesQueryDto } from './dto/files.dto.js';
+import { FilesService } from './files.service.js';
+
+@ApiTags('Files & Documents')
+@ApiBearerAuth()
+@Controller('files')
+export class FilesController {
+  constructor(
+    private readonly files: FilesService,
+    private readonly audit: AuditService,
+  ) {}
+
+  @Get()
+  @ApiOperation({ summary: 'Liste paginee des fichiers accessibles' })
+  @Permissions('projects.read')
+  list(@Query() query: ListFilesQueryDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.files.list(query, user);
+  }
+
+  @Post('upload')
+  @ApiOperation({ summary: 'Televerser un fichier (max 10 Mo par defaut)' })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        file: { type: 'string', format: 'binary' },
+        entityType: { type: 'string' },
+        entityId: { type: 'string' },
+        projectId: { type: 'string' },
+        description: { type: 'string' },
+        isPublic: { type: 'boolean' },
+      },
+      required: ['file'],
+    },
+  })
+  @Permissions('projects.read')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: memoryStorage(),   // validated and written to disk by FilesService
+      limits: { fileSize: 20 * 1024 * 1024 }, // hard cap at 20 MB before validation
+    }),
+  )
+  async upload(
+    @UploadedFile() file: Express.Multer.File,
+    @Query() query: FileUploadQueryDto,
+    @CurrentUser() actor: AuthenticatedUser,
+  ) {
+    const result = await this.files.upload(file, query, actor);
+    await this.audit.record(
+      {
+        action: 'CREATE',
+        module: 'Files',
+        resourceId: String(result.id),
+        resourceType: 'File',
+        description: `Upload du fichier "${file.originalname}" (${query.entityType ?? 'general'})`,
+        after: {
+          originalName: file.originalname,
+          size: file.size,
+          mimeType: file.mimetype,
+          entityType: query.entityType,
+        },
+      },
+      actor,
+    );
+    return result;
+  }
+
+  @Get(':id')
+  @ApiOperation({ summary: "Metadonnees d'un fichier" })
+  @Permissions('projects.read')
+  findOne(
+    @Param('id', ParseObjectIdPipe) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.files.findOne(id, user);
+  }
+
+  @Get(':id/download')
+  @ApiOperation({ summary: 'Telecharger un fichier (streamed)' })
+  @Permissions('projects.read')
+  download(
+    @Param('id', ParseObjectIdPipe) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return this.files.download(id, user, res);
+  }
+
+  @Delete(':id')
+  @ApiOperation({ summary: "Suppression logique d'un fichier" })
+  @Permissions('projects.read')
+  async remove(
+    @Param('id', ParseObjectIdPipe) id: string,
+    @CurrentUser() actor: AuthenticatedUser,
+  ) {
+    const result = await this.files.remove(id, actor);
+    await this.audit.record(
+      {
+        action: 'DELETE',
+        module: 'Files',
+        resourceId: id,
+        resourceType: 'File',
+        description: `Suppression logique du fichier ${id}`,
+        severity: 'warning',
+      },
+      actor,
+    );
+    return result;
+  }
+}
