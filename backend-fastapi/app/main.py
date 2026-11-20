@@ -11,6 +11,7 @@ from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
+from app.body_limit import BodyLimitMiddleware
 from app.config import Settings, settings as default_settings
 from app.errors import install_exception_handlers
 from app.rate_limit import RateLimiter, rate_limit_dependency
@@ -32,6 +33,11 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     application.state.settings = resolved
     application.state.rate_limiter = RateLimiter()
     install_exception_handlers(application)
+    # Added first so the 413 still crosses CORS handling on its way out.
+    application.add_middleware(
+        BodyLimitMiddleware,
+        max_bytes=resolved.max_request_body_bytes,
+    )
     application.add_middleware(
         CORSMiddleware,
         allow_origins=list(resolved.cors_origins),

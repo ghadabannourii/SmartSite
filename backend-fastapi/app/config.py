@@ -46,6 +46,7 @@ class Settings:
     allowed_hosts: tuple[str, ...] = ("localhost", "127.0.0.1", "testserver")
     enable_docs: bool = False
     max_upload_bytes: int = 5 * 1024 * 1024
+    max_request_body_bytes: int = 8 * 1024 * 1024
     max_prediction_projects: int = 200
     max_prediction_materials: int = 200
     rag_chunk_size: int = 420
@@ -102,6 +103,9 @@ def get_settings() -> Settings:
         allowed_hosts=hosts,
         enable_docs=enable_docs,
         max_upload_bytes=_positive_int("SMARTSITE_MAX_UPLOAD_BYTES", defaults.max_upload_bytes),
+        max_request_body_bytes=_positive_int(
+            "SMARTSITE_MAX_REQUEST_BODY_BYTES", defaults.max_request_body_bytes
+        ),
         max_prediction_projects=_positive_int(
             "SMARTSITE_MAX_PREDICTION_PROJECTS", defaults.max_prediction_projects
         ),

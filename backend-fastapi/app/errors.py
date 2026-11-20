@@ -23,6 +23,7 @@ _CODES: dict[int, str] = {
     404: "not_found",
     405: "method_not_allowed",
     409: "conflict",
+    413: "request.body_too_large",
     422: "validation_error",
     429: "rate_limited",
     500: "internal_error",
@@ -34,6 +35,7 @@ _MESSAGES: dict[int, str] = {
     404: "Ressource introuvable.",
     405: "Méthode non autorisée.",
     409: "Conflit de ressource.",
+    413: "Corps de requête trop volumineux.",
     422: "Données de requête invalides.",
     429: "Trop de requêtes.",
     500: "Erreur interne du service.",
@@ -71,6 +73,11 @@ def _json_error(
     response_headers = dict(headers or {})
     response_headers["X-Request-Id"] = str(body["requestId"])
     return JSONResponse(status_code=status_code, content=body, headers=response_headers)
+
+
+def body_too_large_response(request: Request) -> JSONResponse:
+    """413 avec l'enveloppe commune, utilisée par le middleware ASGI."""
+    return _json_error(request, 413, _CODES[413], _MESSAGES[413])
 
 
 async def http_exception_handler(

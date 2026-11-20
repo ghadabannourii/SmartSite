@@ -698,3 +698,10 @@ Validation : typecheck OK · **16 fichiers / 149 tests frontend passés** · lin
 
 Validation backend : **12 fichiers / 106 tests**, E2E **4 fichiers / 58 tests**, lint 0 erreur, build OK.
 Validation frontend : typecheck OK · **16 fichiers / 150 tests** · lint 0 erreur · build OK. Détails dans la section 34 du rapport. `#F7` est clos.
+
+### Étape 4, lot H1 — limite brute du corps FastAPI
+
+`app/body_limit.py` **nouveau** (ASGI : `Content-Length` + comptage des chunks), `app/errors.py` (code 413),
+`app/config.py`, `.env.example` (`SMARTSITE_MAX_REQUEST_BODY_BYTES`) et `app/main.py` (middleware).
+`tests/test_body_limit.py` **nouveau** : 3 tests. Validation Python 3.11 : **3 passed**.
+Détails dans la section 35 du rapport.

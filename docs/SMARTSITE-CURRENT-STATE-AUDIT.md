@@ -574,4 +574,13 @@ Règle de séquencement : une étape bloquante est documentée ; seuls les trava
 | Correctif | `AuthService` transmet la vraie `challengeId` au template `reset-password` (et au resend de ce type), le template l'affiche avec le code en HTML échappé et en texte brut. Le frontend demande explicitement « référence + code » puis le nouveau mot de passe ; le store ne stocke aucune référence inventée. |
 | Non-régression | Réponses `forgot-password` identiques pour deux emails inconnus et sans `challengeId` ; référence absente des réponses `verify-reset-otp` ; réutilisation du challenge et référence mal formée rejetées. Le parcours démo reste inchangé. |
 | Tests | Backend **12 fichiers / 106 tests** unitaires, E2E **4 fichiers / 58 tests** ; frontend **16 fichiers / 150 tests**, typecheck/lint/build OK. Détails dans le rapport d'implémentation section 34. |
-| Reste ouvert | Production hardening FastAPI (corps brut, `sid`, RBAC serveur, store de rate limit partagé, concurrence RAG), adaptateurs métier API, IA réelle non prouvée, déploiement/staging et statut CI distant non lisible localement. |
+| Reste ouvert | Production hardening FastAPI (`sid`, RBAC serveur, store de rate limit partagé, concurrence RAG), adaptateurs métier API, IA réelle non prouvée, déploiement/staging et statut CI distant non lisible localement. |
+
+### Addendum — limite brute du corps FastAPI (lot H1)
+
+| Élément | Détail |
+| --- | --- |
+| Écart résolu | Aucune limite ne s'appliquait au corps HTTP brut avant validation Pydantic. |
+| Correctif | Middleware ASGI avec rejet immédiat sur `Content-Length` excessif et comptage sans mise en mémoire des corps chunkés ; réponse 413 dans l'enveloppe commune, CORS conservé. |
+| Configuration | `SMARTSITE_MAX_REQUEST_BODY_BYTES` (8 Mio par défaut) documenté dans `.env.example`. |
+| Tests | `py -3.11 -m pytest -q tests/test_body_limit.py` → **3 passed** (section 35 du rapport). |

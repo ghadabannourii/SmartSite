@@ -1262,3 +1262,32 @@ ni apparaître dans une réponse HTTP, ni être journalisée.
 La production hardening FastAPI, les adaptateurs métier et l'IA réelle restent à traiter. Les
 émails restent simulés en transport `console`/`memory` hors SMTP configuré : `#F7` garantit le
 canal de confiance, pas la délivrance effective.
+
+---
+
+## 35. Étape 4, lot H1 — limite brute du corps HTTP FastAPI
+
+### Écart constaté
+
+Les schémas Pydantic bornaient les champs métier, mais aucun plafond ne s'appliquait au corps brut :
+un client pouvait envoyer un flux volumineux avant validation, avec un coût mémoire CPU côté service.
+
+### Modification réelle
+
+| Fichier | Contenu |
+| --- | --- |
+| `backend-fastapi/app/body_limit.py` | **Nouveau** : middleware ASGI ; `Content-Length` rejeté immédiatement, flux chunké compté sans mise en mémoire, réponse 413 avec l'enveloppe commune. |
+| `backend-fastapi/app/errors.py` | Ajout du code 413 `request.body_too_large` et d'un constructeur de réponse pour le middleware. |
+| `backend-fastapi/app/config.py`, `.env.example` | Nouveau réglage `SMARTSITE_MAX_REQUEST_BODY_BYTES` (8 Mio par défaut, `>= MAX_UPLOAD_BYTES`). |
+| `backend-fastapi/app/main.py` | Middleware installé en premier pour que le 413 traverse tout de même le CORS. |
+| `backend-fastapi/tests/test_body_limit.py` | **Nouveau** : 3 tests (declared length, corps valide, flux chunké sans `Content-Length`). |
+
+### Validation réelle
+
+`cd backend-fastapi && py -3.11 -m pytest -q tests/test_body_limit.py` → **3 passed**, 1 warning
+`StarletteDeprecationWarning` non bloquant. Le comportement des routes et des schémas est inchangé
+pour les corps sous la limite.
+
+### Reste ouvert
+
+Introspection `sid`, RBAC serveur, store de limitation partagé et concurrence `RagEngine` restent à traiter.
