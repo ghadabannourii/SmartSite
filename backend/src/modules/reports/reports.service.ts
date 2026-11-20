@@ -289,10 +289,14 @@ export class ReportsService {
 
   async procurementByMonth(query: ReportQueryDto, user: AuthenticatedUser) {
     const { from, to } = this.dateRange(query);
+    const scope = await this.resolveProjectScope(user, query.projectId);
     const match: QueryFilter<PurchaseOrder> = {
       deletedAt: null,
       createdAt: { $gte: from, $lte: to },
     };
+    // A CLIENT must only ever see purchase orders attached to its own projects.
+    // Orders without a projectId are internal and are excluded (fail closed).
+    if (scope) match.projectId = { $in: scope };
 
     return this.poModel.aggregate([
       { $match: match },
@@ -311,7 +315,13 @@ export class ReportsService {
     ]);
   }
 
-  async stockAlerts(_user: AuthenticatedUser) {
+  async stockAlerts(user: AuthenticatedUser) {
+    // Stock alerts are internal supply-chain data. In the current schema a
+    // Material is not project-scoped (only an optional warehouseId), so there
+    // is no reliable per-client subset. Fail closed instead of leaking global
+    // stock levels to a CLIENT (who still holds `reports.read`).
+    if (user.role === 'CLIENT') return [];
+
     // Materials where currentStock <= minimumStock
     return this.materialModel
       .find({

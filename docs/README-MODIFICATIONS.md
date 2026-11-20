@@ -368,3 +368,19 @@ Restes : pas de HTTP branché, pas de vrai LLM/embedding/vision, pas d'export PD
 - [`SMARTSITE-IMPLEMENTATION-REPORT.md`](SMARTSITE-IMPLEMENTATION-REPORT.md) — bugs, fichiers, tests.
 - [`SMARTSITE-PHASE7-INTEGRATION.md`](SMARTSITE-PHASE7-INTEGRATION.md) — intégration HTTP future.
 - [`FRONTEND-REMAINING-WORK.md`](FRONTEND-REMAINING-WORK.md) — rapport frontend 16 points.
+
+---
+
+## 11. PHASE 0 et Étape 1 — ajouts (20 novembre 2026)
+
+| Fichier | Nature | Contenu |
+| --- | --- | --- |
+| `docs/SMARTSITE-CURRENT-STATE-AUDIT.md` | Nouveau | Matrice d'état obligatoire (domaines, états `COMPLETED`/`PARTIAL`/`MOCK`/`MISSING`/`NEEDS_VERIFICATION`, fichiers, problèmes, actions, priorités), inventaire des 189 endpoints, tests réellement exécutés, plan ordonné. Mis à jour après le lot 1 (section 9). |
+| `backend/src/modules/reports/reports.service.ts` | Modifié | Isolation CLIENT des rapports : achats scopés aux projets authentifiés, alertes stock refusées au CLIENT. |
+| `backend/src/modules/reports/reports-isolation.spec.ts` | Nouveau | 7 tests d'isolation et de non-régression des rôles internes. |
+
+Validation du lot 1 : backend **5 fichiers / 49 tests passés**, lint **0 erreur**, `nest build` OK,
+`git diff --check` propre. La baisse de couverture agrégée (116 → 560 statements au dénominateur) est
+un artefact de mesure lié à l'import de `reports.service.ts` dans le nouveau spec, pas une régression
+fonctionnelle. Détails complets dans la section 11 de
+[`SMARTSITE-IMPLEMENTATION-REPORT.md`](SMARTSITE-IMPLEMENTATION-REPORT.md).

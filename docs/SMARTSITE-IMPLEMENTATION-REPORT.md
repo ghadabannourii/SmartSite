@@ -289,3 +289,56 @@ natif dans cette version.
 8. **Commit/push effectués après confirmation** : les changements de cette passe ont été commités dans
    `3e33ef2` et poussés sur `origin/feature/backend-fastapi` ; les travaux backend préexistants restent
    exclus.
+
+---
+
+## 11. Suivi post-audit — Étape 1, lot 1 (20 novembre 2026)
+
+Suite à la PHASE 0 (`docs/SMARTSITE-CURRENT-STATE-AUDIT.md`) et à l'accord pour lancer l'Étape 1,
+le premier lot traite le risque **#B6 — fuite d'agrégats de rapports pour le rôle `CLIENT`**.
+
+### Modifications
+
+| Fichier | Changement |
+| --- | --- |
+| `backend/src/modules/reports/reports.service.ts` | `procurementByMonth(query, user)` résout désormais le périmètre via `resolveProjectScope(user, query.projectId)` et ajoute `projectId: { $in: scope }` au `$match`. Les commandes sans `projectId` sont exclues (données internes, fail closed). `stockAlerts(user)` retourne `[]` pour `CLIENT` : `Material` n'ayant pas de `projectId` (seulement un `warehouseId` optionnel), aucun sous-ensemble client fiable ne peut être dérivé. |
+| `backend/src/modules/reports/reports-isolation.spec.ts` | **Nouveau** — 7 tests : 1 projet, 0 projet, tentative d'ID étranger, rôle interne sans filtre, rôle interne avec filtre, refus des alertes stock au CLIENT, conservation des alertes pour un rôle interne. |
+
+### Fonctionnalités conservées
+
+Aucune route, aucun identifiant de permission, aucun workflow, aucun mock ni aucun test existant n'a été
+modifié. Les 189 endpoints, les 7 rôles / 54 permissions et le comportement des rôles internes restent
+identiques. Le travail backend préexistant non commité n'a pas été touché.
+
+### Validation réelle
+
+| Commande | Résultat |
+| --- | --- |
+| `npx vitest run src/modules/reports/reports-isolation.spec.ts` | **1 fichier / 7 tests passés**. |
+| `npm test` | **5 fichiers / 49 tests passés** (contre 4 / 42 avant le lot). |
+| `npm run test:cov` | 5 fichiers / 49 tests passés. Couverture agrégée : **35,53 % statements (199/560)**, **21,98 % branches (91/414)**, **27,67 % functions (31/112)**, **40,12 % lines (187/466)**. |
+| `npm run lint` | **0 erreur**, warnings uniquement. |
+| `npm run build` | **`nest build` OK**. |
+| `git diff --check` | **Aucune erreur**. |
+
+**Explication de la baisse de couverture** : elle est un artefact de mesure, pas une régression.
+Avant le lot, seuls 4 specs purement utilitaires étaient chargés (116 statements au dénominateur).
+Le nouveau spec importe `reports.service.ts`, ce qui ajoute au dénominateur 9 modules de dépendances
+(`projects.service.ts`, `pagination.dto.ts`, `business.exception.ts`, `mongo.util.ts`,
+`serialize.util.ts`, schémas, etc.) : 560 statements. Les fichiers déjà couverts restent à 100 %
+(`security/jwt.service.ts`, `utils/password-policy.util.ts`, `utils/time.util.ts`). Aucun test n'a été
+supprimé ou affaibli pour masquer ce changement. Une couverture ciblée du service de rapports sera
+ajoutée dans un lot ultérieur si elle est jugée nécessaire.
+
+### Problèmes restants et risques
+
+- #B6 reste à vérifier sur les autres modules (projets, notifications, documents, avancement, jalons).
+- #B7 upload/delete de fichiers avec `projects.read`, #B8 13 DTO de transition, #B1-#B5 auth,
+  #B9 commentaires de tâches, E2E non commités.
+- Décision métier à confirmer : les commandes sans `projectId` n'apparaissent plus dans les rapports
+  `CLIENT`, et les alertes de stock leur sont entièrement masquées. Si le portail client doit afficher
+  des stocks, il faudra d'abord rendre `Material` ou `Warehouse` project-scoped, puis lever le fail closed.
+
+### Prochain lot
+
+#B7 — permissions d'upload, de métadonnées, de téléchargement et de suppression de fichiers.

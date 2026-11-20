@@ -1,0 +1,232 @@
+# SmartSite AI — Audit de l'état réel (PHASE 0)
+
+> Date : 20 novembre 2026 · Branche : `feature/backend-fastapi` · Dernier commit : `6aca26b`
+>
+> **Périmètre** : audit statique complet du code source, puis exécution réelle des trois suites de
+> validation. Le code source est la référence finale ; ce document consigne les écarts avec la
+> documentation. **Aucun fichier existant n'a été modifié pendant la PHASE 0**, seul ce document a
+> été créé.
+
+## Légende des états
+
+| État | Signification |
+| --- | --- |
+| `COMPLETED` | Implémenté réellement, vérifié dans le code (et testé si indiqué). |
+| `PARTIAL` | Existe mais incomplet, non sécurisé ou non branché. |
+| `MOCK` | Simulation explicite et étiquetée, fonctionnelle pour la démo. |
+| `MISSING` | Absent du code. |
+| `NEEDS_VERIFICATION` | Non vérifiable par statique seul (runtime, CI distante, concurrence). |
+
+---
+
+## 0. État Git et périmètre
+
+| Domaine | Fonctionnalité | État réel | Fichiers | Problème | Action | Priorité |
+|---|---|---|---|---|---|---|
+| Git | Branche de travail | `COMPLETED` | — | `feature/backend-fastapi`, HEAD `6aca26b` (« docs: expand generated-file inventory and technical reference »). Aucun conflit. | Aucune. | — |
+| Git | Travail préexistant non commité | `NEEDS_VERIFICATION` | `backend/src/common/utils/serialize.util.ts`, `backend/test/phase1-smoke.e2e-spec.ts`, `backend/vitest.config.e2e.ts`, `backend/.github/`, `backend/test/{auth,business,rbac}.e2e-spec.ts`, `backend/test/{global-setup,setup-env}.ts`, `backend/test/helpers/`, `backend/test/probe-mms.mjs` | 11 chemins non suivis/modifiés, antérieurs à cet audit. Contiennent l'essentiel de la suite E2E. | Ne pas écraser. Demander confirmation avant intégration ou commit. Analyser séparément. | P0 |
+| Docs | Écart documentation ↔ code | `PARTIAL` | `backend/AGENTS.md`, `backend/docs/PHASE-0-AUDIT.md`, `.env.example` | `AGENTS.md` affirme un `ObserveModule` câblé et `OBSERVE_APP_KEY/SECRET` : **absent** de `app.module.ts` et de `.env.example`. Docs annoncent « 28 modules » : en réalité 30 imports (28 métier/infra + 2 dynamiques). | Corriger les documents pour refléter le code réel. Ne pas créer de module factice. | P2 |
+
+---
+
+## 1. Frontend (`frontend/`)
+
+### 1.1 Architecture et surface
+
+| Domaine | Fonctionnalité | État réel | Fichiers | Problème | Action | Priorité |
+|---|---|---|---|---|---|---|
+| Frontend | Stack et démarrage | `COMPLETED` | `frontend/package.json`, `vite.config.ts`, `tsconfig.app.json` | React 18, TS 5.8, Vite 5, Router 6, Zustand 5, TanStack Query 5. Typecheck/tests/lint/build verts. | Aucune. | — |
+| Frontend | Routage | `COMPLETED` | `src/App.tsx:145-200` | 40 routes : publiques (`/`, `/login`, `/register`, `/unauthorized`), `/dashboard`, management, opérations, IA, admin, `/client/*`, redirects legacy, 404. | Aucune. | — |
+| Frontend | Gardes de route | `COMPLETED` | `src/App.tsx:68-122` | `ProtectedRoute` : non-auth → `/login` ; CLIENT hors zones → `/unauthorized` ; contrôle rôle + permission via matrice live. `PublicRoute` redirige selon le rôle. | Aucune, sauf bugs #F1/#F2 ci-dessous. | — |
+| Frontend | Pages | `COMPLETED` | `src/pages/**` (39 `.tsx`) | 32 pages routées + formulaires enfants. États loading/empty/error/success présents (`PageSkeleton`, `EmptyState`, toasts). | Aucune, sauf #F3. | — |
+| Frontend | Services mock | `MOCK` | `src/services/mock/*.ts` (24 fichiers) | Persistance `localStorage`, préfixe `smartsite_`, latence 350 ms (`storage.service.ts:5-10`). CRUD métier complet et règles de transitions. | Conserver en mode démo ; prévoir bascule configuration vers API (Phase 1). | P1 |
+| Frontend | Stores Zustand | `COMPLETED` | `src/stores/{auth,permissions,ui}-store.ts` | Session persistée `smartsite_auth`, matrice live, i18n FR/EN/AR, thème. Reset préserve `auth`/`ui`/`auth_session` (vérifié, non-bug). | Aucune. | — |
+| Frontend | RBAC | `COMPLETED` | `src/constants/permissions.ts`, `permission-catalog.ts`, `src/hooks/usePermission.ts`, `src/components/common/PermissionGate.tsx` | 7 rôles, 54 permissions, 17 groupes. `Can`, `IfPermission`, hooks `usePermission/useAnyPermission`, nav filtrée. | Voir #F1 (nav IA non alignée). | P1 |
+| Frontend | Typage entités | `COMPLETED` | `src/types/index.ts` (575 lignes) | Interfaces pour toutes les entités, unions de statuts, `PaginatedResult<T>`, `ApiResponse<T>`. Aucun ID branding, aucun type généré depuis OpenAPI. | Générer/aligner les types lors du branchement API. | P2 |
+| Frontend | Validation formulaires | `COMPLETED` | Zod dans 15+ pages | `safeParse` + mapping `path` → erreurs champ. Validation métier complémentaire dans les services mock. | Aucune, sauf #F3. | — |
+| Frontend | Client HTTP | `MISSING` | — | Aucun `fetch`/`axios`/`XMLHttpRequest` applicatif. 9 correspondances réseau = Google Fonts, tuiles OSM/CARTO, namespace SVG, `import.meta.env.MODE`. `QueryClient` configuré mais **aucun `useQuery`/`useMutation`**. | Créer le client HTTP centralisé + configuration (Phase 1). | P0 |
+| Frontend | Configuration environnement | `MISSING` | — | Aucun `.env`, aucun `VITE_*`. Seule lecture `import.meta.env.MODE`. | Créer `.env.example` (URLs publiques uniquement, jamais de secret). | P0 |
+| Frontend | Tests | `COMPLETED` | `src/test/*.test.ts{,x}` (8 fichiers) | **44 tests exécutés, 44 passés** (voir §5). Couverture : auth, persistance, RBAC, nav, écrans, workflows, IA, rapports. | Combler #F4 écarts de test. | P1 |
+
+### 1.2 Bugs etécarts frontend confirmés
+
+| Domaine | Fonctionnalité | État réel | Fichiers | Problème | Action | Priorité |
+|---|---|---|---|---|---|---|
+| Frontend | Navigation IA vs gardes | `PARTIAL` | `src/constants/navigation.ts:26,57-61`, `src/utils/nav-access.ts:14`, `src/App.tsx:173-177`, `src/constants/permissions.ts:62-93` | **#F1** : liens IA affichés par rôle statique alors que les routes exigent `ai.read`/`ai.use`. `SITE_MANAGER` et `PROCUREMENT_MANAGER` voient des liens menant à `/unauthorized` ; `QHSE_MANAGER` voit Tool Calling sans `ai.use`. | Résoudre la visibilité via `effectivePermissions` (comme le reste de la nav) ; ajouter test de parité nav↔route. | P1 |
+| Frontend | Récupération `/unauthorized` | `PARTIAL` | `src/pages/Unauthorized.tsx:16-22`, `src/App.tsx:66,134,151` | **#F2** : lien unique vers `/dashboard`, or CLIENT en est exclu → boucle `/unauthorized`. | Choisir la destination selon le rôle (`/client/overview` pour CLIENT). Test associé. | P1 |
+| Frontend | Écran Matériaux routé | `PARTIAL` | `src/App.tsx:34,165`, `src/pages/materials/MaterialsEnhanced.tsx:1254,1259` | **#F3** : `/materials` utilise `MaterialsEnhanced` dont les boutons Éditer/QR sont des toasts. Le `Materials.tsx` complet n'est atteint que par un test. | Raccorder les actions manquantes de `MaterialsEnhanced` au service réel, sans changer la route. | P1 |
+| Frontend | Réinitialisation mot de passe | `MOCK` | `src/pages/users/Users.tsx:209-215` | **#F5** : message « email envoyé » mais seule la date `lastLogin` locale est réécrite ; aucun service mail. | Étiqueter clairement « simulation » côté UI en attendant NestJS. | P2 |
+| Frontend | IA (5 modules) | `MOCK` | `pages/ai/*`, `services/mock/{ai.mock-service,rag.mock,tool-calling.mock-service}.ts`, `constants/ai-tools.ts` | **#F6** : simulations déterministes correctement étiquetées (Copilot, prédictions, RAG lexical, vision, tool calling). 10 outils : 6 lecture / 4 écriture. Aucun LLM, embedding, vector DB ni inférence. | Conserver le mode simulation ; transformer en Phase 5 sans perdre contrats ni libellés. | P2 |
+| Frontend | Tests RBAC/écrans | `PARTIAL` | `src/test/nav-rbac.test.tsx:35-53`, `src/test/screens.test.tsx:8,34` | **#F4** : pas de test d'alignement nav↔garde ni de la boucle #F2 ; les tests d'écran ciblent `Materials.tsx` (non routé). | Ajouter les tests manquants. | P1 |
+
+---
+
+## 2. Backend NestJS (`backend/`)
+
+### 2.1 Socle, modules et sécurité
+
+| Domaine | Fonctionnalité | État réel | Fichiers | Problème | Action | Priorité |
+|---|---|---|---|---|---|---|
+| NestJS | Bootstrap / pipeline global | `COMPLETED` | `src/main.ts`, `src/configure-app.ts:32-121` | Helmet, cookie-parser, limits, `RequestIdMiddleware`, `SanitizeMiddleware`, `OriginCheckMiddleware`, CORS allowlist, préfixe `/api/v1`, `ValidationPipe` strict (whitelist/forbid/transform), Swagger, envelope, filtre d'exceptions. | Aucune, sauf #B16. | — |
+| NestJS | Graphe de modules | `COMPLETED` | `src/app.module.ts:40-104` | 30 imports : `ConfigModule`, `ThrottlerModule` + **28 modules** métier/infra. 4 guards globaux (`ThrottlerGuard → JwtAuthGuard → RolesGuard → PermissionsGuard`), 1 interceptor, 1 filtre. | Aucune. Corriger la doc « 28 ». | — |
+| NestJS | Authentification | `COMPLETED` | `src/modules/auth/*`, `src/common/security/*` | Argon2id, JWT access, refresh tokens hachés avec rotation + détection de réutilisation + révocation de famille, OTP, CAPTCHA, throttle persistant. Voir bugs #B1-#B5. | Corriger les bugs de course/validation. | P0 |
+| NestJS | Autorisation | `COMPLETED` | `src/common/guards/{jwt-auth,roles,permissions}.guard.ts`, `src/modules/auth/jwt.strategy.ts:32-60` | Permissions **résolues depuis MongoDB à chaque requête**. 7 rôles / 54 permissions alignés avec le frontend. `@Permissions()` ×162, `@RequireAnyPermissions()` ×6, `@Public()` ×10, `@Throttle()` ×9. `@Roles()` existe mais **0 usage**. | Aucune pour le socle. | — |
+| NestJS | Isolation CLIENT serveur | `PARTIAL` (lot 1 livré) | `src/modules/projects/projects.service.ts:38-45`, `src/modules/reports/reports.service.ts:290-323`, `src/modules/reports/reports-isolation.spec.ts` | **#B6** : `resolveProjectScope(user)` déjà utilisé par la plupart des modules. **Lot 1 (20 nov.)** : `procurementByMonth()` est désormais scopé via `resolveProjectScope()` (commandes sans `projectId` exclues, ID arbitraire refusé) et `stockAlerts()` retourne `[]` pour `CLIENT` (`Material` n'est pas project-scoped → fail closed). Les autres modules restent à vérifier. | Terminer la revue des agrégations restantes ; les cas client 0/1/plusieurs projets et ID arbitraire sont déjà couverts pour les rapports. | P0 (partiellement traité) |
+| NestJS | Validation DTO | `PARTIAL` | 24 fichiers DTO (85 classes), 13 `@Body()` inline | **#B8** : 13 endpoints de transition utilisent des types TypeScript inline (4 demandes matériel, 6 commandes, 3 livraisons) → `ValidationPipe` ne peut pas valider au runtime. | Créer des DTO de classe avec class-validator pour ces 13 endpoints. | P0 |
+| NestJS | Permissions fichiers | `PARTIAL` | `src/modules/files/files.controller.ts:62,96,106,117`, `src/common/constants/permissions.ts:266` | **#B7** : upload/métadonnées/download/delete tous gardés par `projects.read`, que détient `CLIENT`. Pas de `files.create`/`files.delete`. | Introduire des permissions dédiées (avec migration documentée) ou restreindre par rôle + périmètre projet. | P0 |
+| NestJS | Commentaires tâches | `PARTIAL` | `src/modules/tasks/tasks.controller.ts:144-162` | **#B9** : `POST` et `DELETE /tasks/:id/comments` exigent seulement `tasks.read`. | Passer en `tasks.update` (ou permission dédiée). | P1 |
+| NestJS | Stockage fichiers | `PARTIAL` | `src/modules/files/files.service.ts:43-69` | Stockage local opérationnel ; driver S3 lève volontairement « not yet configured ». **#B15** : limite Multer 20 Mo vs 10 Mo validés (incohérence doc/effet). | Harmoniser les limites ; implémenter S3/minIO si retenu. | P1 |
+| NestJS | Modules AI côté backend | `MISSING` | — | Aucun controller/service AI. Seules les permissions `ai.read`/`ai.use` existent. | Prévoir les endpoints IA en Phase 4/5 (proxy FastAPI). | P1 |
+| NestJS | Télémétrie Observe | `MISSING` | `backend/AGENTS.md:28`, `backend/docs/PHASE-0-AUDIT.md:30,45` | **#B12** : documenté mais totalement absent du code et de la config. | Corriger la documentation (pas d'ajout de module fictif). | P2 |
+| NestJS | Audit serveur | `COMPLETED` | `src/modules/audit/*` | 3 endpoints, enregistrement des événements, rétention configurée. Vérifier l'absence de secrets/PII dans les charges utiles lors de l'intégration. | Revue ciblée en Phase 1. | P1 |
+| NestJS | Tests | `COMPLETED` (unitaires) / `PARTIAL` (E2E) | 5 `*.spec.ts` (49 cas runtime) + 4 `*.e2e-spec.ts` (57 tests statiques) | **49 tests unitaires exécutés, 49 passés** après ajout de `reports-isolation.spec.ts` (7 tests). Les E2E sont majoritairement **non commités** et n'ont pas été exécutés. | Intégrer les E2E au dépôt après accord ; exécuter `test:e2e` avec MongoDB mémoire. | P0 |
+
+### 2.2 Endpoints réellement disponibles (189, préfixe `/api/v1`)
+
+| Domaine | Base | Méthodes / chemins | État réel | Fichiers | Problème | Action | Priorité |
+|---|---|---|---|---|---|---|---|
+| Auth | `/auth` | POST `/register`, `/login`, `/verify-login-otp`, `/resend-otp`, `/refresh`, `/logout`, `/logout-all`, `/change-password`, `/forgot-password`, `/verify-reset-otp`, `/reset-password` ; GET `/me`, `/sessions`, `/sessions/history` ; DELETE `/sessions/:sessionId` (15) | `COMPLETED` | `auth.controller.ts` | #B1-#B5 | Corriger. | P0 |
+| Health | `/health` | GET `/`, `/ready` (2) — `@Public()` | `COMPLETED` | `health.controller.ts` | Aucun. | — | — |
+| Projects | `/projects` | GET `/stats`,`/all`,`/`,`/:id` ; POST `/` ; PATCH `/:id` ; DELETE `/:id` (7) | `COMPLETED` | `projects.controller.ts` | #B6 partiel (#B16 null guard) | Durcir. | P1 |
+| Clients | `/clients` | GET `/stats`,`/all`,`/`,`/:id` ; POST `/` ; PATCH `/:id` ; DELETE `/:id` (7) | `COMPLETED` | `clients.controller.ts` | Aucun bloquant. | — | — |
+| Users | `/users` | GET `/stats`,`/`,`/:id`,`/:id/permissions` ; POST `/` ; PATCH `/:id` ; POST `/:id/toggle-status` ; DELETE `/:id` (8) | `COMPLETED` | `users.controller.ts` | Aucun bloquant. | — | — |
+| Employees | `/employees` | GET `/stats`,`/all`,`/`,`/:id` ; POST `/` ; PATCH `/:id` ; DELETE `/:id` (7) | `COMPLETED` | `employees.controller.ts` | Aucun. | — | — |
+| Teams | `/teams` | GET `/stats`,`/all`,`/`,`/:id` ; POST `/` ; PATCH `/:id` ; DELETE `/:id` (7) | `COMPLETED` | `teams.controller.ts` | Aucun. | — | — |
+| Roles | `/roles` | GET `/`,`/:code` ; PUT `/:code/permissions` ; POST `/:code/permissions/toggle`,`/group` (5) | `COMPLETED` | `roles.controller.ts` | Aucun. | — | — |
+| Permissions | `/permissions` | GET `/`,`/catalog`,`/matrix`,`/me`,`/roles-with/:permission`,`/overrides`,`/overrides/:userId` ; PUT/DELETE `/overrides/:userId` (9) | `COMPLETED` | `permissions.controller.ts` | Avertissement lint `await-thenable` ligne 22. | Nettoyer. | P2 |
+| Suppliers | `/suppliers` | GET `/stats`,`/all`,`/nearby`,`/`,`/:id` ; POST `/` ; PATCH `/:id` ; DELETE `/:id` (8) | `COMPLETED` | `suppliers.controller.ts` | Aucun. | — | — |
+| Materials | `/materials` | GET `/stats`,`/all`,`/low-stock`,`/`,`/:id` ; POST `/` ; PATCH `/:id` ; DELETE `/:id` (8) | `COMPLETED` | `materials.controller.ts` | Aucun. | — | — |
+| Inventory | `/inventory` | GET `/stats`,`/low-stock`,`/materials/:materialId`,`/warehouses/:warehouseId`,`/`,`/:id` (6) | `COMPLETED` | `inventory.controller.ts` | Aucun. | — | — |
+| Warehouses | `/warehouses` | GET `/stats`,`/all`,`/`,`/:id` ; POST `/` ; PATCH `/:id` ; DELETE `/:id` (7) | `COMPLETED` | `warehouses.controller.ts` | Aucun. | — | — |
+| Stock movements | `/stock-movements` | GET `/stats`,`/`,`/:id` ; POST `/` (4) | `COMPLETED` | `stock-movements.controller.ts` | Aucun. | — | — |
+| Material requests | `/material-requests` | GET `/stats`,`/`,`/:id` ; POST `/`; PATCH `/:id`,`/:id/transition` ; POST `/:id/{submit,approve,reject,cancel}` ; DELETE `/:id` (11) | `PARTIAL` | `material-requests.controller.ts:135,145,155,169` | #B8 (4 bodies inline). | DTO. | P0 |
+| Purchase orders | `/purchase-orders` | GET `/stats`,`/`,`/:id` ; POST `/` ; PATCH `/:id`,`/:id/transition` ; POST `/:id/{submit,approve,reject,send,close,cancel}` ; DELETE `/:id` (13) | `PARTIAL` | `purchase-orders.controller.ts:135-185` | #B8 (6 bodies inline). | DTO. | P0 |
+| Deliveries | `/deliveries` | GET `/stats`,`/`,`/:id` ; POST `/` ; PATCH `/:id/transition` ; POST `/:id/{receive,dispatch,inspect,reject}` ; DELETE `/:id` (10) | `PARTIAL` | `deliveries.controller.ts:139,149,163` | #B8 (3 bodies inline). | DTO. | P0 |
+| Tasks | `/tasks` | GET `/stats`,`/my`,`/`,`/:id`,`/:id/comments` ; POST `/`,`/:id/comments` ; PATCH `/:id`,`/:id/status` ; DELETE `/:id`,`/:id/comments/:commentId` (11) | `PARTIAL` | `tasks.controller.ts:144-162` | #B9. | Permissions. | P1 |
+| Progress | `/progress` | GET `/stats`,`/`,`/:id` ; POST `/`,`/:id/validate` ; DELETE `/:id` (6) | `COMPLETED` | `progress.controller.ts` | Aucun. | — | — |
+| Incidents | `/incidents` | GET `/stats`,`/`,`/:id` ; POST `/` ; PATCH `/:id`,`/:id/transition`,`/:id/corrective-actions/:actionId` ; POST `/:id/corrective-actions` ; DELETE `/:id` (9) | `COMPLETED` | `incidents.controller.ts` | Aucun. | — | — |
+| Notifications | `/notifications` | GET `/count`,`/`,`/:id` ; POST `/` ; PATCH `/mark-read`,`/mark-all-read`,`/:id/mark-unread` ; DELETE `/all`,`/:id` (9) | `COMPLETED` | `notifications.controller.ts` | Aucun. | — | — |
+| Reports | `/reports` | GET `/dashboard`,`/project-progress`,`/incident-trend`,`/budget-consumption`,`/procurement`,`/stock-alerts`,`/project-status-distribution` (7) | `COMPLETED` (lot 1) | `reports.service.ts:290-323`, `reports-isolation.spec.ts` | #B6 corrigé pour les 2 agrégations : achats scopés aux projets du CLIENT, alertes stock refusées au CLIENT. Aucun ID de permission ni route modifié. | Aucune pour ces 2 endpoints ; revue des autres modules en cours. | — |
+| Files | `/files` | GET `/`,`/:id`,`/:id/download` ; POST `/upload` ; DELETE `/:id` (5) | `PARTIAL` | `files.controller.ts:62-117` | #B7, #B15. | Permissions + limites. | P0 |
+| Audit | `/audit-logs` | GET `/`,`/modules`,`/:id` (3) | `COMPLETED` | `audit.controller.ts` | Aucun. | — | — |
+| Settings | `/settings` | GET `/`,`/preferences` ; PATCH `/`,`/preferences` ; POST `/preferences/reset` (5) | `COMPLETED` | `settings.controller.ts` | Aucun. | — | — |
+| **Total** | **25 controllers** | **189 endpoints** (GET 95, POST 49, PATCH 23, PUT 2, DELETE 20) | — | `src/modules/**` | 103 `ParseObjectIdPipe`, 30 `@ApiBearerAuth()`. | — | — |
+
+---
+
+## 3. Service FastAPI (`backend-fastapi/`)
+
+| Domaine | Fonctionnalité | État réel | Fichiers | Problème | Action | Priorité |
+|---|---|---|---|---|---|---|
+| FastAPI | Application / CORS | `PARTIAL` | `app/main.py:16-34`, `app/config.py:12-37` | `/api/v1`, 4 routeurs, CORS allowlist 2 origines localhost:5173, `allow_credentials=False`, méthodes GET/POST/DELETE/OPTIONS. `allow_headers=["*"]`. Pas de handler d'exception, pas de middleware d'auth. | Ajouter auth service-to-service, handlers, limiter les méthodes. | P0 |
+| FastAPI | Health | `COMPLETED` | `app/routers/health.py:12-21` | `GET /health` → `status`, `mode=simulation-locale`, `services`, `checkedAt`. Réponse non typée (`dict`). | Typper avec un modèle Pydantic. | P2 |
+| FastAPI | Prédictions | `MOCK` | `app/services/predictions.py`, `schemas.py:35-52` | 4 règles déterministes : retard (`gap×2.2 + échéance×4 + incidents×6`), budget (`(consommation−avancement)×140`), QHSE (`incidents×18 + échéance×1.5`), rupture (`pression×fiabilité`). Scores 0–100, seuils 25/50/75, `simulated=True`, `mode=regles-explicables`. **#A1** : échéances dépassées comptées 0 (`max(...,0)`) ; **#A2** : fiabilité multiplie le risque à l'envers ; **#A3** : horodatages non déterministes malgré la mention. | Corriger #A1/#A2 ; documenter #A3 ; garder `simulated=True`. | P1 |
+| FastAPI | RAG | `MOCK` | `app/services/rag.py`, `app/routers/rag.py` | 6 endpoints. Chunking 420/60, TF-IDF cosinus sur termes de requête, 4 documents seed, citations `[doc#chunk:n]`, filtre `projectId`, historique et stats. **Aucun embedding, vector DB ni LLM**. **#A6** : `status="draft"` recherchable ; **#A7** : historique non purgé après suppression ; **#A8** : état en mémoire (non persistant, divergent multi-workers) ; **#A13** : IDF calculé avant filtre projet. | Corriger #A6/#A7 ; définir persistance ; conserver `mode=simulation-lexicale`. | P1 |
+| FastAPI | Vision | `MOCK` | `app/services/vision.py`, `app/routers/vision.py` | 2 endpoints. PNG/JPEG/WebP, 5 Mo, 6 types d'analyse, détections dérivées de `sha256(filename:type)`, bbox bornés, `simulated=True` + disclaimer. **#A9** : le hash ignore le contenu de l'image ; **#A10** : validation « MIME/taille » sur métadonnées JSON seulement, pas de fichier uploadé. | Ne pas annoncer comme réel ; ajouter `UploadFile` + lecture magic bytes quand la vraie inférence arrivera. | P1 |
+| FastAPI | Schémas Pydantic | `COMPLETED` | `app/schemas.py` (14 modèles, 3 alias) | Contraintes `Field` (ge/le/gt/min_length), marqueurs de simulation sur 5 champs. `ProjectStatus` alias inutilisé ; `RagResult.score`, `Detection.bbox`, `VisionResponse.confidence` sans bornes. | Compléter les bornes ; retirer l'alias mort. | P2 |
+| FastAPI | Gestion d'erreurs | `PARTIAL` | `app/routers/*.py`, `main.py` | 422 (Pydantic), 400 (MIME/taille/ doublon / texte vide), 404 (doc introuvable), 204 (delete). Aucun handler global → format `detail` divergent de NestJS (`message`/`error`/`statusCode`). | Normaliser les erreurs + adaptateur dans le client NestJS. | P1 |
+| FastAPI | Limites / sécurité | `MISSING` | `app/main.py`, `config.py:31-33` | **Aucun** auth, RBAC, rate limit, limite de corps, borne sur listes `projects`/`materials`/`content`. `int()` d'env non protégé → crash au démarrage. `/docs`, `/redoc`, `/openapi.json` publics. | Ajouter middleware auth, limites, validation d'env, désactiver docs en prod. | P0 |
+| FastAPI | Tests | `COMPLETED` | `tests/test_api.py` (4), `tests/test_services.py` (15 fonctions, 3 paramétrages) | **29 tests exécutés, 29 passés** (voir §5). 19 fonctions → 29 cas. Pas de test HTTP 422/404, CORS, concurrence, env. | Ajouter les tests de sécurité et de limites. | P1 |
+| FastAPI | Intégration NestJS | `MISSING` | — | Aucun appel réseau vers FastAPI depuis NestJS ou le frontend. Contrat = body imbriqué `{"projects":[…],"materials":[…]}`. Codes d'erreur et enums français (`regles-explicables`, `simulation-lexicale`) à mapper. | Définir contrats OpenAPI partagés + jeton de service. | P0 |
+
+---
+
+## 4. Cohérence inter-composants
+
+| Domaine | Fonctionnalité | État réel | Fichiers | Problème | Action | Priorité |
+|---|---|---|---|---|---|---|
+| Cohérence | 54 permissions / 7 rôles | `COMPLETED` | `frontend/src/constants/{permissions,permission-catalog}.ts`, `backend/src/common/constants/permissions.ts` | Parité exacte des clés et matrices (test backend `permissions.spec.ts` ×7). `CLIENT = projects.read, reports.read, notifications.read`. | Aucune. | — |
+| Cohérence | Statuts métier | `COMPLETED` | `backend/src/common/constants/enums.ts`, `frontend/src/types/index.ts` | ProjectStatus, TaskStatus, MaterialRequestStatus, PurchaseOrderStatus, DeliveryStatus alignés. `MovementType` backend ajoute `RELEASE_RESERVATION`/`CONSUMPTION` (documenté). | Aucune. | — |
+| Cohérence | Conventions d'IDs | `COMPLETED` (avec garde-fou) | `frontend/src/types/index.ts`, `*.schema.ts` | Frontend `u1/p1/cl1/e1`, backend `ObjectId`. Aucun mapping HTTP encore. | Ne jamais mélanger ; mapper explicitement en Phase 1. | P0 |
+| Cohérence | Formats de réponses | `MISSING` | `ResponseInterceptor` (NestJS), FastAPI sans handler | Enveloppe NestJS vs `detail` FastAPI vs `ApiResponse<T>` frontend (type non utilisé). | Définir une enveloppe unique et un adaptateur. | P1 |
+| Cohérence | Formats de dates | `PARTIAL` | `schemas.py`, DTO NestJS, frontend | ISO 8601 UTC côté FastAPI, strings ISO côté NestJS, formatting local côté frontend (tri ISO corrigé). | Centraliser le formatage localisé en Phase 7. | P2 |
+| Cohérence | Règles métier | `PARTIAL` | `frontend/src/services/mock/*`, `backend/src/modules/*` | Workflows (demande → commande → livraison → stock, incidents, tâches) existent des deux côtés mais **ne partagent pas encore de source de vérité**. Frontend = mémoire locale, backend = MongoDB. | Migration progressive avec mode démo/API explicite (Phase 1). | P0 |
+| Cohérence | IA | `PARTIAL` | `frontend/src/pages/ai/*`, `backend-fastapi/*` | Mêmes domaines (Copilot, prédictions, RAG, vision, tool calling) mais contrats distincts, sans pont. Permissions `ai.read/use` côté backend sans endpoint. | Passer par NestJS pour préserver RBAC. | P1 |
+
+---
+
+## 5. Tests réellement exécutés et résultats (20 nov. 2026)
+
+Commandes exactes exécutées localement, telles que demandées :
+
+| Commande | Résultat réel |
+|---|---|
+| `cd frontend && npx tsc --noEmit -p tsconfig.app.json && npm test && npm run lint && npm run build` | **OK** · typecheck sans erreur · **8 fichiers / 44 tests passés** · lint **0 erreur / 35 warnings** · build **✓ 3658 modules transformés**, ✓ terminé en 13,80 s. |
+| `cd backend && npm test && npm run test:cov && npm run lint && npm run build` | **OK (PHASE 0)** · **4 fichiers / 42 tests passés** · couverture **100 % statements (116/116), 94,93 % branches (75/79), 100 % functions (25/25), 100 % lines (109/109)** · lint **0 erreur** · `nest build` OK. **OK (Étape 1, lot 1)** : **5 fichiers / 49 tests passés** · lint **0 erreur** · `nest build` OK · couverture **35,53 % statements (199/560), 21,98 % branches (91/414), 27,67 % functions (31/112), 40,12 % lines (187/466)** — baisse **uniquement due à l'élargissement du dénominateur** : le nouveau spec importe `reports.service.ts` et 9 modules de dépendances (560 statements au lieu de 116), dont `projects.service.ts`, `pagination.dto.ts`, `business.exception.ts`, `mongo.util.ts` et `serialize.util.ts`. Les fichiers précédemment couverts restent à 100 % ; ce n'est pas une régression fonctionnelle. |
+| `cd backend-fastapi && python -m pytest -q` | **OK** · **29 passed**, 1 warning `pytest-asyncio`, 0,96 s (Python 3.14 local ; CI fixe 3.11 → `NEEDS_VERIFICATION` en environnement CI). |
+
+Détail frontend (44) : `permissions` 9 · `screens` 8 · `foundations` 7 · `mock-workflows` 6 · `ai-reports` 5 · `procurement-planning-incidents` 5 · `nav-rbac` 3 · `example` 1.
+
+Détail backend unitaire (42 cas runtime) : `utils.spec` 21 · `security-crypto.spec` 9 · `permissions.spec` 7 · `workflow-status.spec` 5. (L'inventaire statique ne comptait que 34 blocs `it(` ; les cas paramétrés de `utils.spec` portent le total exécuté à 42.)
+
+Détail FastAPI (29) : `test_api` 4 · `test_services` 25 cas (15 fonctions, paramétrages 3+8+2).
+
+**Non exécutés / non vérifiés** : E2E NestJS (57 tests, majoritairement non commités), CI GitHub distante (12 jobs déclarés, résultat du runner non lu), concurrence `RagEngine`, exécution Python 3.11 en CI.
+
+---
+
+## 6. Problèmes de sécurité prioritaires (classés)
+
+| Priorité | Problème | Référence | Impact |
+|---|---|---|---|
+| **P0** | Aucune authentification sur les 10 endpoints FastAPI | §3 | Service IA exposé sans contrôle d'accès. |
+| **P0 — lot 1 traité** | Fuite d'agrégats globaux pour `CLIENT` (`procurementByMonth`, `stockAlerts`) | #B6 | **Corrigé** : achats scopés aux projets authentifiés, alertes stock refusées au CLIENT, 7 tests de non-régression. Revue des autres modules restante. |
+| **P0** | Upload/delete de fichiers avec `projects.read` (détenu par `CLIENT`) | #B7 | Élève de permission critique. |
+| **P0** | 13 endpoints de transition sans DTO validé | #B8 | contournement de la validation au runtime. |
+| **P0** | Aucun client HTTP / config d'environnement frontend | §1.1 | Blocage de toute intégration réelle. |
+| **P0** | Travail E2E non commité (57 tests) | §0 | Aucune preuve E2E versionnée. |
+| **P1** | Énumération de comptes à l'inscription | #B1 | Réponse différente selon existence du compte. |
+| **P1** | Course sur limite de tentatives OTP | #B2 | `$inc` sans condition `attempts < max`. |
+| **P1** | Ticket reset consommé avant validation du mot de passe | #B3 | Utilisateur bloqué hors du flux. |
+| **P1** | Rotation refresh avant validation finale de l'utilisateur | #B4 | Client avec jeton révoqué sans remplacement. |
+| **P1** | Action reCAPTCHA non liée | #B5 | Jeton d'une autre action accepté. |
+| **P1** | Commentaires tâches en `tasks.read` | #B9 | Lecture = écriture. |
+| **P1** | Frontend : nav IA désalignée des gardes, boucle `/unauthorized`, écran Matériaux partiel | #F1-#F3 | Expérience et perception de sécurité dégradées. |
+| **P1** | FastAPI : règles retard/fiabilité erronées, état non persistant, erreurs non normalisées | #A1-#A13 | Résultats trompeurs malgré l'étiquette simulation. |
+| **P2** | Incohérences documentaires (Observe, « 28 modules », limites upload 10/20 Mo, `INITIAL_ADMIN_*` vs `ADMIN_*`, `FRONTEND_URL` vs `APP_URL`) | #B12, #B15, §0 | Documentation non fiable. |
+
+---
+
+## 7. Plan d'exécution ordonné (dépendances et priorités)
+
+| Étape | Travaux | Dépendances | Priorité | Critère d'acceptation |
+|---|---|---|---|---|
+| **0 — Audit** | ✅ Réalisé : ce document + 3 audits parallèles + 3 suites exécutées. | Aucune | P0 | Matrice produite, écarts documentés. |
+| **1 — Sécurité NestJS** | **Lot 1 ✅ #B6 rapports livré** ; restent : revue #B6 autres modules, #B7 permissions fichiers, #B8 13 DTO, #B1-#B5 auth, #B9 commentaires, intégration E2E. | Étape 0 | **P0** | Tests d'isolation client (0/1/plusieurs projets + ID arbitraire) verts pour les rapports ; E2E commités et exécutés. |
+| **2 — Auth frontend/backend** | Client HTTP centralisé, `.env.example`, login/logout/refresh/OTP/reset, gestion 401/403, redirection par permission. | Étape 1 (guards fiables) | **P0** | Parcours de connexion réel vers NestJS ; session expirée et compte désactivé gérés. |
+| **3 — Intégration métier** | Migration progressive domaine par domaine avec bascule démo/API explicite : management → stocks → achats → opérations → reporting → portail client. | Étapes 1+2 | **P1** | Chaque domaine branché de l'UI jusqu'à MongoDB ; mode démo intact ; aucun mélange silencieux. |
+| **4 — Sécurité FastAPI** | Jeton de service signé (audience/expiration courtes), permissions, Pydantic strict, limites payload/fichiers, handlers d'erreurs, logs sans données sensibles. | Étape 2 (NestJS émetteur) | **P0** | Aucun endpoint IA joignable sans jeton valide ; contrats documentés. |
+| **5 — Intégration IA** | Copilot (Ollama), RAG (embeddings + vector store + citations réelles), outils (6 lecture/4 écriture), prédictions ML évaluées, vision (YOLO). **Conserver le mode simulation étiqueté.** | Étapes 3+4 | **P1** | Chaque module declare `mode: real|simulation` ; modèles réels évalués et versionnés avant annonce. |
+| **6 — Fonctionnalités complémentaires** | Stockage objet sécurisé, contrats, factures (sans paiement réel), export PDF, notifications temps réel. | Étape 3 | **P2** | Parcours complets et permissions respectées. |
+| **7 — UX / i18n / qualité** | Responsive, accessibilité clavier/contrastes, FR/EN/AR RTL, correction #F1-#F5, tests nav↔route. | Étape 3 | **P1** | 0 régression visuelle ; tests d'accessibilité et de parité nav ajoutés. |
+| **8 — CI/CD et déploiement** | Docker 3 services + compose, healthchecks, volumes MongoDB, environnements dev/test/staging/prod, observabilité justifiée. | Étapes 1-7 | **P1** | CI 12 jobs verte sur runner ; staging documenté ; aucun identifiant démo en prod. |
+
+Règle de séquencement : une étape bloquante est documentée ; seuls les travaux indépendants se poursuivent. Qualité et intégration réelles priment sur la quantité.
+
+---
+
+## 8. Décisions conservées et limites de cet audit
+
+- Aucune fonctionnalité simulée n'a été supprimée ; aucune route ni identifiant de permission modifié.
+- Le travail backend non commité n'a été **ni modifié ni intégré**.
+- Les 37 fichiers créés et les 12 commits documentés dans `README-MODIFICATIONS.md` restent la base.
+- Cet audit est **statique + exécution des suites locales** ; il ne valide pas le comportement HTTP réel (aucun serveur démarré, aucune base MongoDB contactée, aucun appel FastAPI effectué), conformément à la consigne de préparation uniquement.
+- Prochaine action autorisée : **Étape 1**, par petits lots cohérents, avec rapport de validation après chaque lot.
+
+---
+
+## 9. Suivi de l'Étape 1 — lots livrés
+
+### Lot 1 — Isolation CLIENT des rapports (#B6) · 20 novembre 2026
+
+| Élément | Détail |
+| --- | --- |
+| Modifications | `backend/src/modules/reports/reports.service.ts` : `procurementByMonth()` appelle `resolveProjectScope(user, query.projectId)` et ajoute `projectId: { $in: scope }` au `$match` ; `stockAlerts()` retourne `[]` pour `CLIENT` au lieu d'ignorer l'utilisateur. Ajout de `backend/src/modules/reports/reports-isolation.spec.ts` (7 tests). |
+| Fichiers concernés | 2 fichiers backend. Aucun autre fichier source, aucune route, aucune permission, aucun mock, aucun test existant modifié. |
+| Fonctionnalités ajoutées | Aucune nouvelle fonctionnalité ; durcissement de deux agrégations existantes. |
+| Fonctionnalités conservées | 189 endpoints, 7 rôles / 54 permissions, workflows, simulations IA et travail non commité préexistant intacts. Le périmètre des rôles internes est inchangé (aucun filtre ajouté sans `projectId` explicite). |
+| Tests exécutés | `npx vitest run src/modules/reports/reports-isolation.spec.ts` → **7/7** ; chaîne backend complète → **5 fichiers / 49 tests passés** ; `npm run lint` → **0 erreur** ; `npm run build` (`nest build`) → **OK**. |
+| Résultats réels | Couverture agrégée 35,53 % stmts / 21,98 % branches / 27,67 % funcs / 40,12 % lines après import de `reports.service.ts` dans le spec (dénominateur 116 → 560 statements). Les fichiers couverts auparavant restent à 100 %. Aucun test supprimé ni assoupli. |
+| Problèmes restants | #B6 sur les autres modules ; #B7 fichiers ; #B8 DTO ; #B1-#B5 auth ; #B9 commentaires ; E2E non commités/non exécutés. |
+| Risques | Décision métier assumée : les commandes sans `projectId` sont exclues des rapports CLIENT (fail closed) ; les alertes de stock sont globalement indisponibles au CLIENT car `Material` n'est pas project-scoped. À valider avec le métier si le portail client doit afficher des stocks. |
+| Prochaine étape | Lot 2 : #B7 permissions d'upload/delete de fichiers (actuellement `projects.read`, détenu par `CLIENT`). |
