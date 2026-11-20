@@ -921,8 +921,9 @@ aux rôles internes ; il ne dispense jamais un CLIENT de la possession du projet
 
 ### 7. Tests et CI
 
-- Vitest 4 (mocks `vi.fn()`), `mongodb-memory-server` pour les e2e (`auth`, `rbac`, `business`, `phase1-smoke`).
-- Commandes locales réellement exécutées : `npm test` → **4 fichiers / 42 tests passés** ;
+- Vitest 4 (mocks `vi.fn()`), `mongodb-memory-server` pour les e2e (`auth`, `rbac`, `business`, `phase1-smoke`). La suite E2E est désormais versionnée et partage un seul serveur MongoDB mémoire (`globalSetup` + fichier d'URI temporaire) ; `npm run test:e2e` → **4 fichiers / 57 tests passés**.
+- État courant (étape 1, lots 1-7) : `npm test` → **10 fichiers / 98 tests passés** ; `npm run test:cov` → 32,45 % statements / 22,20 % branches / 25,93 % functions / 35,20 % lines ; `npm run lint` → 0 erreur ; `npm run build` → OK.
+- Commandes locales initialement exécutées (phase 0) : `npm test` → **4 fichiers / 42 tests passés** ;
   `npm run test:cov` → couverture **100 % statements / 94,93 % branches / 100 % functions / 100 % lines** ;
   `npm run lint` → 0 erreur ; `npm run build` → pass.
 - `backend/src/common/utils/utils.spec.ts` a été ajouté en premier pour que `test:cov` trouve des tests

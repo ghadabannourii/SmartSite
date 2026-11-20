@@ -350,10 +350,11 @@ CI validée par parsing YAML : `frontend-typecheck`, `frontend-tests`, `frontend
 
 ## 9. Exclusions et restes
 
-Exclus volontairement des commits : `backend/src/common/utils/serialize.util.ts`,
-`backend/test/phase1-smoke.e2e-spec.ts`, `backend/vitest.config.e2e.ts`, `backend/.github/`,
+Initialement exclus puis **intégrés au lot 7** : `backend/src/common/utils/serialize.util.ts`,
+`backend/test/phase1-smoke.e2e-spec.ts`, `backend/vitest.config.e2e.ts`,
 `backend/test/{auth,business,rbac}.e2e-spec.ts`, `backend/test/{global-setup,setup-env}.ts`,
-`backend/test/helpers/`, `backend/test/probe-mms.mjs`.
+`backend/test/helpers/`. Restent exclus volontairement : `backend/.github/` (CI obsolète, le
+workflow racine reste canonique) et `backend/test/probe-mms.mjs` (script de diagnostic). Voir §17.
 
 Restes : pas de HTTP branché, pas de vrai LLM/embedding/vision, pas d'export PDF ; backend à durcir
 (`@Roles()`, périmètre `CLIENT` serveur, upload multipart, permissions tâches/commandes) ; FastAPI
@@ -444,3 +445,18 @@ Détails dans la section 15 du rapport d'implémentation et la section 9 de l'au
 
 Validation : **10 fichiers / 98 tests passés**, lint 0 erreur (warnings préexistants), build OK.
 Détails dans la section 16 du rapport d'implémentation et la section 9 de l'audit d'état courant.
+
+### Lot 7 — Intégration et exécution de la suite E2E
+
+| Fichier | Nature | Contenu |
+| --- | --- | --- |
+| `backend/vitest.config.e2e.ts` | Modifié | `globalSetup`, `setupFiles`, `fileParallelism: false`, timeouts 60 s / 180 s. |
+| `backend/test/global-setup.ts` | Nouveau | Un seul `MongoMemoryServer` partagé, URI écrite dans un fichier temporaire. |
+| `backend/test/setup-env.ts` | Nouveau | Lit l'URI dans chaque worker et injecte l'environnement de test. |
+| `backend/test/helpers/test-app.helper.ts` | Nouveau | Fabrique l'app NestJS par base de données isolée et fournit `seedAndMintToken()`. |
+| `backend/test/{auth,rbac,business}.e2e-spec.ts` | Nouveaux | 57 tests : auth/OTP/reset, matrice RBAC, projets/commandes/incidents. |
+| `backend/test/phase1-smoke.e2e-spec.ts` | Modifié | Réutilise le serveur MongoDB global. |
+| `backend/src/common/utils/serialize.util.ts` | Modifié | Requis par les E2E : sérialisation des documents Mongoose hydratés (cycle `$__`, `toObject()`), sans lui 3 tests échouent. |
+
+Validation : **4 fichiers / 57 tests E2E passés** (`npm run test:e2e`) et **10 fichiers / 98 tests unitaires passés** ; lint 0 erreur, build OK.
+Détails dans la section 17 du rapport d'implémentation et la section 9 de l'audit d'état courant.

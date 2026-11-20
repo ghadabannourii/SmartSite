@@ -22,25 +22,42 @@ const SENSITIVE_KEYS = new Set([
  * Raw Mongoose documents are never returned by controllers.
  */
 export function serialize<T = Record<string, unknown>>(value: unknown): T {
-  if (value === null || value === undefined) return value as T;
-  if (value instanceof Types.ObjectId) return value.toString() as T;
-  if (value instanceof Date) return value.toISOString() as T;
-  if (Buffer.isBuffer(value)) return undefined as T;
-  if (Array.isArray(value)) return value.map((item) => serialize(item)) as T;
+  return serializeValue(value, new WeakSet<object>()) as T;
+}
+
+function serializeValue(value: unknown, seen: WeakSet<object>): unknown {
+  if (value === null || value === undefined) return value;
+  if (value instanceof Types.ObjectId) return value.toString();
+  if (value instanceof Date) return value.toISOString();
+  if (Buffer.isBuffer(value)) return undefined;
+  if (Array.isArray(value)) return value.map((item) => serializeValue(item, seen));
   if (typeof value === 'object') {
     const source = value as Record<string, unknown>;
+
+    // Hydrated Mongoose documents carry circular internals (`$__`); convert
+    // them to a plain object before walking their properties.
+    const maybeDocument = source as { toObject?: unknown; $__?: unknown };
+    if (typeof maybeDocument.toObject === 'function' && maybeDocument.$__ !== undefined) {
+      return serializeValue((maybeDocument.toObject as () => unknown)(), seen);
+    }
+
+    if (seen.has(source)) return undefined;
+    seen.add(source);
+
     const output: Record<string, unknown> = {};
     for (const [key, item] of Object.entries(source)) {
-      if (SENSITIVE_KEYS.has(key)) continue;
+      if (SENSITIVE_KEYS.has(key) || key.startsWith('$')) continue;
       if (key === '_id') {
-        output.id = serialize(item);
+        output.id = serializeValue(item, seen);
         continue;
       }
-      output[key] = serialize(item);
+      output[key] = serializeValue(item, seen);
     }
-    return output as T;
+
+    seen.delete(source);
+    return output;
   }
-  return value as T;
+  return value;
 }
 
 /** Masks an email for public responses (never reveals whether an account exists). */

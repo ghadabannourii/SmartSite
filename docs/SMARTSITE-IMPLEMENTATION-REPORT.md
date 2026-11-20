@@ -141,11 +141,14 @@ suivis. La matrice complète est conservée dans
 
 ### Non inclus volontairement
 
-Travaux backend préexistants dans l'arbre de travail, **laissés tels quels** :
+Travaux backend préexistants dans l'arbre de travail, **laissés tels quels à cette étape** :
 `backend/src/common/utils/serialize.util.ts`, `backend/test/phase1-smoke.e2e-spec.ts`,
 `backend/vitest.config.e2e.ts`, `backend/.github/`, `backend/test/auth.e2e-spec.ts`,
 `backend/test/business.e2e-spec.ts`, `backend/test/global-setup.ts`, `backend/test/helpers/`,
 `backend/test/probe-mms.mjs`, `backend/test/rbac.e2e-spec.ts`, `backend/test/setup-env.ts`.
+
+> **Mise à jour (lot 7)** : tous ces chemins E2E sauf `backend/.github/` et
+> `backend/test/probe-mms.mjs` ont depuis été intégrés, exécutés et poussés. Voir §17.
 
 ---
 
@@ -515,4 +518,57 @@ La variation de couverture agrégée (1710 → 1781 statements) est encore un ar
 
 ### Reste ouvert
 
-#B15 (limite Multer 20 Mo vs service 10 Mo, driver S3 non configuré) et intégration/exécution E2E. Les overrides de permissions stockés en MongoDB peuvent encore modifier les droits effectifs des rôles ; les tests unitaires prouvent le code, pas l'état d'une base de production.
+#B15 (limite Multer 20 Mo vs service 10 Mo, driver S3 non configuré). L'intégration/exécution E2E est traitée au §17 ci-dessous. Les overrides de permissions stockés en MongoDB peuvent encore modifier les droits effectifs des rôles ; les tests unitaires prouvent le code, pas l'état d'une base de production.
+
+---
+
+## 17. Étape 1, lot 7 — Intégration et exécution de la suite E2E
+
+### Contexte
+
+L'audit de phase 0 avait relevé 11 chemins backend non suivis/modifiés, dont l'essentiel de la suite E2E (57 tests). Le lot 7 les intègre au dépôt, les exécute réellement et documente la dépendance fonctionnelle qui avait été découverte au préalable.
+
+### Modifications réelles
+
+| Fichier | Nature | Contenu |
+| --- | --- | --- |
+| `backend/vitest.config.e2e.ts` | Modifié | `globalSetup` + `setupFiles`, `fileParallelism: false`, `testTimeout` 60 s, `hookTimeout` 180 s. |
+| `backend/test/global-setup.ts` | Nouveau | Démarre **un seul** `MongoMemoryServer` pour toute la suite et écrit son URI dans un fichier temporaire. |
+| `backend/test/setup-env.ts` | Nouveau | Lit cette URI dans chaque worker, injecte `GLOBAL_MONGODB_URI`/`MONGODB_URI` et les variables de test (CAPTCHA désactivé, transport mail mémoire, transactions MongoDB désactivées, secrets de test). |
+| `backend/test/helpers/test-app.helper.ts` | Nouveau | Fabrique l'application NestJS complète avec une base unique par `describe`, et fournit `seedAndMintToken()` pour créer un utilisateur et mint un access token JWT. |
+| `backend/test/auth.e2e-spec.ts` | Nouveau | Inscription/connexion, email masqué, OTP, verrouillage, réinitialisation. |
+| `backend/test/rbac.e2e-spec.ts` | Nouveau | Matrice 401/403, tentative d'élévation de privilèges par un CLIENT. |
+| `backend/test/business.e2e-spec.ts` | Nouveau | Projets, commandes/stock, incidents et contrôle d'accès au niveau ressource. |
+| `backend/test/phase1-smoke.e2e-spec.ts` | Modifié | Réutilise le serveur MongoDB global au lieu d'en créer un par fichier. |
+| `backend/src/common/utils/serialize.util.ts` | Modifié | **Dépendance requise par les E2E** : les documents Mongoose hydratés sont convertis avec `toObject()` avant le parcours des clés, un `WeakSet` coupe les cycles, les clés `$*` (dont `$__`) sont ignorées. Sans ce correctif, la sérialisation échoue sur les réponses projet. |
+
+### Dépendance `serialize.util.ts` — vérification réversible
+
+Pour éviter d'intégrer un fichier sans preuve, la version commitée a été restaurée temporairement, la suite relancée, puis la version modifiée immédiatement remise en place :
+
+- Avec la version commitée : **1 fichier échoué / 3 réussis**, **3 tests échoués / 48 passés / 6 ignorés**, dont `TypeError: Cannot read properties of undefined (reading 'id')` à `test/business.e2e-spec.ts:216`.
+- Avec la version modifiée : **4 fichiers / 57 tests passés**.
+
+Le fichier est donc inclus dans le commit E2E avec cette justification.
+
+### Validation réelle
+
+| Commande | Résultat |
+| --- | --- |
+| `npm run test:e2e` | **4 fichiers / 57 tests passés** en 20,65 s. Avertissements Mongoose uniquement (`new` déprécié dans `findOneAndUpdate`/`findOneAndReplace`). |
+| `npm test` | **10 fichiers / 98 tests passés**. |
+| `npm run test:cov` | 10 fichiers / 98 tests passés ; couverture **32,45 % statements (578/1781)**, **22,20 % branches (284/1279)**, **25,93 % functions (90/347)**, **35,20 % lines (559/1588)**. |
+| `npm run lint` | **0 erreur** ; warnings préexistants uniquement. |
+| `npm run build` | **`nest build` OK**. |
+| `git diff --check` | **Aucune erreur**. |
+
+### Contraintes vérifiées
+
+- Aucun secret ajouté : les secrets JWT/Mail utilisés sont des valeurs de test explicites, aucun `.env` n'est commité, aucun `VITE_*` n'est introduit.
+- Aucune route, permission, rôle, simulation ni valeur du catalogue modifiée : 189 endpoints, 7 rôles / 54 permissions conservés.
+- `backend/.github/` reste non suivi : le workflow racine `.github/workflows/ci.yml` reste la source canonique.
+- `backend/test/probe-mms.mjs` reste non suivi : script de diagnostic ponctuel, sans rôle dans `test:e2e`.
+
+### Reste ouvert
+
+Étape 1 terminée. Restent hors de ce lot : #B15, résultat du CI GitHub distant non lu, exécution Python 3.11 en CI, et la sécurité FastAPI (étape 4). L'étape 2 doit câbler le client HTTP frontend et générer les jetons reCAPTCHA v3 avec les actions exactes `register`, `login`, `forgot_password`.

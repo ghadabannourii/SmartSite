@@ -1,6 +1,5 @@
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { MongoMemoryServer } from 'mongodb-memory-server';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AppModule } from '../src/app.module.js';
@@ -8,29 +7,30 @@ import { configureApplication } from '../src/configure-app.js';
 
 /**
  * Phase 1 infrastructure smoke test: the whole module graph must boot against
- * a real MongoDB instance (in-memory server) and expose the health probes.
+ * a real MongoDB instance (global in-memory server started by globalSetup)
+ * and expose the health probes.
  */
 describe('Phase 1 - application bootstrap', () => {
   let app: INestApplication;
-  let mongod: MongoMemoryServer;
 
   beforeAll(async () => {
     process.env.NODE_ENV = 'test';
     process.env.MAIL_TRANSPORT = 'memory';
-    mongod = await MongoMemoryServer.create();
-    process.env.MONGODB_URI = mongod.getUri('smartsite_test');
-    process.env.MONGODB_DB_NAME = 'smartsite_test';
+    // Use the global MongoDB URI set by globalSetup, with a unique database
+    const baseUri = process.env.GLOBAL_MONGODB_URI ?? process.env.MONGODB_URI ?? 'mongodb://localhost:27017/';
+    const dbName = `smartsite_smoke_${Date.now()}`;
+    process.env.MONGODB_URI = baseUri.endsWith('/') ? `${baseUri}${dbName}` : `${baseUri}/${dbName}`;
+    process.env.MONGODB_DB_NAME = dbName;
     process.env.MONGODB_TRANSACTIONS = 'false';
 
     const moduleFixture = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = moduleFixture.createNestApplication({ logger: false, bodyParser: false });
     configureApplication(app, { swagger: false });
     await app.init();
-  }, 180_000);
+  }, 120_000);
 
   afterAll(async () => {
     await app?.close();
-    await mongod?.stop();
   });
 
   it('GET /api/v1/health returns the standard success envelope', async () => {
