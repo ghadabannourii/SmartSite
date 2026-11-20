@@ -1,15 +1,17 @@
-name: Backend + FastAPI CI
+name: Frontend + Backend + FastAPI CI
 
 on:
   push:
     branches: ["main", "backend", "develop", "feature/**", "fix/**"]
     paths:
+      - "frontend/**"
       - "backend/**"
       - "backend-fastapi/**"
       - ".github/workflows/ci.yml"
   pull_request:
     branches: ["main", "backend"]
     paths:
+      - "frontend/**"
       - "backend/**"
       - "backend-fastapi/**"
       - ".github/workflows/ci.yml"
@@ -34,6 +36,85 @@ env:
   MONGODB_TRANSACTIONS: "false"
 
 jobs:
+  # ── Frontend checks (real commands, same as local validation) ──────────────
+  frontend-typecheck:
+    name: Frontend TypeScript (no emit)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Type-check
+        run: npx tsc --noEmit -p tsconfig.app.json
+
+  frontend-tests:
+    name: Frontend unit tests (vitest)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Run tests
+        run: npm test
+
+  frontend-lint:
+    name: Frontend lint (eslint)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Run lint
+        run: npm run lint
+
+  frontend-build:
+    name: Frontend production build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Build
+        run: npm run build
+      - name: Upload frontend build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist
+          retention-days: 1
+
   # ── 1. Lint ─────────────────────────────────────────────────────────────────
   lint:
     name: Lint (oxlint)
@@ -145,6 +226,9 @@ jobs:
         with:
           name: e2e-results
           path: backend/test-results
+          # vitest does not emit a test-results directory; keep the step
+          # informational instead of failing when there is nothing to upload.
+          if-no-files-found: ignore
           retention-days: 7
 
   # ── 5. Security audit ────────────────────────────────────────────────────────
@@ -216,8 +300,19 @@ jobs:
   deploy-gate:
     name: Deploy readiness gate
     runs-on: ubuntu-latest
-    needs: [lint, build, unit-tests, e2e-tests, security, docker, fastapi-tests]
+    needs:
+      - frontend-typecheck
+      - frontend-tests
+      - frontend-lint
+      - frontend-build
+      - lint
+      - build
+      - unit-tests
+      - e2e-tests
+      - security
+      - docker
+      - fastapi-tests
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/backend'
     steps:
       - name: All checks passed
-        run: echo "All CI checks passed. Backend is ready to deploy."
+        run: echo "All CI checks passed. Frontend, backend and FastAPI are ready to deploy."

@@ -9,6 +9,7 @@ import { Can } from '@/components/common/PermissionGate';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
 import { auditMockService } from '@/services/mock/audit.mock-service';
 import { usersMockService } from '@/services/mock/users.mock-service';
+import { currentUserId } from '@/services/mock/current-user';
 import type { AuditLog } from '@/types';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
@@ -89,8 +90,8 @@ export default function AuditLogs() {
     a.click();
     URL.revokeObjectURL(url);
     await auditMockService.log({
-      userId: userMap[0]?.id ?? 'u1', action: 'EXPORT', module: 'Audit', resourceId: undefined, resourceType: 'AuditLog',
-      description: `Export CSV du journal (${res.data.length} entrées)`, severity: 'info', ipAddress: '192.168.1.30',
+      userId: currentUserId(), action: 'EXPORT', module: 'Audit', resourceId: undefined, resourceType: 'AuditLog',
+      description: `Export CSV du journal (${res.data.length} entrées)`, severity: 'info',
     });
     toast.success('Journal exporté en CSV');
   };

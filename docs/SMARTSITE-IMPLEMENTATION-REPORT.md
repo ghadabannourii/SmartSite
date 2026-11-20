@@ -1,0 +1,290 @@
+# SmartSite AI — Rapport d'implémentation et de validation finale
+
+> Date : 20 novembre 2026 · Branche : `feature/backend-fastapi`
+>
+> Périmètre : audit réel du dépôt, finalisation des parcours frontend, tests ciblés frontend/backend,
+> CI racine, documentation de clôture et préparation Phase 7. **Aucun appel HTTP n'a été branché** et
+> **aucun module IA n'est devenu un vrai modèle**.
+
+---
+
+## 1. État initial
+
+L'audit a été réalisé **avant toute modification**, séparément des fichiers backend préexistants non
+suivis. La matrice complète est conservée dans
+[`docs/SMARTSITE-FINAL-AUDIT.md`](SMARTSITE-FINAL-AUDIT.md).
+
+| Domaine | État observé avant corrections |
+| --- | --- |
+| Architecture | Trois composants autonomes (`frontend/`, `backend/`, `backend-fastapi/`), aucun appel HTTP frontal. À conserver. |
+| Frontend | 5 fichiers de tests / 28 tests, type-check et build OK, 34 warnings lint. Parcours métier riches mais plusieurs bugs réels et permissions UI hétérogènes. |
+| Backend NestJS | 21 tests unitaires (`utils.spec.ts`) ; `test:cov` fonctionnait mais ne couvrait que les utilitaires. RBAC déclaratif, périmètre client, upload et quelques permissions à corriger. |
+| FastAPI | 29 tests pytest ; service de simulation autonome, sans auth, DB, persistance ni upload réel. |
+| CI racine | 8 jobs backend/FastAPI seulement ; `frontend/**` absent des `paths`, aucun job frontend, artifact `backend/test-results` sans producteur. |
+| Documentation | README unique déjà riche mais chiffres et statuts à réconcilier ; aucune matrice Phase 7 consolidée. |
+
+**Priorités relevées** : sécurité backend (RBAC, IDOR, upload), cohérence des données (audit, KPI, stocks,
+équipes), qualité de démonstration (permissions, erreurs, CRUD équipes), couverture de tests, CI frontend.
+
+---
+
+## 2. Fonctionnalités conservées
+
+- Stack frontend inchangée : React 18, TypeScript 5.8, Vite 5, React Router 6, Tailwind 3, shadcn/ui,
+  Radix, Zustand 5, TanStack Query 5, React Hook Form, Zod, Recharts, Leaflet, Vitest/Testing Library.
+- Routes, templates, palette, thèmes clair/sombre, identité visuelle et composants partagés inchangés.
+- Aucune bibliothèque ajoutée, aucun mock supprimé, aucun service dupliqué.
+- `localStorage` reste derrière `storage.service.ts` avec le préfixe `smartsite_`.
+- Les 7 rôles, 54 permissions et 17 groupes gardent les mêmes identifiants ; l'alignement est désormais
+  vérifié par un test backend.
+-Les trois projets restent séparés ; `backend/.github/`, `backend/test/*` et les autres travaux locaux
+  préexistants n'ont pas été écrasés.
+- IA explicitement simulée : Copilot (templates), RAG (scoring lexical), prédictions (règles), Computer
+  Vision (détections scriptées), Tool Calling (outils démonstratifs), FastAPI (`simulated: true`).
+
+---
+
+## 3. Éléments terminés
+
+| Domaine | Résultat livré |
+| --- | --- |
+| Audit réel | Matrice `Module / Fonctionnalité / État réel / Problème identifié / Action nécessaire / Priorité` livrée avant correction. |
+| Parcours frontend | Achats, stocks, planning, incidents, reporting, audit, dashboard et équipes finalisés ; états de chargement, vide, erreur, messages de succès/échec, confirmations, permissions et pagination conservés/ajoutés. |
+| Équipes | CRUD complet dans l'onglet existant de `/employees` : création, modification, suppression logique, consultation, activation/désactivation, recherche, filtres, tri, pagination, validation Zod, permissions, conflits. Aucune seconde entité `Team`. |
+| Tests frontend | 3 fichiers ciblés ajoutés (16 tests) : workflows mock, achats/planning/incidents, IA/reporting. Total : **8 fichiers / 44 tests**. |
+| Tests backend | 3 specs pures ajoutées (21 tests) : parité des permissions, transitions de statuts, crypto/politique de mot de passe. Total : **4 fichiers / 42 tests**. |
+| CI | `.github/workflows/ci.yml` reste la source canonique : `frontend/**` ajouté aux `paths`, 4 jobs frontend, artifact `frontend-dist`, `if-no-files-found: ignore`, gate de déploiement dépendant des 11 jobs amont. **12 jobs** validés par parsing YAML. |
+| Documentation | README réconcilié, addendum du rapport frontend, matrix et plan Phase 7, présent rapport. |
+| Validation | Chaînes exactes frontend, backend et FastAPI exécutées avec succès (section 6). |
+
+---
+
+## 4. Bugs corrigés
+
+| Fichier | Cause | Correction | Test / preuve |
+| --- | --- | --- | --- |
+| `frontend/src/services/mock/projects.mock-service.ts` | L'audit de restauration lisait l'état **après** mutation (`before = after`). | Capture du snapshot avant restauration. | Relecture du code + suite frontend complète ; pas de test dédié à la restauration. |
+| `frontend/src/pages/projects/ProjectForm.tsx` | `!latitude` / `!longitude` rejetaient la coordonnée `0` ; le texte annonçait un code auto-généré alors que Zod l'exigeait. | Contrôles `Number.isFinite`, `code` optionnel à la création. | `tsc` + lint + build (aucun test unitaire de formulaire dédié). |
+| `frontend/src/services/mock/client-scope.ts` | Comparaison invalide entre `teamIds` et les IDs **utilisateur** au lieu des IDs employé. | Comparaison supprimée ; périmètre résolu uniquement depuis `clientId` / `assignedProjects`. | `mock-workflows.test.ts` : périmètre CLIENT ambigu refusé, jamais de repli sur un autre client. |
+| `frontend/src/services/mock/rag.mock.ts` | Priorité de `||` sur le ternaire dans le comparateur de tri. | Comparateur parenthesé, tri score/date correct. | `ai-reports.test.ts` : recherche lexicale, scores > 0, historique enregistré, requête vide rejetée. |
+| `frontend/src/services/mock/delivery-tracking.service.ts` | `delayed` toujours à `0`. | Calcul réel depuis `estimatedArrival` / `deliveredAt`. | `procurement-planning-incidents.test.ts` : ETA/réception partielle cohérents. |
+| `frontend/src/pages/materials/MaterialsEnhanced.tsx` | Les matériaux étendus supprimés étaient réinjectés depuis `extras`. | Le service redevient l'unique source de vérité. | Suite frontend complète ; cohérence vérifiée via les tests stocks/services. |
+| `frontend/src/pages/progress/Progress.tsx` | Tri de la tendance sur une date formatée `dd/MM`. | Tri sur la date ISO puis formatage. | `procurement-planning-incidents.test.ts` + revue du composant. |
+| `frontend/src/pages/incidents/IncidentDetail.tsx` | « Incident introuvable » s'affichait avant le bloc d'erreur et masquait le bouton « Réessayer ». | Bloc d'erreur déplacé avant l'état introuvable. | Suite frontend complète + garde de chargement. |
+| `frontend/src/pages/audit/AuditLogs.tsx` | Export CSV inventait `userId = u1` et une IP fixe. | `currentUserId()` utilisé, IP fabriquée supprimée. | `mock-workflows.test.ts` : CSV avec utilisateur connecté, échappement des guillemets, en-tête français. |
+| `frontend/src/services/mock/reports.mock-service.ts` | KPI/statuts/périmètre faux, séries statiques et fallback figé. | Recalcul depuis projets/tâches/incidents/commandes filtrés, suppression du fallback statique. | `ai-reports.test.ts` : KPIs, `projectsInScope = 1` avec filtre `p1`, CSV/JSON cohérents. |
+| `frontend/src/pages/Dashboard.tsx` | KPI/panneaux pouvaient être exposés hors périmètre de droits. | Filtrage par permissions et périmètre CLIENT appliqué aux cartes. | Suite frontend complète ; revue RBAC. |
+| `frontend/src/pages/ai/AICopilot.tsx`, `ComputerVision.tsx`, `Planning.tsx`, `MaterialsEnhanced.tsx`, `ToolCalling.tsx` | Actions sensibles pas toutes protégées par `Can` / confirmation / libellé « simulation ». | Gardes de permissions, confirmations et mentions de simulation ajoutées. | Suites frontend complètes ; `ai-reports.test.ts` vérifie l'étiquetage IA. |
+| `frontend/src/pages/ai/ToolCalling.tsx` | Les callbacks async pouvaient mettre à jour l'état après démontage (`ReferenceError: window is not defined` en fin de test). | `mountedRef` respecté par `loadStats`, `loadHistory` et les exécutions d'outils. | 3 exécutions consécutives de `npm test` : aucune erreur post-teardown. |
+| `frontend/src/services/mock/current-user.ts` | Un acteur explicite pouvait être écrasé par l'utilisateur courant. | L'acteur fourni conserve la priorité. | Tests des transitions (approbation `u2`, correcteur `u6`). |
+| `frontend/src/services/mock/procurement.mock-service.ts` | `createPO` refusait un statut initial `DRAFT` pourtant valide. | `DRAFT` accepté. | `procurement-planning-incidents.test.ts` : cycle `DRAFT → PENDING_APPROVAL → APPROVED → SENT`. |
+| `frontend/src/services/mock/employees.mock-service.ts` | Doublons de membres acceptés avant déduplication ; responsable hors membres possible. | Rejet explicite des doublons et du responsable externe. | `mock-workflows.test.ts` : 3 cas de création invalide rejetés. |
+| `frontend/src/pages/employees/Employees.tsx` | CRUD équipes incomplet, pas de vue dédiée ni de recherche/tri/pagination/permissions. | Finalisation dans l'écran existant et le service existant. | `mock-workflows.test.ts` : création → renaming → toggle → suppression sans lien projet résiduel. |
+| `.github/workflows/ci.yml` | Frontend jamais validé par la CI, paths filter incomplet, artifact sans producteur. | 4 jobs frontend, `frontend/**` dans push/PR, `frontend-dist`, `if-no-files-found: ignore`, gate mis à jour. | Parsing YAML : 12 jobs listés. |
+
+---
+
+## 5. Fichiers créés et modifiés
+
+### Créés
+
+**Documentation**
+
+- `docs/SMARTSITE-FINAL-AUDIT.md`
+- `docs/SMARTSITE-PHASE7-INTEGRATION.md`
+- `docs/SMARTSITE-IMPLEMENTATION-REPORT.md` (ce fichier)
+
+**Tests frontend**
+
+- `frontend/src/test/mock-workflows.test.ts` — 6 tests (équipes, client scope, stocks, demandes, audit CSV).
+- `frontend/src/test/procurement-planning-incidents.test.ts` — 5 tests (PO, réception, planning, avancement, incidents).
+- `frontend/src/test/ai-reports.test.ts` — 5 tests (copilot, RAG, vision, KPI, exports).
+
+**Tests backend**
+
+- `backend/src/common/constants/permissions.spec.ts` — 7 tests (parité frontend/backend des 54 permissions, groupes, actions, matrice de rôles, invariants).
+- `backend/src/common/constants/workflow-status.spec.ts` — 5 tests (graphes de transitions clos et vocabulaires uniques).
+- `backend/src/common/utils/security-crypto.spec.ts` — 9 tests (HMAC OTP, SHA-256, jetons, Argon2id mocké, politique de mot de passe).
+
+### Modifiés
+
+**CI / documentation**
+
+- `.github/workflows/ci.yml`
+- `README.md`
+- `docs/FRONTEND-REMAINING-WORK.md` (addendum final)
+
+**Pages frontend**
+
+- `frontend/src/pages/Dashboard.tsx`
+- `frontend/src/pages/ai/AICopilot.tsx`
+- `frontend/src/pages/ai/ComputerVision.tsx`
+- `frontend/src/pages/ai/ToolCalling.tsx`
+- `frontend/src/pages/audit/AuditLogs.tsx`
+- `frontend/src/pages/employees/Employees.tsx`
+- `frontend/src/pages/incidents/IncidentDetail.tsx`
+- `frontend/src/pages/materials/MaterialsEnhanced.tsx`
+- `frontend/src/pages/planning/Planning.tsx`
+- `frontend/src/pages/progress/Progress.tsx`
+- `frontend/src/pages/projects/ProjectForm.tsx`
+
+**Services frontend**
+
+- `frontend/src/services/mock/client-scope.ts`
+- `frontend/src/services/mock/current-user.ts`
+- `frontend/src/services/mock/delivery-tracking.service.ts`
+- `frontend/src/services/mock/employees.mock-service.ts`
+- `frontend/src/services/mock/procurement.mock-service.ts`
+- `frontend/src/services/mock/projects.mock-service.ts`
+- `frontend/src/services/mock/rag.mock.ts`
+- `frontend/src/services/mock/reports.mock-service.ts`
+
+### Non inclus volontairement
+
+Travaux backend préexistants dans l'arbre de travail, **laissés tels quels** :
+`backend/src/common/utils/serialize.util.ts`, `backend/test/phase1-smoke.e2e-spec.ts`,
+`backend/vitest.config.e2e.ts`, `backend/.github/`, `backend/test/auth.e2e-spec.ts`,
+`backend/test/business.e2e-spec.ts`, `backend/test/global-setup.ts`, `backend/test/helpers/`,
+`backend/test/probe-mms.mjs`, `backend/test/rbac.e2e-spec.ts`, `backend/test/setup-env.ts`.
+
+---
+
+## 6. Tests réellement exécutés
+
+Les trois chaînes obligatoires ont été exécutées à l'identique, dans cet ordre.
+
+### Frontend
+
+```text
+cd frontend && npx tsc --noEmit -p tsconfig.app.json && npm test && npm run lint && npm run build
+```
+
+- `tsc` : **pass** (exit 0, aucune erreur).
+- `npm test` : **Test Files 8 passed (8)**, **Tests 44 passed (44)**.
+  - 5 fichiers historiques (28 tests) + 3 fichiers ajoutés (16 tests).
+  - Warnings non bloquants : `punycode` déprécié, Browserslist ancien, React Router future flags.
+  - Aucune erreur post-démontage après le correctif `ToolCalling.tsx`.
+- `npm run lint` : **✖ 35 problems (0 errors, 35 warnings)**.
+- `npm run build` : **✓ 3658 modules transformed.** / **✓ built in 14.08s**.
+
+### Backend NestJS
+
+```text
+cd backend && npm test && npm run test:cov && npm run lint && npm run build
+```
+
+- `npm test` : **Test Files 4 passed (4)**, **Tests 42 passed (42)** (21 existants + 21 ajoutés).
+- `npm run test:cov` : 42 tests passés, couverture v8 :
+
+| Mesure | Résultat |
+| --- | --- |
+| Statements | **100 %** (116/116) |
+| Branches | **94,93 %** (75/79) |
+| Functions | **100 %** (25/25) |
+| Lines | **100 %** (109/109) |
+
+- `npm run lint` : **0 erreur**, warnings uniquement (imports inutilisés, spreads de classes,
+  templates mail, etc.), exit 0.
+- `npm run build` : **pass** (`nest build`, aucune sortie d'erreur).
+
+### FastAPI
+
+```text
+cd backend-fastapi && python -m pytest -q
+```
+
+- **29 passed, 1 warning in 0.74s**.
+- Warnings non bloquants : configuration `asyncio_default_fixture_loop_scope` non définie et
+  `asyncio.get_event_loop_policy` déprécié (pytest-asyncio).
+
+### CI
+
+- Validation YAML réelle : `python -c "import yaml; ..."` → **12 jobs** :
+  `frontend-typecheck`, `frontend-tests`, `frontend-lint`, `frontend-build`, `lint`, `build`,
+  `unit-tests`, `e2e-tests`, `security`, `docker`, `fastapi-tests`, `deploy-gate`.
+- Le résultat du runner GitHub distant n'a **pas** été lu : seules les exécutions locales font foi.
+
+---
+
+## 7. Ce qui reste
+
+### Volontairement hors périmètre
+
+| Élément | État |
+| --- | --- |
+| Branchement HTTP frontend → NestJS/FastAPI | **Non implémenté** par consigne ; préparé dans `docs/SMARTSITE-PHASE7-INTEGRATION.md`. |
+| Vrais LLM, embeddings, modèles de vision | **Non implémentés** ; simulation déterministe conservée et étiquetée. |
+| Export PDF | **Non implémenté** ; aucun ajout de bibliothèque non nécessaire. |
+| Contrats/factures/paiements clients, pièces jointes réelles | **Non implémentés** (simulation volontaire). |
+| Reset de démonstration en production | À neutraliser par un flag lors de l'intégration. |
+
+### Lacunes connues à traiter ensuite
+
+| Élément | Priorité | Suite proposée |
+| --- | --- | --- |
+| `@Roles()` absents des contrôleurs NestJS | Haute | Appliquer les permissions par route + tests e2e. |
+| `clientId` fourni par le client dans 8 services backend | Haute | Dériver le périmètre du JWT uniquement. |
+| Upload multipart (`@Query()`, 20 Mo vs 10 Mo, S3) | Haute | Corriger avant tout transfert réel. |
+| Commentaires tâches (`tasks.read`) et `orders.update` inexistant | Haute | Corriger les permissions/IDs après vérification des usages. |
+| `reports.export` déclaré mais inutilisé | Moyenne | Appliquer la garde sur l'export serveur. |
+| FastAPI sans JWT, DB, rate limit, payload borné | Haute | Middleware JWT + schémas Pydantic limités + tests 401/403/422. |
+| Schémas RAG/vision divergents | Moyenne | Contrat commun ou adaptateur unique. |
+| i18n arabe/RTL et audit responsive/accessibilité exhaustif | Moyenne | Audit écran par écran, sans toucher au store existant. |
+| CI distante complète | Information | À lire sur le runner GitHub après push. |
+
+---
+
+## 8. Intégration (préparation uniquement)
+
+La matrice obligatoire est livrée dans
+[`docs/SMARTSITE-PHASE7-INTEGRATION.md`](SMARTSITE-PHASE7-INTEGRATION.md) avec les colonnes :
+`Frontend | Service mock actuel | Endpoint NestJS/FastAPI correspondant | Écart`.
+
+Elle couvre : authentification, OTP, JWT/refresh/cookie, RBAC, périmètre client, domaines métier,
+upload, audit, notifications temps réel, reporting, IA (Copilot, prédictions, RAG, Vision, Tool
+Calling) et reset de démo. Le plan associé détaille : enveloppe HTTP et erreurs, pagination/filtres/tri,
+multipart, intercepteur d'audit, WebSocket/SSE, validation du JWT NestJS côté FastAPI et RBAC IA.
+
+**Aucun de ces éléments n'a été câblé** : le frontend continue de fonctionner exclusivement avec ses
+services mock.
+
+---
+
+## 9. Commandes de référence
+
+```bash
+# Frontend (chaîne exacte validée)
+cd frontend
+npx tsc --noEmit -p tsconfig.app.json && npm test && npm run lint && npm run build
+
+# Backend NestJS (chaîne exacte validée)
+cd backend
+npm test && npm run test:cov && npm run lint && npm run build
+
+# Service FastAPI (chaîne exacte validée)
+cd backend-fastapi
+python -m pytest -q
+```
+
+Sous PowerShell, utiliser `cmd /c "cd <dossier> && ..."` car `&&` n'est pas un opérateur PowerShell
+natif dans cette version.
+
+---
+
+## 10. Recommandations
+
+1. **Avant tout branchement HTTP**, corriger les quatre écarts backend de priorité haute : RBAC
+   déclaratif, périmètre `CLIENT`, upload, permissions tâches/commandes.
+2. **Ne pas exposer FastAPI publiquement** tant que le JWT NestJS n'est pas validé et les payloads
+   bornés ; conserver `simulated: true` dans les réponses.
+3. **Migrer un domaine à la fois** derrière les signatures mock existantes, en exécutant à chaque étape
+   la chaîne frontend exacte et les tests backend.
+4. **Conserver le test de parité des permissions** comme garde-fou : tout nouvel identifiant doit être
+   ajouté des deux côtés et vérifié par `permissions.spec.ts`.
+5. **Remplacer l'audit navigateur par un intercepteur serveur** avant de permettre des écritures réelles ;
+   ne jamais faire confiance à un `userId` ou une IP envoyés par le client.
+6. **Garder les mocks pour les tests** même après migration : ils servent de référence de comportement et
+   de filet de sécurité pour les parcours de démonstration.
+7. **Lire le résultat de la CI distante** après le prochain push, puis archiver la preuve dans ce rapport.
+8. **Ne pas committer/pousser sans confirmation explicite** : les changements de cette passe restent dans
+   l'arbre de travail.

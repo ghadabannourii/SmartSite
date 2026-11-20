@@ -53,29 +53,50 @@ function validateEmployee(employee: Employee, employees: Employee[]): void {
 }
 
 /** Deux chantiers éloignés dont les périodes se chevauchent sont incompatibles. */
-function assertNoIncompatibleOverlap(employee: Employee, nextProjectIds: string[]): void {
+function findAssignmentConflicts(employee: Employee, nextProjectIds: string[]): string[] {
   if (employee.status === 'inactive' || employee.status === 'on-leave') {
-    throw new Error(`${fullName(employee)} n'est pas disponible pour une nouvelle affectation.`);
+    return [`${fullName(employee)} n'est pas disponible pour une nouvelle affectation.`];
   }
   const projects = getProjects();
   const targets = nextProjectIds.map(id => projects.find(p => p.id === id)).filter((p): p is Project => !!p);
   const retainedIds = employee.projectIds.filter(id => nextProjectIds.includes(id));
+  const conflicts: string[] = [];
   for (const target of targets) {
     for (const retainedId of retainedIds) {
       const other = projects.find(p => p.id === retainedId);
-      if (!other) continue;
+      if (!other || other.id === target.id) continue;
       const overlap = new Date(target.startDate).getTime() <= new Date(other.expectedEndDate).getTime() &&
         new Date(other.startDate).getTime() <= new Date(target.expectedEndDate).getTime();
       if (!overlap) continue;
       const distance = distanceKm(target, other);
       if (distance !== null && distance > 50) {
-        throw new Error(`Affectation incompatible : ${fullName(employee)} est déjà affecté à « ${other.name} » sur un chantier éloigné (${Math.round(distance)} km) sur la même période.`);
-      }
-      if (distance === null && target.location !== other.location) {
-        throw new Error(`Affectation incompatible : ${fullName(employee)} est déjà affecté à « ${other.name} » sur un autre chantier sur la même période.`);
+        conflicts.push(`${fullName(employee)} : chantier éloigné « ${other.name} » (${Math.round(distance)} km) sur la même période.`);
+      } else if (distance === null && target.location !== other.location) {
+        conflicts.push(`${fullName(employee)} : autre chantier « ${other.name} » sur la même période.`);
       }
     }
   }
+  return unique(conflicts);
+}
+
+function assertNoIncompatibleOverlap(employee: Employee, nextProjectIds: string[]): void {
+  const conflicts = findAssignmentConflicts(employee, nextProjectIds);
+  if (conflicts.length > 0) throw new Error(`Affectation incompatible : ${conflicts[0]}`);
+}
+
+/** Conflits visibles pour une équipe : indisponibilité et doubles affectations incompatibles. */
+function findTeamConflicts(team: Team): string[] {
+  const employees = getEmployees();
+  const messages: string[] = [];
+  for (const memberId of team.memberIds) {
+    const employee = employees.find(e => e.id === memberId);
+    if (!employee) {
+      messages.push(`Membre introuvable (${memberId}).`);
+      continue;
+    }
+    messages.push(...findAssignmentConflicts(employee, unique([...employee.projectIds, team.projectId])));
+  }
+  return unique(messages);
 }
 
 function distanceKm(a: Project, b: Project): number | null {
@@ -145,18 +166,27 @@ function logEmployee(action: 'CREATE' | 'UPDATE' | 'DELETE', employee: Employee,
 
 function validateTeam(team: Team, teams: Team[]): void {
   if (!team.name?.trim()) throw new Error('Le nom de l\'équipe est requis.');
-  if (teams.some(t => t.id !== team.id && t.name.toLowerCase() === team.name.trim().toLowerCase())) {
+  if (teams.some(t => t.id !== team.id && t.name.trim().toLowerCase() === team.name.trim().toLowerCase())) {
     throw new Error('Une équipe avec ce nom existe déjà.');
   }
   if (!team.projectId || !getProjects().some(p => p.id === team.projectId)) {
     throw new Error('Le projet de l\'équipe est requis et doit exister.');
   }
-  if (team.leadId && !getEmployees().some(e => e.id === team.leadId)) {
-    throw new Error('Le responsable d\'équipe doit être un employé existant.');
+  if (team.status !== 'active' && team.status !== 'inactive') {
+    throw new Error('Le statut de l\'équipe est invalide.');
   }
-  if (!Array.isArray(team.memberIds) || team.memberIds.some(id => !getEmployees().some(e => e.id === id))) {
+  const memberIds = unique(team.memberIds ?? []);
+  if (memberIds.length !== (team.memberIds ?? []).length) {
+    throw new Error('Un employé ne peut pas être ajouté deux fois à la même équipe.');
+  }
+  if (memberIds.some(id => !getEmployees().some(e => e.id === id))) {
     throw new Error('Les membres de l\'équipe doivent être des employés existants.');
   }
+  if (team.leadId && !memberIds.includes(team.leadId)) {
+    throw new Error('Le responsable d\'équipe doit faire partie des membres.');
+  }
+  const conflicts = findTeamConflicts({ ...team, memberIds });
+  if (conflicts.length > 0) throw new Error(conflicts[0]);
 }
 
 function syncTeam(team: Team): void {
@@ -334,13 +364,43 @@ export const employeesMockService = {
     return projectId ? teams.filter(t => t.projectId === projectId) : teams;
   },
 
+  async getTeamById(id: string): Promise<Team | null> {
+    await sleep();
+    return getTeams().find(t => t.id === id) ?? null;
+  },
+
+  getTeamConflicts(id: string): string[] {
+    const team = getTeams().find(t => t.id === id);
+    return team ? findTeamConflicts(team) : [];
+  },
+
+  async toggleTeamStatus(id: string): Promise<Team> {
+    await sleep(300);
+    const teams = getTeams();
+    const team = teams.find(t => t.id === id);
+    if (!team) throw new Error('Équipe introuvable.');
+    const updated: Team = { ...team, status: team.status === 'active' ? 'inactive' : 'active' };
+    saveTeams(teams.map(t => t.id === id ? updated : t));
+    auditMockService.logSync({
+      userId: currentUserId(), action: 'UPDATE', module: 'Employees', resourceId: id,
+      resourceType: 'team', description: `${updated.status === 'active' ? 'Activation' : 'Désactivation'} de l'équipe ${updated.name}`,
+      severity: 'warning',
+      before: { status: team.status }, after: { status: updated.status },
+    });
+    return updated;
+  },
+
   async createTeam(payload: Omit<Team, 'id' | 'createdAt'>): Promise<Team> {
     await sleep(400);
     const teams = getTeams();
+    const rawMembers = payload.memberIds ?? [];
+    if (new Set(rawMembers).size !== rawMembers.length) {
+      throw new Error('Un employé ne peut pas être ajouté deux fois à la même équipe.');
+    }
     const team: Team = {
       ...payload,
       id: generateId('t'),
-      memberIds: unique(payload.memberIds ?? []),
+      memberIds: unique(rawMembers),
       createdAt: new Date().toISOString(),
     };
     validateTeam(team, teams);
@@ -358,7 +418,11 @@ export const employeesMockService = {
     const teams = getTeams();
     const idx = teams.findIndex(t => t.id === id);
     if (idx === -1) throw new Error('Équipe introuvable.');
-    const updated: Team = { ...teams[idx], ...updates, id, memberIds: unique(updates.memberIds ?? teams[idx].memberIds) };
+    const rawMembers = updates.memberIds ?? teams[idx].memberIds;
+    if (new Set(rawMembers).size !== rawMembers.length) {
+      throw new Error('Un employé ne peut pas être ajouté deux fois à la même équipe.');
+    }
+    const updated: Team = { ...teams[idx], ...updates, id, memberIds: unique(rawMembers) };
     validateTeam(updated, teams);
     teams[idx] = updated;
     saveTeams(teams);

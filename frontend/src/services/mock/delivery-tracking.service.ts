@@ -288,12 +288,22 @@ export const deliveryTrackingService = {
       ? Math.round(inTransit.reduce((s, o) => s + o.durationMin, 0) / inTransit.length)
       : 0;
     const activeSites = new Set(orders.filter(o => o.status !== 'cancelled').map(o => o.siteId)).size;
+    const now = Date.now();
+    const delayed = orders.filter(o => {
+      if (o.status === 'cancelled' || !o.estimatedArrival) return false;
+      const eta = new Date(o.estimatedArrival).getTime();
+      if (!Number.isFinite(eta)) return false;
+      if (o.status === 'delivered') {
+        return !!o.deliveredAt && new Date(o.deliveredAt).getTime() > eta;
+      }
+      return eta < now;
+    }).length;
     return {
       total: orders.length,
       pending: pending.length,
       inTransit: inTransit.length,
       delivered: delivered.length,
-      delayed: 0,
+      delayed,
       totalDistanceKm: Math.round(totalDist * 10) / 10,
       avgDurationMin: avgDur,
       activeSites,

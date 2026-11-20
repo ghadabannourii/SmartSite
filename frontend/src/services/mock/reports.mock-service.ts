@@ -232,6 +232,10 @@ const inRange = (value: string | undefined, from: number, to: number) => {
   return Number.isFinite(t) && t >= from && t <= to;
 };
 
+function completionTime(task: Task): string | undefined {
+  return task.completedAt ?? (task.status === 'DONE' ? task.dueDate : undefined);
+}
+
 /** Deterministic keyword mapping of a material onto the report columns. */
 function materialBucket(material: Material): 'ciment' | 'acier' | 'carrelage' | null {
   const hay = `${material.name} ${material.code} ${material.category}`.toLowerCase();
@@ -484,17 +488,7 @@ export const reportsMockService = {
       groupBy: 'period',
       preset: '6m',
     });
-    if (periods.length > 0) {
-      return periods.slice(-6).map(p => ({ month: p.period, planned: p.planned, actual: p.actual }));
-    }
-    return [
-      { month: 'Juin', planned: 45, actual: 42 },
-      { month: 'Juil', planned: 52, actual: 48 },
-      { month: 'Août', planned: 58, actual: 52 },
-      { month: 'Sep', planned: 63, actual: 58 },
-      { month: 'Oct', planned: 68, actual: 63 },
-      { month: 'Nov', planned: 72, actual: 66 },
-    ];
+    return periods.slice(-6).map(p => ({ month: p.period, planned: p.planned, actual: p.actual }));
   },
 
   async getMonthlyCostData() {
@@ -509,25 +503,19 @@ export const reportsMockService = {
     ];
   },
 
-  async getProjectStatusDistribution() {
+  async getProjectStatusDistribution(projectIds?: string[]) {
     await sleep(200);
-    const projects = await projectsMockService.getAll();
+    const allowed = projectIds ? new Set(projectIds) : null;
+    const projects = (await projectsMockService.getAll()).filter(p => !allowed || allowed.has(p.id));
     const dist = projects.reduce<Record<string, number>>((acc, p) => {
       acc[p.status] = (acc[p.status] ?? 0) + 1;
       return acc;
     }, {});
-    const rows = Object.entries(dist).map(([status, value]) => ({
+    return Object.entries(dist).map(([status, value]) => ({
       name: STATUS_META[status]?.label ?? status,
       value,
       color: STATUS_META[status]?.color ?? '#64748b',
     }));
-    return rows.length > 0 ? rows : [
-      { name: 'En cours', value: 3, color: '#22c55e' },
-      { name: 'À risque', value: 2, color: '#f97316' },
-      { name: 'En retard', value: 1, color: '#ef4444' },
-      { name: 'Planification', value: 1, color: '#8b5cf6' },
-      { name: 'Terminé', value: 1, color: '#06b6d4' },
-    ];
   },
 
   async getIncidentTrend() {
@@ -611,7 +599,9 @@ export const reportsMockService = {
       const scoped = g.projects;
       const ids = new Set(scoped.map(p => p.id));
       const groupTasks = tasks.filter(t => ids.has(t.projectId)).filter(t =>
-        inRange(t.dueDate, from, to) || inRange(t.createdAt, from, to) || t.status !== 'DONE');
+        inRange(t.dueDate, from, to) ||
+        inRange(t.createdAt, from, to) ||
+        inRange(completionTime(t), from, to));
       const groupIncidents = incidents.filter(i => ids.has(i.projectId) && inRange(i.reportedAt, from, to));
       const groupOrders = orders.filter(o => (o.projectId ? ids.has(o.projectId) : true) && inRange(o.createdAt, from, to));
       const budget = scoped.reduce((s, p) => s + p.budget, 0);
@@ -635,7 +625,9 @@ export const reportsMockService = {
         burnRate: budget > 0 ? Math.round((spent / budget) * 1000) / 10 : 0,
         tasks: groupTasks.length,
         tasksDone: groupTasks.filter(t => t.status === 'DONE').length,
-        tasksOverdue: groupTasks.filter(t => t.status !== 'DONE' && t.status !== 'CANCELLED' && new Date(t.dueDate).getTime() < Date.now()).length,
+        tasksOverdue: groupTasks.filter(t =>
+          t.status !== 'DONE' && t.status !== 'CANCELLED' && new Date(t.dueDate).getTime() < Math.min(to, Date.now())
+        ).length,
         incidents: groupIncidents.length,
         incidentsCritical: groupIncidents.filter(i => i.severity === 'critical' || i.severity === 'high').length,
         injuries: groupIncidents.reduce((s, i) => s + i.injuryCount, 0),
@@ -649,26 +641,40 @@ export const reportsMockService = {
       };
     });
 
-    // ── Time series
+    // ── Time series: cumulative planned/actual share over tasks due or created in the window.
+    const timelineTasks = tasks.filter(t => {
+      const due = new Date(t.dueDate).getTime();
+      const created = new Date(t.createdAt).getTime();
+      return (Number.isFinite(due) && due <= to) || (Number.isFinite(created) && created <= to);
+    });
     const periods: PeriodPoint[] = buckets.map(b => {
-      const bucketTasks = tasks.filter(t => new Date(t.dueDate).getTime() <= b.to);
-      const doneTasks = bucketTasks.filter(t => t.status === 'DONE' || (t.completedAt && new Date(t.completedAt).getTime() <= b.to));
-      const plannedShare = bucketTasks.length ? Math.round((bucketTasks.filter(t => new Date(t.dueDate).getTime() <= b.to).length / bucketTasks.length) * 100) : 0;
-      const actualShare = bucketTasks.length ? Math.round((doneTasks.length / bucketTasks.length) * 100) : 0;
+      const dueByBucket = timelineTasks.filter(t => {
+        const due = new Date(t.dueDate).getTime();
+        return Number.isFinite(due) && due <= b.to;
+      });
+      const doneByBucket = timelineTasks.filter(t => {
+        const completed = completionTime(t);
+        return !!completed && new Date(completed).getTime() <= b.to;
+      });
       const bucketIncidents = incidents.filter(i => inRange(i.reportedAt, b.from, b.to));
       const bucketOrders = orders.filter(o => inRange(o.createdAt, b.from, b.to));
+      const overdueCutoff = Math.min(b.to, Date.now());
 
       return {
         period: b.label,
         from: iso(new Date(b.from)),
         to: iso(new Date(b.to - 1)),
-        planned: plannedShare,
-        actual: actualShare,
+        planned: timelineTasks.length ? Math.round((dueByBucket.length / timelineTasks.length) * 100) : 0,
+        actual: timelineTasks.length ? Math.round((doneByBucket.length / timelineTasks.length) * 100) : 0,
         incidents: bucketIncidents.length,
         orders: bucketOrders.length,
         ordersValue: bucketOrders.reduce((s, o) => s + o.totalAmount, 0),
-        tasksDone: bucketTasks.filter(t => t.status === 'DONE' && inRange(t.completedAt ?? t.createdAt, b.from, b.to)).length,
-        tasksOverdue: incidents.length >= 0 ? bucketTasks.filter(t => t.status !== 'DONE' && t.status !== 'CANCELLED' && new Date(t.dueDate).getTime() <= b.to && new Date(t.dueDate).getTime() >= b.from).length : 0,
+        tasksDone: timelineTasks.filter(t => inRange(completionTime(t), b.from, b.to)).length,
+        tasksOverdue: timelineTasks.filter(t => {
+          const due = new Date(t.dueDate).getTime();
+          return t.status !== 'DONE' && t.status !== 'CANCELLED' &&
+            Number.isFinite(due) && due >= b.from && due < overdueCutoff;
+        }).length,
       };
     });
 
@@ -690,7 +696,7 @@ export const reportsMockService = {
     const materialsByProject = Array.from(concentrationEntries(consumption));
 
     const kpis: ReportKpis = {
-      projectsInScope: rows.length,
+      projectsInScope: projects.length,
       budget: projects.reduce((s, p) => s + p.budget, 0),
       spent: projects.reduce((s, p) => s + p.spent, 0),
       avgProgress: projects.length ? Math.round(projects.reduce((s, p) => s + p.progress, 0) / projects.length) : 0,
@@ -704,7 +710,7 @@ export const reportsMockService = {
       ordersLateInPeriod: rows.reduce((s, r) => s + r.ordersLate, 0),
     };
 
-    const statusDist = await this.getProjectStatusDistribution();
+    const statusDist = await this.getProjectStatusDistribution(projects.map(p => p.id));
 
     const incidentsByCategory: IncidentCategoryPoint[] = buckets.map(b => ({
       period: b.label,

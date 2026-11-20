@@ -238,6 +238,16 @@ export default function IncidentDetail() {
   };
 
   if (loading) return <DashboardLayout><PageSkeleton /></DashboardLayout>;
+  if (error) {
+    return (
+      <DashboardLayout>
+        <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">
+          <p>{error}</p>
+          <button onClick={load} className="mt-2 underline underline-offset-2">Réessayer</button>
+        </div>
+      </DashboardLayout>
+    );
+  }
   if (!incident) return <DashboardLayout><div className="text-muted-foreground">Incident introuvable</div></DashboardLayout>;
 
   const reporterName = nameOf(incident.reportedById);
@@ -258,12 +268,6 @@ export default function IncidentDetail() {
         <ArrowLeft className="w-4 h-4" /> Retour aux incidents
       </Link>
 
-      {error && (
-        <div className="mb-4 rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive">
-          <span>{error}</span>{' '}
-          <button onClick={load} className="underline">Réessayer</button>
-        </div>
-      )}
       {overdue.length > 0 && (
         <div className="mb-4 rounded-xl border border-orange-500/30 bg-orange-500/5 p-3 text-xs text-orange-300 flex items-start gap-2">
           <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />

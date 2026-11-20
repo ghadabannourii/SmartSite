@@ -12,6 +12,7 @@ import { SearchFilter } from '@/components/common/SearchFilter';
 import { EmptyState } from '@/components/common/EmptyState';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { Can } from '@/components/common/PermissionGate';
+import { usePermission } from '@/hooks/usePermission';
 import { Field, FieldGrid, FormActions, SelectInput, TextArea, TextInput } from '@/components/common/FormFields';
 import { planningMockService, type StoredTask } from '@/services/mock/planning.mock-service';
 import { projectsMockService } from '@/services/mock/projects.mock-service';
@@ -55,10 +56,10 @@ const EMPTY_TASK: TaskDraft = {
 };
 
 // ─── Task create / edit dialog ────────────────────────────────
-function TaskDialog({ open, onOpenChange, initial, projects, employees, projectTasks, onSave, onClose }: {
+function TaskDialog({ open, onOpenChange, initial, projects, employees, projectTasks, onSave, onClose, readOnly = false }: {
   open: boolean; onOpenChange: (o: boolean) => void; initial: TaskDraft;
   projects: Project[]; employees: Employee[]; projectTasks: Task[];
-  onSave: (draft: TaskDraft) => Promise<void>; onClose?: () => void;
+  onSave: (draft: TaskDraft) => Promise<void>; onClose?: () => void; readOnly?: boolean;
 }) {
   const [draft, setDraft] = useState<TaskDraft>(initial);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -90,6 +91,12 @@ function TaskDialog({ open, onOpenChange, initial, projects, employees, projectT
           <DialogDescription>Planification, affectation et dépendances.</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="space-y-4">
+          <fieldset disabled={readOnly} className="space-y-4">
+          {readOnly && (
+            <p className="rounded-xl border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+              Lecture seule : votre profil ne dispose pas de « tasks.update ».
+            </p>
+          )}
           <Field label="Titre" required error={errors.title}>
             <TextInput value={draft.title} onChange={e => set('title', e.target.value)} placeholder="Coulage dalle niveau 9" invalid={!!errors.title} />
           </Field>
@@ -155,7 +162,14 @@ function TaskDialog({ open, onOpenChange, initial, projects, employees, projectT
             </div>
           </Field>
 
-          <FormActions onCancel={() => { onOpenChange(false); onClose?.(); }} submitting={saving} submitLabel={isEdit ? 'Enregistrer' : 'Créer la tâche'} />
+          {readOnly ? (
+            <div className="flex justify-end">
+              <button type="button" onClick={() => { onOpenChange(false); onClose?.(); }} className="px-4 py-2 rounded-xl border border-border text-sm hover:bg-muted/50">Fermer</button>
+            </div>
+          ) : (
+            <FormActions onCancel={() => { onOpenChange(false); onClose?.(); }} submitting={saving} submitLabel={isEdit ? 'Enregistrer' : 'Créer la tâche'} />
+          )}
+          </fieldset>
         </form>
       </DialogContent>
     </Dialog>
@@ -163,9 +177,9 @@ function TaskDialog({ open, onOpenChange, initial, projects, employees, projectT
 }
 
 // ─── Kanban card ──────────────────────────────────────────────
-function KanbanCard({ task, employees, onOpen, onDragStart, onMove }: {
+function KanbanCard({ task, employees, onOpen, onDragStart, onMove, canUpdate = false }: {
   task: Task; employees: Employee[]; onOpen: (t: Task) => void;
-  onDragStart: (id: string) => void; onMove: (task: Task, dir: -1 | 1) => void;
+  onDragStart: (id: string) => void; onMove: (task: Task, dir: -1 | 1) => void; canUpdate?: boolean;
 }) {
   const assignees = employees.filter(e => task.assigneeIds.includes(e.id));
   const isOverdue = (task as StoredTask).isLate === true ||
@@ -174,8 +188,8 @@ function KanbanCard({ task, employees, onOpen, onDragStart, onMove }: {
 
   return (
     <div
-      draggable
-      onDragStart={e => { e.dataTransfer.setData('text/plain', task.id); e.dataTransfer.effectAllowed = 'move'; onDragStart(task.id); }}
+      draggable={canUpdate}
+      onDragStart={e => { if (!canUpdate) return; e.dataTransfer.setData('text/plain', task.id); e.dataTransfer.effectAllowed = 'move'; onDragStart(task.id); }}
       className={cn('glass-card p-3.5 border-l-2 cursor-grab active:cursor-grabbing hover:shadow-md transition-all', PRIORITY_COLORS[task.priority])}
     >
       <div className="flex items-start justify-between gap-2 mb-2">
@@ -201,12 +215,14 @@ function KanbanCard({ task, employees, onOpen, onDragStart, onMove }: {
             </div>
           ))}
         </div>
-        <div className="flex items-center gap-0.5">
-          <button onClick={() => onMove(task, -1)} disabled={idx <= 0} title="Déplacer vers la gauche"
-            className="p-1 rounded hover:bg-muted/50 text-muted-foreground disabled:opacity-30"><ChevronLeft className="w-3.5 h-3.5" /></button>
-          <button onClick={() => onMove(task, 1)} disabled={idx >= STATUS_COLS.length - 1} title="Déplacer vers la droite"
-            className="p-1 rounded hover:bg-muted/50 text-muted-foreground disabled:opacity-30"><ChevronRight className="w-3.5 h-3.5" /></button>
-        </div>
+        <Can permission="tasks.update" fallback={null}>
+          <div className="flex items-center gap-0.5">
+            <button onClick={() => onMove(task, -1)} disabled={idx <= 0} title="Déplacer vers la gauche"
+              className="p-1 rounded hover:bg-muted/50 text-muted-foreground disabled:opacity-30"><ChevronLeft className="w-3.5 h-3.5" /></button>
+            <button onClick={() => onMove(task, 1)} disabled={idx >= STATUS_COLS.length - 1} title="Déplacer vers la droite"
+              className="p-1 rounded hover:bg-muted/50 text-muted-foreground disabled:opacity-30"><ChevronRight className="w-3.5 h-3.5" /></button>
+          </div>
+        </Can>
       </div>
     </div>
   );
@@ -334,6 +350,9 @@ function GanttView({ tasks, projects, onOpen }: { tasks: Task[]; projects: Proje
 
 // ─── Main page ────────────────────────────────────────────────
 export default function Planning() {
+  const canCreate = usePermission('tasks.create');
+  const canUpdate = usePermission('tasks.update');
+  const canDelete = usePermission('tasks.delete');
   const [tasks, setTasks] = useState<StoredTask[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
@@ -387,7 +406,11 @@ export default function Planning() {
     return { overdue, thisWeek, load };
   }, [filtered]);
 
-  const openNew = () => { setDraft({ ...EMPTY_TASK, projectId: projectFilter || '' }); setDialogOpen(true); };
+  const openNew = () => {
+    if (!canCreate) { toast.error('Création de tâches non autorisée'); return; }
+    setDraft({ ...EMPTY_TASK, projectId: projectFilter || '' });
+    setDialogOpen(true);
+  };
   const openEdit = (t: Task) => {
     setDraft({
       id: t.id, title: t.title, description: t.description, projectId: t.projectId, status: t.status,
@@ -398,6 +421,10 @@ export default function Planning() {
   };
 
   const saveTask = async (d: TaskDraft) => {
+    if (d.id ? !canUpdate : !canCreate) {
+      toast.error('Droit insuffisant pour enregistrer cette tâche');
+      return;
+    }
     const payload = {
       title: d.title, description: d.description, projectId: d.projectId, status: d.status,
       priority: d.priority, startDate: d.startDate, dueDate: d.dueDate, progress: d.progress,
@@ -422,6 +449,7 @@ export default function Planning() {
 
   const moveTask = async (task: Task, to: TaskStatus) => {
     if (task.status === to) return;
+    if (!canUpdate) { toast.error('Droit insuffisant pour modifier le statut'); return; }
     try {
       const saved = await planningMockService.update(task.id, { status: to });
       toast.success(`« ${task.title} » → ${STATUS_LABELS[to]}${saved.status === 'DONE' ? ' (100%)' : ''}`);
@@ -432,6 +460,7 @@ export default function Planning() {
   };
 
   const reopenTask = async (task: Task) => {
+    if (!canUpdate) { toast.error('Droit insuffisant pour rouvrir une tâche'); return; }
     try {
       await planningMockService.reopen(task.id);
       toast.success(`Tâche « ${task.title} » rouverte`);
@@ -458,6 +487,7 @@ export default function Planning() {
 
   const handleDelete = async () => {
     if (!deleteTarget) return;
+    if (!canDelete) { toast.error('Suppression de tâche non autorisée'); return; }
     try {
       await planningMockService.delete(deleteTarget.id);
       toast.success('Tâche supprimée');
@@ -541,7 +571,7 @@ export default function Planning() {
                     >
                       {colTasks.map(task => (
                         <KanbanCard key={task.id} task={task} employees={employees} onOpen={openEdit}
-                          onDragStart={setDraggingId} onMove={onMoveByArrow} />
+                          onDragStart={setDraggingId} onMove={onMoveByArrow} canUpdate={canUpdate} />
                       ))}
                       {colTasks.length === 0 && <div className="text-xs text-muted-foreground text-center py-6">Glissez une tâche ici</div>}
                     </div>
@@ -597,7 +627,7 @@ export default function Planning() {
 
       <TaskDialog open={dialogOpen} onOpenChange={setDialogOpen} initial={draft}
         projects={projects} employees={employees} projectTasks={tasks.filter(t => t.projectId === draft.projectId)}
-        onSave={saveTask} />
+        onSave={saveTask} readOnly={!!draft.id && !canUpdate} />
 
       <ConfirmDialog open={!!deleteTarget} onOpenChange={o => !o && setDeleteTarget(null)}
         title="Supprimer la tâche" description={`Supprimer « ${deleteTarget?.title} » ? Cette action est définitive.`}

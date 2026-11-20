@@ -350,7 +350,10 @@ export function ragSearch(query: string, options: RagSearchOptions = {}): RagSea
     : indexed
         .map(doc => ({ doc, s: scorePassage(terms, doc) }))
         .filter(x => x.s.raw > 0)
-        .sort((a, b) => b.s.raw - a.s.raw || a.doc.passage.date < b.doc.passage.date ? 1 : -1)
+        .sort((a, b) =>
+          b.s.raw - a.s.raw ||
+          (a.doc.passage.date < b.doc.passage.date ? 1 : a.doc.passage.date > b.doc.passage.date ? -1 : 0)
+        )
         .slice(0, topK);
 
   const maxRaw = scored.length > 0 ? scored[0].s.raw : 0;

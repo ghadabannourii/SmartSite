@@ -91,14 +91,24 @@ export function ToolCalling() {
   const [page, setPage] = useState(1);
   const [filters, setFilters] = useState({ tool: '', status: '', search: '' });
   const confirmedRef = useRef(false);
+  // The mock services resolve through simulated latency; never update state
+  // after the screen has been unmounted (avoids post-teardown React/window errors).
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const loadStats = useCallback(async () => {
-    setStats(await toolCallingMockService.getStats());
+    const next = await toolCallingMockService.getStats();
+    if (mountedRef.current) setStats(next);
   }, []);
 
   const loadHistory = useCallback(async () => {
-    setHistoryLoading(true);
+    if (mountedRef.current) setHistoryLoading(true);
     const listed = await toolCallingMockService.list({ ...filters, page, pageSize: HISTORY_PAGE_SIZE });
+    if (!mountedRef.current) return;
     setRecords(listed.data);
     setRecordsTotal(listed.total);
     setHistoryLoading(false);

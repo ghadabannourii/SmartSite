@@ -9,6 +9,8 @@ import { PageHeader } from '@/components/common/PageHeader';
 import { StatCard } from '@/components/common/StatCard';
 import { EmptyState } from '@/components/common/EmptyState';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
+import { Can } from '@/components/common/PermissionGate';
+import { usePermission } from '@/hooks/usePermission';
 import { Field, FieldGrid, SelectInput, TextInput } from '@/components/common/FormFields';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { aiMockService, type DetectionReview } from '@/services/mock/ai.mock-service';
@@ -279,14 +281,16 @@ function AnalysisCard({ analysis, projectName, reviewedCount, incidentCount, rea
               <AlertTriangle className="w-3.5 h-3.5" /> Analyse échouée
             </div>
             {analysis.notes && <p className="text-[10px] text-muted-foreground italic">{analysis.notes}</p>}
-            <button
-              onClick={e => { e.stopPropagation(); onReanalyze(); }}
-              disabled={reanalyzing}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-border text-[11px] hover:border-primary/40 hover:bg-primary/5 disabled:opacity-60 transition-colors"
-            >
-              {reanalyzing ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
-              Relancer l'analyse
-            </button>
+            <Can permission="ai.use" fallback={null}>
+              <button
+                onClick={e => { e.stopPropagation(); onReanalyze(); }}
+                disabled={reanalyzing}
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-border text-[11px] hover:border-primary/40 hover:bg-primary/5 disabled:opacity-60 transition-colors"
+              >
+                {reanalyzing ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
+                Relancer l'analyse
+              </button>
+            </Can>
           </div>
         )}
 
@@ -295,13 +299,15 @@ function AnalysisCard({ analysis, projectName, reviewedCount, incidentCount, rea
             {new Date(analysis.uploadedAt).toLocaleDateString('fr-FR')}
             {analysis.analyzedAt && ` · Analysé en ${Math.round((new Date(analysis.analyzedAt).getTime() - new Date(analysis.uploadedAt).getTime()) / 1000)}s`}
           </span>
-          <button
-            onClick={e => { e.stopPropagation(); onDelete(); }}
-            title="Supprimer l'analyse et libérer une place dans le quota"
-            className="flex items-center gap-1 px-2 py-1 rounded-lg border border-border text-[10px] text-muted-foreground hover:text-destructive hover:border-destructive/40 hover:bg-destructive/5 transition-colors"
-          >
-            <Trash2 className="w-3 h-3" /> Supprimer
-          </button>
+          <Can permission="ai.use" fallback={null}>
+            <button
+              onClick={e => { e.stopPropagation(); onDelete(); }}
+              title="Supprimer l'analyse et libérer une place dans le quota"
+              className="flex items-center gap-1 px-2 py-1 rounded-lg border border-border text-[10px] text-muted-foreground hover:text-destructive hover:border-destructive/40 hover:bg-destructive/5 transition-colors"
+            >
+              <Trash2 className="w-3 h-3" /> Supprimer
+            </button>
+          </Can>
         </div>
       </div>
     </div>
@@ -310,6 +316,8 @@ function AnalysisCard({ analysis, projectName, reviewedCount, incidentCount, rea
 
 export default function ComputerVision() {
   const { user } = useAuthStore();
+  const canUse = usePermission('ai.use');
+  const canCreateIncident = usePermission('incidents.create');
   const navigate = useNavigate();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -397,7 +405,7 @@ export default function ComputerVision() {
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file || !user) return;
+    if (!file || !user || !canUse) return;
     if (fileInputRef.current) fileInputRef.current.value = '';
     const invalid = validateImage(file);
     if (invalid) {
@@ -420,7 +428,7 @@ export default function ComputerVision() {
   };
 
   const confirmUpload = async () => {
-    if (!pendingUpload || !user) return;
+    if (!pendingUpload || !user || !canUse) return;
     setUploading(true);
     try {
       const result = await aiMockService.analyzeImage({
@@ -464,6 +472,7 @@ export default function ComputerVision() {
   };
 
   const handleReanalyze = async (analysisId: string) => {
+    if (!canUse) { toast.error('Relance non autorisée'); return; }
     setReanalyzingId(analysisId);
     try {
       const updated = await aiMockService.reanalyze(analysisId);
@@ -478,7 +487,7 @@ export default function ComputerVision() {
   };
 
   const confirmDelete = async () => {
-    if (!deleteId) return;
+    if (!deleteId || !canUse) { toast.error('Suppression non autorisée'); return; }
     setBusy(true);
     try {
       await aiMockService.deleteAnalysis(deleteId);
@@ -494,7 +503,7 @@ export default function ComputerVision() {
   };
 
   const handleReview = async (analysis: CVAnalysis, index: number, detection: CVDetection, status: DetectionReview['status']) => {
-    if (!user) return;
+    if (!user || !canUse) { toast.error('Validation non autorisée'); return; }
     setBusy(true);
     try {
       await aiMockService.setDetectionReview({
@@ -514,6 +523,7 @@ export default function ComputerVision() {
   };
 
   const openIncidentForm = (index: number) => {
+    if (!canCreateIncident) { toast.error('Déclaration d’incident non autorisée'); return; }
     const projectId = openAnalysis?.projectId ?? uploadProjectId ?? projects[0]?.id ?? '';
     const project = projectById.get(projectId);
     setIncidentForm({ severity: 'high', location: project?.address || 'Zone du chantier', projectId });
@@ -538,7 +548,10 @@ export default function ComputerVision() {
   };
 
   const createIncident = async () => {
-    if (!openAnalysis || incidentIndex === null || !user) return;
+    if (!openAnalysis || incidentIndex === null || !user || !canCreateIncident) {
+      toast.error('Déclaration d’incident non autorisée');
+      return;
+    }
     const detection = openAnalysis.detections[incidentIndex];
     setBusy(true);
     try {
@@ -615,7 +628,7 @@ export default function ComputerVision() {
             <input ref={fileInputRef} type="file" accept="image/jpeg,image/png,image/webp" onChange={handleUpload} className="hidden" />
             <button
               onClick={() => fileInputRef.current?.click()}
-              disabled={uploading || projects.length === 0 || aiMockService.quotaReached()}
+              disabled={!canUse || uploading || projects.length === 0 || aiMockService.quotaReached()}
               className="flex items-center gap-2 px-4 py-2 rounded-xl bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 disabled:opacity-60"
               title="JPEG, PNG ou WebP · 5 Mo maximum"
             >
@@ -783,7 +796,7 @@ export default function ComputerVision() {
                   </p>
                   <button
                     onClick={() => handleReanalyze(openAnalysis.id)}
-                    disabled={reanalyzingId === openAnalysis.id}
+                    disabled={!canUse || reanalyzingId === openAnalysis.id}
                     className="flex items-center gap-2 px-3 py-2 rounded-xl bg-primary text-primary-foreground text-xs font-medium hover:bg-primary/90 disabled:opacity-60"
                   >
                     {reanalyzingId === openAnalysis.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
@@ -839,7 +852,7 @@ export default function ComputerVision() {
                             <div className="flex flex-wrap gap-2">
                               <button
                                 onClick={() => handleReview(openAnalysis, index, det, 'accepted')}
-                                disabled={busy}
+                                disabled={busy || !canUse}
                                 className={cn(
                                   'flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] transition-colors disabled:opacity-60',
                                   review?.status === 'accepted' ? 'bg-green-500/15 text-green-400 border-green-500/30' : 'border-border hover:border-green-500/40 hover:bg-green-500/5',
@@ -849,7 +862,7 @@ export default function ComputerVision() {
                               </button>
                               <button
                                 onClick={() => handleReview(openAnalysis, index, det, 'rejected')}
-                                disabled={busy}
+                                disabled={busy || !canUse}
                                 className={cn(
                                   'flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] transition-colors disabled:opacity-60',
                                   review?.status === 'rejected' ? 'bg-muted/60 text-muted-foreground border-border' : 'border-border hover:border-muted-foreground/50 hover:bg-muted/30',
@@ -860,6 +873,7 @@ export default function ComputerVision() {
                               {review?.status === 'accepted' && isRisky(det.label) && !review.incidentReference && (
                                 <button
                                   onClick={() => openIncidentForm(index)}
+                                  disabled={!canCreateIncident}
                                   className={cn(
                                     'flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] transition-colors',
                                     incidentIndex === index ? 'bg-destructive/15 text-destructive border-destructive/30' : 'border-destructive/30 text-destructive hover:bg-destructive/10',

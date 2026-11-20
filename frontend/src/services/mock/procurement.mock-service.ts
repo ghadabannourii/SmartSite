@@ -161,7 +161,7 @@ export const procurementMockService = {
     const now = new Date().toISOString();
     const actorId = currentUserId();
     const status: PurchaseOrderWorkflowStatus = payload.status ?? 'DRAFT';
-    if (!PO_TRANSITIONS.DRAFT.includes(status) && status !== 'PENDING_APPROVAL') {
+    if (status !== 'DRAFT' && !PO_TRANSITIONS.DRAFT.includes(status)) {
       throw new Error(`Statut initial ${status} invalide.`);
     }
     const items = normalizeItems(payload.items);

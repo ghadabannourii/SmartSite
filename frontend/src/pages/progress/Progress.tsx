@@ -267,7 +267,9 @@ export default function Progress() {
       cur.total += r.progressPercent; cur.n += 1;
       byDate.set(r.reportDate, cur);
     });
-    return [...byDate.entries()].map(([date, v]) => ({ date: new Date(date).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' }), avg: Math.round(v.total / v.n) })).sort((a, b) => a.date.localeCompare(b.date));
+    return [...byDate.entries()]
+      .sort(([a], [b]) => new Date(a).getTime() - new Date(b).getTime())
+      .map(([date, v]) => ({ date: new Date(date).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' }), avg: Math.round(v.total / v.n) }));
   }, [reports]);
 
   const saveReport = async (d: ReportDraft) => {

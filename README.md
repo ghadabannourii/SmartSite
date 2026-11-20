@@ -1,15 +1,27 @@
 # SmartSite AI — Documentation technique complète
 
-> **README unique** : ce fichier regroupe toute la documentation générée pour le projet SmartSite AI —
-> synthèse d'architecture, frontend, backend et modules d'intelligence artificielle.
-> Le contenu décrit l'**état réel du code** du dépôt : le code fait foi lorsque les README divergent.
+> **README unique** : ce fichier regroupe toute la documentation du projet SmartSite AI —
+> synthèse d'architecture, frontend, backend NestJS, service FastAPI, CI/tests, RBAC, workflows,
+> règles de stock, modules d'IA simulée et instructions de démonstration.
+> Le contenu décrit l'**état réel du code** de la branche `feature/backend-fastapi` au
+> **20 novembre 2026** : le code fait foi lorsque les README divergent.
+>
+> **Documents de clôture (état final faisant foi)** :
+> [`docs/SMARTSITE-IMPLEMENTATION-REPORT.md`](docs/SMARTSITE-IMPLEMENTATION-REPORT.md) (rapport d'implémentation et validations réelles),
+> [`docs/SMARTSITE-FINAL-AUDIT.md`](docs/SMARTSITE-FINAL-AUDIT.md) (matrice d'audit avant corrections),
+> [`docs/SMARTSITE-PHASE7-INTEGRATION.md`](docs/SMARTSITE-PHASE7-INTEGRATION.md) (préparation HTTP, sans branchement) et
+> [`docs/FRONTEND-REMAINING-WORK.md`](docs/FRONTEND-REMAINING-WORK.md) (rapport frontend 16 points + addendum final).
 
 ## Sommaire
 
 - [Partie I — Vue d'ensemble et architecture](#partie-i)
 - [Partie II — Frontend : pages, routes, composants, données simulées](#partie-ii)
-- [Partie III — Backend : modules, API, sécurité, MongoDB, déploiement](#partie-iii)
+- [Partie III — Backend NestJS : modules, API, sécurité, MongoDB, déploiement](#partie-iii)
 - [Partie IV — Intelligence artificielle : fonctionnalités et moteurs simulés](#partie-iv)
+- [Partie V — Points de raccordement futurs avec NestJS et comptes de démonstration](#partie-v)
+- [Partie VI — Finalisation 2026-11-20 : 16 points, corrections et validations](#partie-vi)
+- [Partie VII — Guide de démonstration complet et commandes de vérification](#partie-vii)
+- [Partie VIII — Addendum final : état réel après corrections](#partie-viii)
 
 ---
 
@@ -17,10 +29,10 @@
 
 ## Partie I — Vue d'ensemble et architecture
 
-> Document de synthèse du projet généré : **frontend React**, **backend NestJS** et **modules IA**.
 > Ce **README unique** décrit l'état réel du code présent dans ce dépôt (et non uniquement les
 > intentions des README). Il regroupe, dans un seul fichier, la synthèse d'architecture et le détail
-> du frontend, du backend et des modules d'intelligence artificielle.
+> du frontend React, du backend NestJS, du service FastAPI, des modules d'IA simulée, de la CI et
+> des validations exécutées.
 
 ---
 
@@ -29,24 +41,30 @@
 **SmartSite AI** est une plateforme de pilotage d'entreprise de BTP (chantiers, équipes, matériaux,
 achats, planning, QHSE, analytique) augmentée de modules d'intelligence artificielle.
 
-Le dépôt contient **deux applications indépendantes** :
+Le dépôt contient **trois composants indépendants** :
 
-| Application | Dossier | Rôle | État de branchement |
+| Composant | Dossier | Rôle | État de branchement |
 | --- | --- | --- | --- |
 | Frontend | `frontend/` | SPA React/TypeScript, interface complète, données simulées dans le navigateur | **Autonome** : aucun appel HTTP/API. Tout passe par `localStorage`. |
-| Backend | `backend/` | API REST NestJS + MongoDB, sécurité réelle (JWT/OTP/RBAC) | **Implémenté mais non consommé** par le frontend actuel. |
+| Backend NestJS | `backend/` | API REST + MongoDB, sécurité réelle (JWT/OTP/RBAC) | **Implémenté mais non consommé** par le frontend actuel. |
+| Service FastAPI | `backend-fastapi/` | Service IA autonome (prédictions, RAG lexical, vision simulée), ajouté sur cette branche | **Livré et testé**, mais **non appelé** par le frontend. |
 
-Point important : le frontend n'envoie **aucune requête** au backend (`fetch`, `axios`, `XMLHttpRequest`
-ou URL `api/v1` absents de `frontend/src`). Le backend est donc une API prête à être branchée,
-pas une couche déjà intégrée. Les deux couches partagent le même vocabulaire métier (entités,
-rôles, permissions, statuts) pour faciliter ce branchement futur.
+Point important : le frontend n'envoie **aucune requête** à NestJS ni à FastAPI (`fetch`, `axios`,
+`XMLHttpRequest` ou URL `api/v1` absents de `frontend/src`). Les deux backend sont prêts à être
+branchés, mais aucune couche n'est déjà intégrée. Les trois couches partagent le même vocabulaire
+métier (entités, rôles, permissions, statuts) pour faciliter ce branchement futur.
 
-La partie **IA est entièrement simulée côté frontend** : aucun modèle de langage, aucun appel à un
-service d'IA, aucune image distante. Les résultats sont produits par des moteurs déterministes
-locaux (scoring lexical, agrégations, détections scriptées). Certains écrans affichent même des
-résultats entièrement figés, et le moteur RAG lexical implémenté dans le service n'est pas branché
-sur l'écran RAG. Il n'existe **aucun module IA dans le backend** (ni `@nestjs/ai`, ni endpoint
-d'inférence).
+La partie **IA reste explicitement simulée** : aucun LLM, aucun embedding, aucun modèle de vision,
+aucune inférence réelle, aucun appel à un service d'IA externe. Les résultats sont produits par des
+moteurs déterministes locaux (scoring lexical, agrégations, détections scriptées). Depuis la
+finalisation du 20/11/2026 :
+
+- l'écran RAG appelle réellement `aiMockService.searchKnowledge()` / `ragSearch()` ;
+- le tableau de bord recalcule ses prédictions via `aiMockService.getPredictions()` ;
+- le registre d'outils contient **10 outils**, dont **4 outils d'écriture** qui modifient les services
+  mock après confirmation ;
+- le service FastAPI expose des endpoints `/api/v1/...` similaires, avec `simulated: true`,
+  sans être branché au frontend.
 
 ---
 
@@ -60,6 +78,8 @@ flowchart LR
     B --> M[(MongoDB)]
     B --> OTP[SMTP / console / outbox email]
     B --> A[(audit_logs)]
+    F -. "aucun appel aujourd'hui" .-> FA[Service FastAPI\nlocalhost:8001/api/v1]
+    FA --> SIM[Rules / RAG lexical / Vision simulée]
     F --> AI[Moteurs IA déterministes\nCopilot / Prédictions / Vision / RAG / Tool calling]
     AI --> LS
 ```
@@ -71,9 +91,12 @@ flowchart LR
 2. **État** : stores Zustand persistés (`auth-store`, `permissions-store`, `ui-store`).
 3. **Accès aux données** : services `src/services/mock/*.mock-service.ts` avec API uniforme
    `getAll / list / getById / create / update / delete / resetToDefaults`, latence simulée de 350 ms.
+   L'authentification est isolée derrière `AuthProvider` (`auth.mock-service.ts`) ; les règles
+   d'isolation client et de résolution de l'acteur sont centralisées dans `client-scope.ts`
+   et `current-user.ts`.
 4. **Données initiales** : jeux `src/mocks/*.mock.ts` réinjectés au premier chargement ou sur reset.
 5. **Persistance** : clés `smartsite_*` dans `localStorage` (`storage.service.ts`), reset global via
-   `reset-demo.ts`.
+   `reset-demo.ts` qui préserve uniquement la session et les préférences UI.
 
 #### Couches du backend
 
@@ -84,6 +107,17 @@ flowchart LR
 3. **Domaine** : 26 modules NestJS (contrôleurs fins, services portant la logique, DTO validés,
    schémas Mongoose).
 4. **Données** : MongoDB, collections métier + collections de sécurité (tokens, OTP, audit, compteurs).
+
+#### Couches du service FastAPI
+
+1. **HTTP** : `app/main.py` → CORS configurable → routeurs `/api/v1/health`, `/predictions`,
+   `/rag`, `/vision`, documentation OpenAPI sur `/docs`.
+2. **Schémas** : `app/schemas.py` (Pydantic v2) pour les instantanés projets/matériaux, requêtes RAG
+   et requêtes vision.
+3. **Services** : `app/services/predictions.py`, `rag.py`, `vision.py` — règles explicables, index
+   lexical en mémoire, détections scriptées.
+4. **État** : uniquement en mémoire pour le moteur RAG et son historique ; aucune base de données,
+   aucun secret navigateur, aucun modèle chargé.
 
 ---
 
@@ -96,15 +130,16 @@ flowchart LR
 | Visualisation | Recharts, Leaflet/react-leaflet, Three.js + @react-three/fiber | Graphiques, cartes, scène 3D de connexion |
 | Formulaires | react-hook-form, zod, @hookform/resolvers | Validation côté client |
 | État | Zustand 5 + `persist` | `smartsite_auth`, `smartsite_permissions`, `smartsite_ui` |
-| Tests frontend | Vitest 3 + Testing Library + jsdom | Tests RBAC, navigation, rendu d'écrans |
+| Tests frontend | Vitest 3 + Testing Library + jsdom | **8 fichiers / 44 tests** : fondations, permissions, navigation, rendu d'écrans + workflows mock, achats/planning/incidents, IA/reporting |
 | Backend | NestJS 12, TypeScript 6 (ESM), Node ≥ 22 | Monolithe modulaire, imports relatifs en `.js` |
 | Base | MongoDB 7 / Mongoose 9 | 28 schémas (+ `counters`) ; helper de transaction présent mais non utilisé par les modules |
 | Sécurité backend | Passport JWT, Argon2id, OTP email, reCAPTCHA v3, Helmet, Throttler | 2FA obligatoire à la connexion |
 | API docs | @nestjs/swagger | `/api/docs` (hors production par défaut) |
 | Emails | Nodemailer | transports `console`, `memory`, `smtp` |
-| Tests backend | Vitest 4 + mongodb-memory-server | Unitaires, e2e, couverture |
+| Tests backend | Vitest 4 + mongodb-memory-server | Unitaires (**42 tests**, couverture), e2e, lint, build |
+| Service IA | Python 3.11, FastAPI ≥0.115, Pydantic 2, Uvicorn | `backend-fastapi/`, simulation déterministe, 29 tests pytest |
 | Déploiement | Docker multi-stage + docker-compose | API + MongoDB + volumes persistants |
-| CI | GitHub Actions | lint, build, tests, audit npm, build Docker, gate de déploiement |
+| CI | GitHub Actions Node 22 + Python 3.11 | **12 jobs** : frontend (type-check, tests, lint, build), backend (lint, build, unit, e2e, security, docker), tests FastAPI, gate de déploiement |
 
 ---
 
@@ -116,9 +151,10 @@ flowchart LR
 cd frontend
 npm install
 npm run dev        # http://localhost:8080 (port configuré dans vite.config.ts)
-npm run build
-npm test
-npm run lint
+npx tsc --noEmit -p tsconfig.app.json   # type-check réel (tsconfig.json ne vérifie rien)
+npm test           # 8 fichiers / 44 tests
+npm run lint       # 0 erreur, 35 warnings non bloquants
+npm run build      # ✓ 3658 modules, build en ~14,08 s
 ```
 
 #### Backend
@@ -131,8 +167,28 @@ npm install
 npm run start:dev     # http://localhost:3000/api/v1  — Swagger: /api/docs
 npm run bootstrap:admin  # crée le premier SUPER_ADMIN (idempotent)
 npm test
-npm run test:e2e
+npm run test:cov      # 42 tests, couverture 100 % statements / 94,93 % branches
+npm run test:e2e      # nécessite le setup e2e (mongodb-memory-server)
+npm run lint
 ```
+
+#### Service IA FastAPI (optionnel, non branché au frontend)
+
+```bash
+cd backend-fastapi
+python -m venv .venv
+# Windows : .venv\Scripts\activate  |  Linux/macOS : source .venv/bin/activate
+pip install -r requirements.txt
+uvicorn app.main:app --reload --port 8001
+# Documentation interactive : http://localhost:8001/docs
+python -m pytest -q   # 29 passed, 1 warning pytest-asyncio non bloquant
+```
+
+Variables optionnelles : `SMARTSITE_CORS_ORIGINS` (CSV), `SMARTSITE_MAX_UPLOAD_BYTES`
+(5 Mio par défaut), `SMARTSITE_RAG_CHUNK_SIZE` (420), `SMARTSITE_RAG_CHUNK_OVERLAP` (60).
+> Les origines CORS par défaut du service sont `http://localhost:5173` et
+> `http://127.0.0.1:5173` ; si un adaptateur frontend est branché depuis le port Vite **8080**,
+> définir `SMARTSITE_CORS_ORIGINS=http://localhost:8080`.
 
 #### Docker (backend + MongoDB)
 
@@ -149,33 +205,54 @@ docker compose run --rm api node dist/scripts/bootstrap-admin.js
 ```text
 SmartSite/
 ├── README.md                        # ce document : documentation complète
+├── docs/
+│   ├── FRONTEND-REMAINING-WORK.md      # rapport final 16 points (+ addendum final)
+│   ├── SMARTSITE-FINAL-AUDIT.md        # matrice d'audit avant corrections
+│   ├── SMARTSITE-PHASE7-INTEGRATION.md # préparation HTTP, sans branchement
+│   └── SMARTSITE-IMPLEMENTATION-REPORT.md # rapport d'implémentation et validations
+├── .github/workflows/ci.yml         # CI frontend + backend NestJS + service FastAPI
 ├── frontend/
 │   ├── src/
 │   │   ├── App.tsx                  # routes + gardes + shell
-│   │   ├── pages/                   # Dashboard, Login, Register, modules métier, AI, admin…
+│   │   ├── pages/                   # Dashboard, Login, Register, modules métier, IA, admin…
 │   │   ├── components/
 │   │   │   ├── common/              # DataTable, FormFields, MapView, PermissionGate…
 │   │   │   ├── dashboard/           # DashboardLayout, CommandPalette
 │   │   │   ├── 3d/                  # LoginScene, ConstructionScene
 │   │   │   ├── shared/              # GlassCard, KPICard, StatusBadge
 │   │   │   └── ui/                  # ~50 primitives shadcn/Radix
-│   │   ├── constants/               # navigation, catalogue de permissions, outils IA
+│   │   ├── constants/               # navigation, catalogue de permissions, registre d'outils IA
 │   │   ├── mocks/                   # jeux de données initiaux
 │   │   ├── services/mock/           # couche d'accès + moteurs IA simulés
+│   │   │   ├── auth.mock-service.ts        # AuthProvider, session 8 h
+│   │   │   ├── password.service.ts         # sel + SHA-256, aucun clair
+│   │   │   ├── client-scope.ts             # isolation CLIENT
+│   │   │   ├── current-user.ts             # acteur audit/notifications
+│   │   │   ├── materials.mock-service.ts   # stocks, réservations, alertes
+│   │   │   ├── procurement.mock-service.ts # demandes, PO, réceptions
+│   │   │   └── ...
 │   │   ├── stores/                  # auth, permissions, UI (Zustand persist)
 │   │   ├── hooks/ utils/ types/ test/
 │   │   └── index.css, tailwind.config.ts
+│   ├── README.md
+├── backend/
+│   ├── src/
+│   │   ├── main.ts, app.module.ts, configure-app.ts
+│   │   ├── common/                  # constants, guards, filters, middlewares, utils…
+│   │   ├── config/, database/
+│   │   ├── modules/                 # 26 modules métier + sécurité
+│   │   └── scripts/                 # bootstrap-admin, seed-reference
+│   ├── test/                        # e2e (auth, RBAC, métier, smoke)
+│   ├── docs/PHASE-0-AUDIT.md        # audit de conception initial
+│   ├── .env.example, Dockerfile, docker-compose.yml
 │   └── README.md
-└── backend/
-    ├── src/
-    │   ├── main.ts, app.module.ts, configure-app.ts
-    │   ├── common/                  # constants, guards, filters, middlewares, utils…
-    │   ├── config/, database/
-    │   ├── modules/                 # 26 modules métier + sécurité
-    │   └── scripts/                 # bootstrap-admin, seed-reference
-    ├── test/                        # e2e (auth, RBAC, métier, smoke)
-    ├── docs/PHASE-0-AUDIT.md        # audit de conception initial
-    ├── .env.example, Dockerfile, docker-compose.yml
+└── backend-fastapi/
+    ├── app/
+    │   ├── main.py, config.py, schemas.py
+    │   ├── routers/                # health, predictions, rag, vision
+    │   └── services/               # predictions, rag, vision
+    ├── tests/                      # test_api.py (4) + test_services.py (25)
+    ├── requirements.txt
     └── README.md
 ```
 
@@ -232,53 +309,68 @@ suppression logique sur les ressources métier, journal d'audit et mouvements de
 
 > ⚠️ Côté frontend, le RBAC structure l'interface mais ne protège aucune donnée : il est contournable
 > via les outils de développement. La protection réelle est celle du backend, une fois branché.
+> Toutefois, depuis la finalisation, l'isolation `CLIENT` est appliquée dans les services mock :
+> `client-scope.ts` refuse tout repli implicite vers `cl1`, et les audits/notifications utilisent
+> l'utilisateur courant (`current-user.ts`) au lieu de l'identifiant figé `u1`.
 
 ---
 
 ### 8. Tableau de bord et reporting
 
 - **Frontend** : `src/pages/Dashboard.tsx` (KPIs, graphiques Recharts, carte Leaflet des chantiers,
-  alertes/activité) et `src/pages/reports/Reports.tsx` (analyses et exports simulés). La barre latérale
-  est générée depuis `src/constants/navigation.ts` et filtrée par les permissions effectives.
+  alertes/activité) et `src/pages/reports/Reports.tsx` (agrégations recalculées, filtres et export CSV
+  réel gate par `reports.export`). La barre latérale est générée depuis `src/constants/navigation.ts`
+  et filtrée par les permissions effectives.
 - **Backend** : module `reports` avec agrégations MongoDB : dashboard par rôle, avancement des projets,
   tendance des incidents, consommation budgétaire, alertes de stock, répartition des statuts de projets.
-- Les modules IA alimentent également le tableau de bord (score de risque, prédictions, recommandations).
-  Les cartes « Prédictions IA » du dashboard affichent toutefois trois exemples statiques et non le
-  recalcul des moteurs de la page « Prédictions ML ».
+- Le dashboard charge huit sources en parallèle, dont `aiMockService.getPredictions()` et
+  `planningMockService.getStats()`. Ses cartes « Prédictions IA » affichent désormais les trois
+  premières prédictions **recalculées** depuis les données métier, comme la page « Prédictions ML ».
+  Les KPI « Selon vos accès » varient selon `tasks.read`, `audit.read` et `notifications.read`.
 
 ---
 
 ### 9. Qualité, tests et CI
 
-| Domaine | Commandes | Portée |
+| Domaine | Commandes | Résultat réel / portée |
 | --- | --- | --- |
-| Frontend | `npm test`, `npm run lint`, `npm run build` | Moteur RBAC (`computeEffective`), visibilité de navigation, rendu de 8 écrans métier |
-| Backend | `npm test`, `npm run test:cov`, `npm run test:e2e`, `npm run lint`, `npm run build` | Vitest + `mongodb-memory-server`, suites auth, RBAC, métier, smoke |
-| CI | `.github/workflows/ci.yml` | 7 jobs : lint, build, tests unitaires, e2e, audit de dépendances, build Docker, gate de déploiement |
+| Frontend | `npx tsc --noEmit -p tsconfig.app.json`, `npm test`, `npm run lint`, `npm run build` | Type-check OK ; **8 fichiers / 44 tests** ; 0 erreur / 35 warnings ; build 3 658 modules |
+| Backend NestJS | `npm test`, `npm run test:cov`, `npm run test:e2e`, `npm run lint`, `npm run build` | **42 tests unitaires**, couverture 100 % statements / 94,93 % branches ; lint 0 erreur |
+| Service FastAPI | `python -m pytest -q` | 29 tests (25 services + 4 HTTP), 1 warning `pytest-asyncio` non bloquant |
+| CI | `.github/workflows/ci.yml` | **12 jobs** : frontend (4), backend (6), FastAPI (1), deploy-gate ; Node 22 + Python 3.11 |
 
 ---
 
 ### 10. Limites et points d'attention
 
-1. **Découplage total** : le frontend fonctionne sans le backend ; brancher les deux nécessite un adaptateur
-   (remplacer les services mock par un client HTTP, gérer OTP/JWT, mapper `pageSize` ↔ `limit`).
-2. **Sécurité de démonstration** : mots de passe en clair dans `localStorage`, connexion « un clic » en tant
-   que n'importe quel rôle, `reset-demo` accessible : réservé à la démo, jamais à la production.
-3. **IA simulée** : résultats déterministes, jeux de données figés, aucune inférence réelle ni apprentissage.
-4. **Divergences documentaires** : `frontend/README.md` annonce 57 permissions (code : 54), un thème
-   uniquement sombre (le store UI gère aussi clair, anglais et arabe/RTL) et le port 5173
-   (`vite.config.ts` configure le port **8080**). Le code fait foi.
+1. **Découplage total** : le frontend fonctionne sans NestJS ni FastAPI. Le branchement nécessite un
+   adaptateur (remplacer les services mock par un client HTTP, gérer OTP/JWT, mapper `pageSize` ↔ `limit`).
+2. **Sécurité de démonstration** : les mots de passe des comptes inscrits ne sont plus stockés en clair
+   (sel + SHA-256 dans `smartsite_credentials`, ancien store `smartsite_passwords` supprimé), mais
+   `Demo@2026` reste valable pour les comptes seed, les raccourcis de rôle existent et `reset-demo`
+   est accessible : réservé à la démo, jamais à la production. Le backend NestJS reste la frontière
+   de sécurité réelle une fois branché.
+3. **IA simulée** : résultats déterministes, données vivantes de la démo, aucune inférence réelle ni
+   apprentissage. Le service FastAPI est également une simulation (`simulated: true`), sans modèle chargé.
+4. **Divergences documentaires** : `frontend/README.md` annonce encore 57 permissions (code : 54), un
+   thème uniquement sombre (le store UI gère clair, anglais et arabe/RTL) et le port 5173
+   (`vite.config.ts` configure le port **8080**). Ce README et le code font foi.
 5. **Environnement** : MongoDB local/Docker et SMTP nécessaires pour exercer réellement le backend ;
    en développement, `MAIL_TRANSPORT=console` écrit les emails (`.html`/`.json`) dans
    `var/mail-outbox/` (OTP lisibles dans les fichiers, jamais dans les logs).
+6. **CI distante** : les corrections locales (`utils.spec.ts`, CI FastAPI, `requirements.txt`) ont été
+   poussées ; le résultat du runner GitHub n'a pas été lu dans le cadre de cette documentation.
+   Les preuves ci-dessus sont les exécutions locales réelles sur la branche `feature/backend-fastapi`.
 
 ---
 
 ### 11. Annexes
 
-- Comptes de démonstration frontend : voir **Partie II — Frontend**, section 4.2.
-- Flux d'authentification backend, variables d'environnement et endpoints : voir **Partie III — Backend**.
-- Détail des algorithmes IA (scoring, seuils, corpus RAG, outils) : voir **Partie IV — Intelligence artificielle**.
+- Comptes de démonstration frontend : voir **Partie II**, section 4.2, et **Partie VII**.
+- Flux d'authentification backend, variables d'environnement et endpoints : voir **Partie III**.
+- Détail des algorithmes IA (scoring, seuils, corpus RAG, outils) : voir **Partie IV**.
+- Rapport de finalisation 16 points et preuves d'exécution : voir **Partie VI** et
+  `docs/FRONTEND-REMAINING-WORK.md`.
 
 ---
 
@@ -381,8 +473,10 @@ resetToDefaults()        -> void
 `PaginatedResult<T> = { data, total, page, pageSize, totalPages }`. Le tri, le filtrage et la
 pagination sont effectués **côté navigateur**. Les données initiales proviennent de `src/mocks/*.mock.ts`.
 
-`reset-demo.ts` (`resetAllDemoData`) efface le stockage `smartsite_*`, réinitialise 14 services puis
-recharge le store de permissions ; l'action est exposée dans le menu utilisateur.
+`reset-demo.ts` (`resetAllDemoData`) efface toutes les clés `smartsite_*` puis réinitialise toutes les
+collections et recharge le store de permissions. Il préserve uniquement `smartsite_auth`,
+`smartsite_auth_session` et `smartsite_ui` : la session courante et les préférences de langue/thème
+survivent au reset. L'action est exposée dans le menu utilisateur (Paramètres).
 
 #### 3.3 Jeux de données
 
@@ -403,14 +497,21 @@ l'ensemble du domaine (projets GPS, employés, stocks, commandes, incidents, con
 
 #### 4.1 Authentification de démonstration
 
-- Mot de passe partagé des comptes initiaux : `Demo@2026` (`DEMO_PASSWORD`).
-- Les comptes créés via « S'inscrire » ou l'admin ont leur propre mot de passe stocké dans
-  `smartsite_passwords` (clair — **démo uniquement**).
-- `login()` : vérifie l'annuaire persisté, le mot de passe et le statut `active`, puis hydrate l'utilisateur
-  avec ses permissions effectives (600 ms de latence simulée).
-- `register()` : crée systématiquement un compte `CLIENT` actif et connecte l'utilisateur.
-- `loginAsRole(role)` : connexion en un clic à un compte du rôle demandé (démo).
-- `changePassword()` : vérifie l'ancien mot de passe, longueur ≥ 8 et différence, puis persiste le nouveau.
+- `auth.mock-service.ts` est le **seul** provider d'authentification de démonstration et implante
+  l'interface `AuthProvider` : `login`, `loginAsRole`, `register`, `changePassword`, `startSession`,
+  `getSession`, `logout`. Un futur provider HTTP/NestJS implémentera le même contrat sans changer les pages.
+- Mot de passe partagé des **comptes seed uniquement** : `Demo@2026` (`DEMO_PASSWORD`). Il n'est pas
+  accepté pour les comptes créés via « S'inscrire » ou par l'administrateur.
+- Les comptes inscrits ont leur propre mot de passe, stocké sous forme de sel + SHA-256 dans
+  `smartsite_credentials` (`password.service.ts`). L'ancien store clair `smartsite_passwords` est
+  supprimé automatiquement ; un fallback non clair existe pour les runtimes sans Web Crypto.
+- `login()` : vérifie l'annuaire persisté, le mot de passe et le statut `active`, puis ouvre une session
+  `mock_token_…` valable **8 h** (`smartsite_auth_session`). `getSession()` revalide l'utilisateur à chaque
+  lecture : un compte désactivé/supprimé perd immédiatement accès.
+- `register()` : crée systématiquement un compte `CLIENT` actif, enregistre son empreinte et démarre une session.
+- `loginAsRole(role)` : raccourci de démonstration qui ne choisit que parmi les comptes **actifs**.
+- `changePassword()` : vérifie l'ancien mot de passe, longueur ≥ 8, différence, puis remplace l'empreinte
+  et écrit un événement d'audit.
 
 #### 4.2 Comptes de démonstration
 
@@ -542,37 +643,49 @@ Tailwind personnalisées (`fade-in`, `slide-up`, `float`, `pulse-glow`, `counter
 
 ### 7bis. Tableau de bord principal (`pages/Dashboard.tsx`)
 
-Le tableau de bord charge six sources en parallèle (`reportsMockService.getDashboardStats`,
-`getMonthlyProgressData`, `getMonthlyCostData`, `getProjectStatusDistribution`,
-`projectsMockService.getAll`, `notificationsMockService.list(user.id)`) et affiche :
+Le tableau de bord charge **huit sources en parallèle** : `getDashboardStats`, `getMonthlyProgressData`,
+`getProjectStatusDistribution`, `projectsMockService.getAll`, `notificationsMockService.list(user.id)`,
+`planningMockService.getStats`, `auditMockService.list` (7 jours) et `aiMockService.getPredictions()`.
+Il affiche :
 
-- **8 KPI** : projets actifs, employés (dont assignés), budget total (DT), incidents ouverts (dont
-  critiques), valeur du stock (dont alertes), commandes en cours, projets terminés et retardés ;
+- **8 KPI globaux** : projets actifs, employés (dont assignés), budget total (DT), incidents ouverts
+  (dont critiques), valeur du stock (dont alertes), commandes en cours, projets terminés et retardés ;
+- **KPI « Selon vos accès »** : tâches en retard/terminées (`tasks.read`), événements audit sur 7 jours
+  (`audit.read`), alertes non lues vous concernant (`notifications.read`) — valeurs calculées, pas figées ;
 - **Graphiques Recharts** : aire « Avancement global des projets » (planifié vs réel, 6 derniers mois),
   camembert de répartition des statuts de projets, graphique mensuel budget/réel ;
 - **Carte Leaflet** des chantiers géolocalisés (popup avec budget, % dépensé, statut ; clic → fiche projet) ;
-- **Listes** : 5 projets récents, 3 prédictions IA (avec niveau de confiance), 3 alertes non lues.
+- **Listes** : 5 projets récents, **3 prédictions recalculées** (avec confiance et libellé « simulation locale »),
+  4 alertes non lues.
 
 ---
 
 ### 8. Tests frontend
 
-| Fichier | Couverture |
-| --- | --- |
-| `test/permissions.test.ts` | `computeEffective` (SUPER_ADMIN irréversible, héritage matrice, granted/revoked, isolation d'utilisateur) et `isNavItemAllowed` (permissions live, fallback rôle, modes any/all, refus sans rôle) |
-| `test/nav-rbac.test.tsx` | Sidebar : admin voit Permissions/Audit, SITE_MANAGER ne les voit pas, CLIENT limité à son portail |
-| `test/screens.test.tsx` | Rendu métier de 8 écrans : Chantiers, Matériaux, Permissions, ToolCalling IA, Planning, Achats, Incidents, Audit |
-| `test/example.test.ts`, `test/setup.ts` | Sanity check et setup jsdom |
+| Fichier | Tests | Couverture |
+| --- | --- | --- |
+| `test/example.test.ts` | 1 | Sanity check |
+| `test/permissions.test.ts` | 9 | `computeEffective` (SUPER_ADMIN irréversible, héritage, granted/revoked, isolation) et `isNavItemAllowed` (modes any/all, fallback rôle) |
+| `test/nav-rbac.test.tsx` | 3 | Sidebar : admin voit Permissions/Audit, SITE_MANAGER non, CLIENT limité à son portail |
+| `test/foundations.test.ts` | 7 | `Demo@2026` réservé aux seed, aucun mot de passe clair, pas de shortcut sur compte désactivé, notifications sans fuite, protection du dernier SUPER_ADMIN, reset avec préservation de session |
+| `test/screens.test.tsx` | 8 | Rendu métier : Chantiers, Matériaux, Permissions, ToolCalling IA, Planning, Achats, Incidents, Audit |
+| `test/mock-workflows.test.ts` | 6 | CRUD équipes, conflits/responsable, périmètre CLIENT ambigu, stocks et demandes matériaux, audit CSV réel |
+| `test/procurement-planning-incidents.test.ts` | 5 | Cycle PO, réception partielle et stock accepté, planning, avancement borné, transitions incidents |
+| `test/ai-reports.test.ts` | 5 | Copilot/RAG/Vision étiquetés simulation, KPI et périmètre reporting, exports CSV/JSON |
+| `test/setup.ts` | — | Setup jsdom et matchers Testing Library |
+
+**Total : 8 fichiers de test / 44 tests passés** (`npm test`).
 
 ---
 
 ### 9. Limites du frontend
 
-- Aucun appel réseau : brancher le backend implique de remplacer 21 services mock par un client HTTP.
-- RBAC contournable, mots de passe en clair, connexion « devenir un autre rôle », reset global :
-  fonctionnalités de démonstration.
+- Aucun appel réseau : brancher NestJS/FastAPI implique de remplacer les services mock par un client HTTP.
+- RBAC contournable, raccourcis « devenir un autre rôle », reset global : fonctionnalités de démonstration.
+  Les mots de passe inscrits sont hachés (sel + SHA-256), mais cela ne remplace pas une vraie sécurité serveur.
 - Persistance par navigateur : pas de synchronisation multi-utilisateurs.
-- Le catalogue annonce 54 permissions alors que le README parle de 57 ; le port réel est 8080.
+- Le catalogue annonce 54 permissions alors que `frontend/README.md` parle encore de 57 ; le port réel est 8080.
+- L'IA reste simulée ; les effets d'écriture restent dans `localStorage` et disparaissent au reset.
 
 ---
 
@@ -807,9 +920,20 @@ tout utilisateur authentifié).
 ### 7. Tests et CI
 
 - Vitest 4 (mocks `vi.fn()`), `mongodb-memory-server` pour les e2e (`auth`, `rbac`, `business`, `phase1-smoke`).
-- CI GitHub Actions (`.github/workflows/ci.yml`) : lint oxlint, build TypeScript, tests unitaires avec
-  couverture, e2e avec cache du binaire MongoDB, `npm audit --audit-level=high`, build Docker, gate de
-  déploiement sur `main`/`backend`.
+- Commandes locales réellement exécutées : `npm test` → **4 fichiers / 42 tests passés** ;
+  `npm run test:cov` → couverture **100 % statements / 94,93 % branches / 100 % functions / 100 % lines** ;
+  `npm run lint` → 0 erreur ; `npm run build` → pass.
+- `backend/src/common/utils/utils.spec.ts` a été ajouté en premier pour que `test:cov` trouve des tests
+  (commit `33780a8`) ; trois specs pures supplémentaires portent maintenant le total à 42 tests :
+  `permissions.spec.ts` (parité des 54 permissions), `workflow-status.spec.ts` (graphes de transitions),
+  `security-crypto.spec.ts` (OTP, jetons, Argon2id, politique de mot de passe).
+- CI GitHub Actions (`.github/workflows/ci.yml`, Node **22**, Python **3.11**) : **12 jobs** —
+  frontend (type-check, tests, lint, build), lint oxlint, build TypeScript, tests unitaires avec
+  couverture, e2e avec cache du binaire MongoDB, `npm audit --audit-level=high`, build Docker,
+  **tests FastAPI (`python -m pytest -q`)** et gate de déploiement sur `main`/`backend`.
+- Les jobs sont déclenchés sur `push`/`pull_request` lorsque `frontend/**`, `backend/**`,
+  `backend-fastapi/**` ou le workflow changent. Le résultat distant du runner n'a pas été lu localement ;
+  les preuves ci-dessus proviennent des exécutions sur la branche `feature/backend-fastapi`.
 
 ---
 
@@ -1022,8 +1146,9 @@ tests (boîte non exposée par HTTP). Aucun code OTP n'est journalisé.
 - Tests : Vitest 4, `globalSetup` démarre un `MongoMemoryServer` partagé, `setup-env` force
   `NODE_ENV=test`, `MAIL_TRANSPORT=memory`, `RECAPTCHA_ENABLED=false` et secrets de test. `createTestApp()`
   utilise le même `configureApplication`. Suites : `auth`, `rbac`, `business`, `phase1-smoke`.
-- CI (`.github/workflows/ci.yml`) : Node 22, six jobs parallèles (lint, build, unit-tests, e2e, audit
-  npm, build Docker) puis `deploy-gate` sur `main`/`backend`.
+- CI (`.github/workflows/ci.yml`) : Node 22, 12 jobs au total — quatre jobs frontend, six jobs backend
+  (lint, build, unit-tests, e2e, audit npm, build Docker), un job FastAPI puis `deploy-gate` sur
+  `main`/`backend`.
 
 Écarts constatés entre documentation et code : `.env.example` cite `INITIAL_ADMIN_*` alors que
 `bootstrap-admin.ts` lit `ADMIN_*` ; `AGENTS.md` mentionne un `ObserveModule`/`OBSERVE_*` absent du
@@ -1091,10 +1216,16 @@ celles marquées « public ». Les permissions indiquées sont celles des décor
 
 ## Partie IV — Intelligence artificielle — Documentation détaillée
 
-> Tous les modules IA sont **côté frontend** et **simulés localement** : aucun modèle de langage, aucun
-> service d'inférence, aucun appel HTTP. Les résultats sont produits par des moteurs déterministes qui
-> lisent les jeux de données `src/mocks/*.mock.ts` via les services `src/services/mock/*` et persistent
-> dans `localStorage`. **Le backend ne contient aucun module IA.**
+> Tous les modules IA restent **explicitement simulés** : aucun modèle de langage, aucun embedding,
+> aucun modèle de vision, aucun service d'inférence externe. Les résultats sont produits par des
+> moteurs déterministes qui lisent les jeux de données `src/mocks/*.mock.ts` via les services
+> `src/services/mock/*` et persistent dans `localStorage`.
+> Depuis cette itération, deux surfaces coexistent :
+>
+> 1. **Les moteurs frontend**, réellement consommés par les écrans (RAG câblé, prédictions live,
+>    outils d'écriture confirmés).
+> 2. **Le service FastAPI autonome** (`backend-fastapi/`), équivalent côté serveur, livré et testé mais
+>    **non appelé** par le frontend. Le backend NestJS ne contient toujours aucun endpoint d'inférence.
 
 ---
 
@@ -1105,12 +1236,12 @@ celles marquées « public ». Les permissions indiquées sont celles des décor
 | Copilot IA | `src/pages/ai/AICopilot.tsx`, `src/services/mock/ai.mock-service.ts` | Dialogue avec réponses par templates et mots-clés |
 | Prédictions | `src/pages/ai/AIPredictions.tsx`, `ai.mock-service.ts` | Règles arithmétiques sur les données de démo (retards, budget, stock, incidents, fournisseurs, anomalies) |
 | Vision par ordinateur | `src/pages/ai/ComputerVision.tsx`, `ai.mock-service.ts` | Détections scriptées, scores et relecture humaine ; pas d'inférence d'image |
-| RAG / base de connaissances (écran) | `src/pages/ai/RAG.tsx` | Résultats de recherche **codés en dur** et pipeline d'indexation simulé |
-| Moteur RAG lexical (exposé, non utilisé par l'écran) | `src/services/mock/rag.mock.ts`, `ai.mock-service.ts` | Corpus local de 26 passages, scoring TF-IDF + couverture + fraîcheur, réponse extractive |
-| Exécution d'outils | `src/pages/ai/ToolCalling.tsx`, `src/constants/ai-tools.ts` | 10 outils formulaires qui interrogent les services mock |
+| RAG / base de connaissances (écran) | `src/pages/ai/RAG.tsx`, `src/services/mock/rag.mock.ts`, `ai.mock-service.ts` | **Écran câblé** sur `searchKnowledge()` / `ragSearch()` : 26 passages, TF-IDF + couverture + fraîcheur, réponse extractive et historique |
+| Exécution d'outils | `src/pages/ai/ToolCalling.tsx`, `src/constants/ai-tools.ts` | 10 outils avec permissions et validation ; 6 en lecture, **4 en écriture réelle** après confirmation |
+| Service IA FastAPI | `backend-fastapi/app/` | Rules, RAG lexical et vision simulée exposés en HTTP, sans modèle chargé |
 | Analyse & rapports | `src/services/mock/reports.mock-service.ts`, `src/pages/reports/Reports.tsx` | Agrégations, tendances, recommandations |
 | Notifications intelligentes | `src/services/mock/notifications.mock-service.ts` | Alertes métier + réponse automatique de manager scriptée |
-| Cartes IA du tableau de bord | `src/pages/Dashboard.tsx` | Affichage statique de `MOCK_PREDICTIONS.slice(0, 3)` |
+| Cartes IA du tableau de bord | `src/pages/Dashboard.tsx` | `aiMockService.getPredictions().slice(0, 3)` : prédictions recalculées, libellé « simulation locale » |
 | Recommandation fournisseurs | `src/pages/suppliers/Suppliers.tsx`, `suppliers.mock-service.ts` | Score déterministe pondéré coût/délai/qualité |
 | Comparatif achats | `src/pages/procurement/Procurement.tsx` | Agrégation déterministe des commandes par fournisseur |
 | Onglets « AI/ML » matériaux | `src/pages/materials/MaterialsEnhanced.tsx` | Seuils, graphiques synthétiques et score statique (pas de modèle) |
@@ -1149,19 +1280,29 @@ Clés `localStorage` utilisées (préfixe `smartsite_`) : `ai_conversations`, `r
 - Les conversations sont filtrées par `userId`, triées par `updatedAt` décroissant, et le titre prend
   les 50 premiers caractères du premier message.
 
-`generateMockResponse()` est un routeur par mots-clés sur le message en minuscules :
+`copilotAnswer()` est un routeur par mots-clés, mais **aucun chiffre n'est figé** : la réponse est
+construite à partir de `loadDataset()` (projets, tâches, matériaux, mouvements, incidents, commandes,
+clients, fournisseurs) au moment de l'envoi. Chaque réponse se termine par la mention
+« Simulation locale : règles déterministes sur les données de démonstration, aucun appel à un LLM. »
 
-| Condition sur le message | Réponse |
+| Condition sur le message (normalisé) | Réponse calculée |
 | --- | --- |
-| contient `projet`, `analyse` ou `état` | Template `analyse_projets` (tableau de statuts, deux projets critiques, recommandations) |
-| contient `stock`, `rupture` ou `matér` | Template `rupture_stock` (acier et ciment, dates estimées, quantités) |
-| sinon | Template `default` (présentation des capacités du copilot) |
+| `fournisseur`, `approvisionn`, `achat`, `commande` | Classement local des fournisseurs actifs + commandes en attente |
+| `stock`, `rupture`, `matériau`, `materiau` | Références sous surveillance via `availableStock()` + état `stockoutPredictions()` |
+| `tâche`, `tache`, `retard`, `planning`, `échéance` | Tâches non terminées hors délai, regroupées par projet |
+| `incident`, `sécurité`, `qhse`, `blessure`, `accident` | Incidents des 30 derniers jours, ouverts/en investigation, blessures |
+| `budget`, `coût`, `dépense`, `financier` | Budget/engagé par projet et écart consommation vs avancement |
+| `rapport`, `synthèse`, `bilan`, `hebdo` | Synthèse : chantiers suivis, avancement moyen, tâches en retard, alertes, incidents |
+| `projet`, `chantier`, `état`, `analyse`, `risque` | Répartition des statuts et projets les plus exposés (`aiRiskScore`) |
+| sinon | Présentation des capacités et taille actuelle du jeu de données |
 
-Dans `sendMessage`, si le message contient `stock` ou `projet`, un `ToolCall` simulé est joint :
-`get_material_stock` ou `get_project_progress`, paramètres `{ all: true }`, statut `success`, résultat
-`{ success: true }`, temps d'exécution aléatoire entre 80 et 380 ms. La date du message assistant est
-décalée de 1,5 s pour simuler une réponse. **Aucun appel à un outil réel n'est effectué ici** : ce sont
-les appels de la page « Exécution d'outils » qui exécutent réellement les 10 outils locaux.
+`sendMessage()` joint un `ToolCall` **simulé** dont le nom dépend de l'intention
+(`getLowStockMaterials`, `getSupplierPerformance`, `getProjectProgress`, `getProjectDetails`,
+`getBudgetConsumption`), avec durée fixe (140 ou 220 ms), résultat `simulated: true` et compteurs lus
+dans les données vivantes. La date du message assistant est décalée de 1,5 s pour simuler la latence.
+**Aucun appel à un outil réel n'est effectué ici** : ce sont les appels de la page « Exécution d'outils »
+qui exécutent réellement les 10 outils locaux. Les références (`sources`) pointent vers les projets,
+matériaux et incidents réellement présents dans la démo.
 
 ---
 
@@ -1174,12 +1315,13 @@ les appels de la page « Exécution d'outils » qui exécutent réellement les 1
 ```text
 projects (projectsMockService) + tasks (planning) + materials + movements (materials)
 + incidents (liste pageSize 500) + purchase orders (procurement)
++ clients (clientsMockService) + suppliers (suppliersMockService)
 ```
 
 Version du modèle affichée : `SmartSite-Rules v2.4 (démo)`. Les anciennes données
-`MOCK_PREDICTIONS` (`SmartSite-ML v2.3.1`, 7 exemples figés) restent dans `ai-data.mock.ts` mais ne
-sont pas la source des prédictions recalculées. Le tableau de bord principal affiche d'ailleurs
-`MOCK_PREDICTIONS.slice(0, 3)` directement : ses cartes « Prédictions IA » ne sont pas recalculées.
+`MOCK_PREDICTIONS` (`SmartSite-ML v2.3.1`, 7 exemples figés) restent dans `ai-data.mock.ts` à titre
+historique, mais ne sont plus la source des prédictions. Tant la page « Prédictions ML » que le
+tableau de bord appellent `aiMockService.getPredictions()` et affichent le même résultat recalculé.
 
 Helpers communs :
 
@@ -1334,20 +1476,21 @@ résultats avec des marqueurs `[1]`, `[2]`, `[3]`, puis une section « Élément
 Si aucun passage ne correspond, la réponse indique les termes cherchés, la taille de la base
 interrogée et des pistes de reformulation.
 
-#### 5.4 Écran `RAG.tsx` : moteur non branché
+#### 5.4 Écran `RAG.tsx` : moteur réellement câblé
 
-Point important : **la page `Document Intelligence (RAG)` n'appelle pas le moteur ci-dessus**. Elle
-n'utilise ni `aiMockService.searchKnowledge()`, ni `ragSearch()`, ni `synthesizeAnswer()`, ni
-`ragStats()`/`ragPassages()` ou l'historique `rag_history`. Son comportement est :
+La page « Document Intelligence (RAG) » appelle désormais `aiMockService.searchKnowledge()` avec la
+requête, `topK` (1–10), les filtres (catégories, types de source, projets, dates) et l'ID utilisateur.
+Elle affiche :
 
-1. afficher la bibliothèque de documents et faire évoluer les statuts avec les timers décrits plus bas ;
-2. attendre 800 ms lors d'une recherche ;
-3. filtrer 3 résultats **codés en dur** (`MOCK_SEARCH_RESULTS`) sur `excerpt`/`title` ;
-4. renvoyer les 3 résultats si un terme correspond, sinon les 2 premiers par défaut ;
-5. afficher des scores de pertinence statiques `0,94`, `0,87`, `0,81`.
+- la réponse **extractive** synthétisée et ses citations `[1]`, `[2]`, `[3]` ;
+- les passages réellement retrouvés avec pertinence, extrait, document, page, catégorie et date ;
+- les métadonnées du moteur (`terms`, `corpusSize`, `indexedSize`, `filteredOut`, `tookMs`, `maxRaw`) ;
+- le libellé explicite : « simulation déterministe, sans embeddings ni service distant » ;
+- l'historique persistant `rag_history`, rechargé après chaque recherche et effaçable depuis l'UI ;
+- la bibliothèque de documents et les statistiques du corpus via `aiMockService.ragStats()`.
 
-Le moteur lexical réel est donc une API de démonstration exposée par le service mais non consommée
-par l'interface actuelle.
+Les anciens `MOCK_SEARCH_RESULTS` (3 résultats figés, scores `0,94` / `0,87` / `0,81`) ont été supprimés
+de l'écran. Le moteur lexical n'est plus une simple API de démonstration : il est consommé par l'interface.
 
 #### 5.5 Documents et pipeline d'indexation simulé
 
@@ -1384,6 +1527,16 @@ sont superposées en pourcentage. L'UI marque comme « à risque » les détecti
 un des mots : `sans`, `absence`, `risque`, `non conforme`, `anomalie`, `fissure`, `délaminage`,
 `encombr`, `obstruct`, `défaut`, `danger`, `expos`.
 
+La finalisation a ajouté des garde-fous à l'écran :
+
+- **validation du fichier** avant import (type MIME et taille, message d'erreur explicite) ;
+- **quota local** d'analyses (`aiMockService.quotaReached()` / `analysisQuota()`) : le bouton est
+  désactivé et un message invite à supprimer une analyse existante ;
+- **confirmation avant analyse** et **confirmation avant suppression**, cette dernière libérant une
+  place dans le quota ;
+- **export CSV/JSON** des analyses avec `simulation: true` dans le JSON et notification « généré
+  (simulation) » ; aucun fichier n'est envoyé à un serveur.
+
 #### Relecture humaine et incident
 
 - `setDetectionReview()` enregistre `accepted`/`rejected` par `(analysisId, detectionIndex)` avec
@@ -1398,32 +1551,39 @@ un des mots : `sans`, `absence`, `risque`, `non conforme`, `anomalie`, `fissure`
 ### 7. Exécution d'outils (`ToolCalling`)
 
 `src/constants/ai-tools.ts` définit une registry de **10 outils**, chacun avec `name`, `label`,
-`description`, `icône`, `risk` (`read`/`write`), `catégorie`, champs de formulaire typés
-(`text`/`number`/`select`/`boolean`) et une fonction `run(params) -> ToolRunResult` :
+`description`, `icône`, `risk` (`read`/`write`), `catégorie`, `permission`, `simulatedDurationMs`,
+des champs typés (`text`/`number`/`select`/`boolean`) et `run(params, context) -> ToolRunResult` :
 `{ summary, rowCount, columns, rows, highlights }`. Tous les outils sont enveloppés par
-`toGuardedTool` : une exception devient un résultat vide avec message d'erreur explicite. Les champs
-sont tolérants aux valeurs manquantes (`text`, `optional`, `num`, `flag`).
+`toGuardedTool`, qui vérifie la permission et les champs requis, applique la durée simulée puis
+transforme les exceptions en erreurs explicites.
 
-| Outil | Catégorie | Risque | Comportement |
-| --- | --- | --- | --- |
-| `search_projects` | Chantiers | lecture | Filtre texte/statut/client, jointure clients, KPI à risque/retard/avancement moyen |
-| `get_project_status` | Chantiers | lecture | Synthèse client, dates, avancement réel vs théorique, tâches, incidents, score IA, indicateurs financiers optionnels |
-| `check_material_stock` | Stock | lecture | Matériaux par recherche/catégorie/entrepôt, niveaux `Rupture`, `Critique`, `Faible`, `Correct`, valeur immobilisée |
-| `list_open_incidents` | QHSE | lecture | Incidents `open`/`investigating`, gravité, blessures, dommages estimés |
-| `project_delay_risk` | Planning | lecture | Écart ≥ seuil (défaut 5 pts), score IA ≥ seuil, tâches en retard, budget exposé |
-| `list_tasks_by_status` | Planning | lecture | Tâches filtrées par statut (défaut `IN_PROGRESS`), chantier, priorité ; détection des retards |
-| `purchase_order_summary` | Achats | lecture | Agrégation par statut/fournisseur/chantier, montants, en attente, livrées, annulées |
-| `budget_consumption` | Analytique | lecture | `spent/budget` vs avancement, alertes si écart > 10 pts ou ≥ 100 %, reste disponible |
-| `warehouse_occupancy` | Stock | lecture | Taux `usage/capacity`, états `Saturé` (≥ 90 %), `Élevé` (≥ 75 %), `Normal`, matériaux stockés |
-| `generate_risk_report` | Analytique | **écriture** | Rapport horodaté planning/stock/QHSE/budget, niveau global, notification simulée ; `write` car il modélise une action de production |
+| Outil | Catégorie | Risque | Permission | Comportement |
+| --- | --- | --- | --- | --- |
+| `getProjectDetails` | Chantiers | lecture | `projects.read` | Fiche projet : client, localisation, budget, engagé, dates, avancement, score de risque |
+| `getProjectProgress` | Chantiers | lecture | `tasks.read` | Avancement réel vs attendu, filtre projet et option « retards uniquement » |
+| `getLowStockMaterials` | Stock | lecture | `materials.read` | Matériaux sous surveillance via `availableStock()`, niveaux Rupture/Critique/Faible |
+| `getSupplierPerformance` | Achats | lecture | `suppliers.read` | Classement local des fournisseurs **actifs** (fiabilité, qualité, délai) |
+| `getPendingOrders` | Achats | lecture | `orders.read` | Commandes `PENDING_APPROVAL` filtrables par fournisseur et montant |
+| `getBudgetConsumption` | Analytique | lecture | `reports.read` | Budget/engagé/avancement/écart, alertes > 10 points |
+| `createMaterialRequest` | Stock | **écriture** | `materials.create` | Crée une vraie `MaterialRequest` `DRAFT`, référence `MR-…`, audit + notification |
+| `createIncident` | QHSE | **écriture** | `incidents.create` | Crée un vrai incident `open`, référence `INC-…`, catégorie/gravité validées, audit + notification |
+| `assignTask` | Planning | **écriture** | `tasks.update` | Met à jour `assigneeIds` d'une tâche existante via `planningMockService`, audit + notification |
+| `generateProjectReport` | Analytique | **écriture** | `reports.export` | Calcule `getReportDataset`, enregistre un `SavedReport` preset `ai-tool`, audit + notification |
 
-Catégories affichées : `Chantiers`, `Stock`, `Planning`, `QHSE`, `Achats`, `Analytique`. `getTool(name)` permet de récupérer un outil par son nom. Aucun de ces outils n'appelle le backend.
+Catégories affichées : `Chantiers`, `Stock`, `Planning`, `QHSE`, `Achats`, `Analytique`.
+`getTool(name)` permet de récupérer un outil par son nom. Aucun de ces outils n'appelle le backend.
+
+La page `ToolCalling.tsx` vérifie les permissions frontend `ai.read`/`ai.use`, affiche chaque outil
+avec son badge « Lecture seule » ou « Action sensible », et demande une **confirmation explicite**
+avant l'exécution de l'un des 4 outils d'écriture. Le texte de confirmation précise qu'il n'y a aucun
+appel serveur et que l'action sera tracée dans l'audit et notifiée localement. Si l'utilisateur annule,
+un enregistrement `blocked` est ajouté à l'historique ; les erreurs sont enregistrées comme `error`
+et non comme `success`.
 
 L'historique est géré par `src/services/mock/tool-calling.mock-service.ts` : clé `ai_tool_calls`,
-maximum 200 enregistrements, 11 exemples initiaux, recherche texte, statistiques (taux de réussite,
-durée moyenne hors durées nulles, top 3 des outils les plus appelés). La page vérifie aussi les
-permissions frontend `ai.read`/`ai.use` et demande une confirmation pour l'outil `generate_risk_report`
-seul classé `write`.
+maximum 200 enregistrements, 11 exemples initiaux (`reseed()` ne recrée plus l'historique), recherche
+texte, statistiques (taux de réussite, durée moyenne hors durées nulles, top 3 des outils les plus
+appelés).
 
 ---
 
@@ -1433,7 +1593,7 @@ Ces écrans portent parfois un vocabulaire IA mais reposent sur des règles dét
 
 | Fonctionnalité | Emplacement | Logique exacte |
 | --- | --- | --- |
-| Cartes IA du dashboard | `pages/Dashboard.tsx` | `MOCK_PREDICTIONS.slice(0, 3)`, données statiques |
+| Cartes IA du dashboard | `pages/Dashboard.tsx` | `aiMockService.getPredictions().slice(0, 3)`, valeurs recalculées |
 | Recommandation fournisseurs | `pages/suppliers/Suppliers.tsx`, `suppliers.mock-service.ts` | Poids par défaut coût 40 / délai 30 / qualité 30 ; `costScore` et `delayScore` normalisés « plus bas = meilleur » sur `[min,max]`, `qualityScore = (qualityScore + conformité)/2`, score pondéré ; l'UI précise « aucun appel IA réel » |
 | Comparatif achats | `pages/procurement/Procurement.tsx` | Commandes non annulées regroupées par fournisseur, coût cumulé trié croissant, barres normalisées par le coût maximal |
 | Seuils de stock | `Materials.tsx`, `MaterialsEnhanced.tsx` | `0 → Rupture`, `≤ minimum → Critique`, `≤ 1,2 × minimum → Faible`, sinon `Normal` ; `daysLeft = stock / (minimum/7)` |
@@ -1452,19 +1612,24 @@ Ces écrans portent parfois un vocabulaire IA mais reposent sur des règles dét
 
 ### 9. Limites de la partie IA
 
-- Aucun entraînement, aucune inférence, aucun LLM, aucun embedding réel : tout est calculé en JavaScript
-  dans le navigateur à partir de données de démonstration.
-- Les réponses du copilot sont des **templates** sélectionnés par mots-clés, pas du texte généré.
+- Aucun entraînement, aucune inférence, aucun LLM, aucun embedding, aucun modèle de vision : tout est
+  calculé par des règles déterministes, dans le navigateur ou dans le service FastAPI.
+- Les réponses du copilot sont des **templates alimentés par les données vivantes**, sélectionnés par
+  mots-clés : aucun texte généré par un modèle.
 - Le RAG est un moteur lexical : il ne comprend pas les synonymes sémantiques et dépend du vocabulaire
-  des 26 passages.
+  des 26 passages. Le pipeline d'indexation affiché (chunks/tokens) reste simulé.
 - La vision n'analyse pas les pixels ; les `bbox` et scores sont des constantes, avec une part de hasard
-  pour le statut/score et la taille des chunks.
-- Les effets « métier » (tâche préventive, incident) restent dans `localStorage` et disparaissent lors
-  du `resetAllDemoData()` ou d'un changement de navigateur.
-- Le backend ne proposant aucun endpoint IA, un branchement futur devra remplacer ces services mock par
-  de véritables appels d'inférence côté serveur.
+  pour le statut/score et la taille des chunks. Les imports sont validés mais jamais inférés.
+- Les effets « métier » (tâche préventive, incident, demande matériau, rapport, assignation) restent
+  dans `localStorage` et disparaissent lors du `resetAllDemoData()` ou d'un changement de navigateur.
+- Le service FastAPI est un équivalent serveur simulé : les réponses portent `simulated: true` ou
+  `mode: simulation-lexicale`, l'état RAG est en mémoire et aucun JWT n'est encore exigé.
+- NestJS ne propose aucun endpoint IA. Un branchement futur devra choisir entre remplacer les services
+  mock par des appels FastAPI et ajouter une vraie inférence côté serveur — sans changer les pages.
 
 ---
+
+<a id="partie-v"></a>
 
 ## Partie V — Points de raccordement futurs avec NestJS et comptes de démonstration
 
@@ -1481,17 +1646,26 @@ Ces écrans portent parfois un vocabulaire IA mais reposent sur des règles dét
   la frontière de mapping avec les DTO NestJS.
 - `App.tsx` et `constants/permission-catalog.ts` lisent les droits effectifs calculés par
   `permissions.mock-service.ts` : le backend devra renvoyer la même liste de clés (54 permissions).
+- `client-scope.ts` et `current-user.ts` constituent la frontière d'isolation et d'audit côté démo ;
+  le backend devra reproduire cette portée côté serveur (anti-IDOR).
+- `backend-fastapi/app/services/rag.py` est isolé derrière une classe : le moteur lexical pourra être
+  remplacé par un service d'embeddings sans changer les routes `/rag/*`.
 
 ### 2. Ordre de branchement recommandé
 
-1. Remplacer `authMockService` par un client JWT (access + refresh) derrière `AuthProvider`.
+1. Remplacer `authMockService` par un client JWT NestJS (access + refresh + OTP) derrière `AuthProvider`.
 2. Remplacer chaque `*MockService` par un adaptateur HTTP respectant la même signature async
    (`list/getById/create/update/delete`) ; garder les mocks pour les tests.
-3. Remplacer les événements `auditMockService.logSync` par un intercepteur d'audit serveur.
-4. Remplacer `notificationsMockService.push/pushForRoles` par un flux WebSocket/SSE.
-5. Remplacer `rag.mock.ts` et les moteurs de prédiction par des endpoints d'inférence, derrière
-   les fonctions façade déjà utilisées par les pages.
-6. Conserver le RBAC frontend comme protection d'interface ; la sécurité réelle reste côté serveur.
+3. Remplacer les événements `auditMockService.logSync` par un intercepteur d'audit serveur, en conservant
+   la résolution de l'acteur via `current-user.ts` côté démo.
+4. Remplacer `notificationsMockService.push/pushForRoles` par un flux WebSocket/SSE et appliquer les
+   préférences côté serveur.
+5. Brancher les façades IA existantes (`searchKnowledge`, `getPredictions`, `analyzeImage`) sur le
+   service FastAPI `/api/v1/...` — les pages n'ont pas à changer.
+6. Ajouter la validation du JWT NestJS dans FastAPI (middleware à écrire) avant toute mise en production.
+7. Remplacer progressivement les règles FastAPI par de vrais modèles côté serveur, derrière les mêmes
+   schémas Pydantic.
+8. Conserver le RBAC frontend comme protection d'interface ; la sécurité réelle reste côté serveur.
 
 ### 3. Comptes de démonstration
 
@@ -1511,3 +1685,340 @@ dans `smartsite_credentials` ; le sésame partagé n'est pas accepté pour eux.
 
 Le bouton « Réinitialiser les données de démonstration » (Paramètres) restaure toutes les collections
 et conserve uniquement la session courante ainsi que les préférences d'interface (langue/thème).
+
+---
+
+<a id="partie-vi"></a>
+
+## Partie VI — Finalisation 2026-11-20 : 16 points, corrections et validations
+
+> Source détaillée : [`docs/FRONTEND-REMAINING-WORK.md`](docs/FRONTEND-REMAINING-WORK.md).
+> Branche : `feature/backend-fastapi`. Légende : **TERMINÉE** = implémentée et vérifiée ;
+> **PARTIELLE** = implémentée et compilée mais non couverte par un test dédié ou avec limites connues ;
+> **NON IMPLÉMENTÉE** = volontairement hors périmètre (pas de HTTP, pas de vrai modèle IA) ;
+> **BLOQUÉE** = dépendance externe (aucune à ce jour, sauf lecture du runner CI distant non effectuée).
+
+### 1. Matrice des 16 points
+
+| # | Point | Statut | Résumé |
+| --- | --- | --- | --- |
+| 1 | État initial du frontend | TERMINÉE | Audit réel de 22 modules / 12 critères livré dans le rapport ; 10 constats P0/P1 |
+| 2 | Fonctionnalités déjà présentes conservées | TERMINÉE | Stack, design, routes, 7 rôles, 54 permissions et autonomie frontend inchangés |
+| 3 | Fonctionnalités manquantes implémentées | TERMINÉE | CRUD équipes finalisé, permissions UI, reporting/KPI et erreurs corrigés ; 16 nouveaux tests ciblés frontend |
+| 4 | Bugs corrigés | TERMINÉE | Toutes les corrections sont listées avec fichier/cause/correction/test dans `SMARTSITE-IMPLEMENTATION-REPORT.md` §4 |
+| 5 | Fichiers créés | TERMINÉE | 3 docs de clôture + 3 tests frontend + 3 specs backend (en plus du service FastAPI et du rapport initial) |
+| 6 | Fichiers modifiés | TERMINÉE | CI, README, rapport frontend, 11 pages frontend et 8 services mock ; voir inventaire complet §5 du rapport |
+| 7 | Services modifiés | TERMINÉE | 8 services/helpers frontend recensés (voir §5 du rapport) |
+| 8 | Workflows métier finalisés | TERMINÉE | 8 workflows cohérents entre vues et couverts par des tests services ciblés |
+| 9 | Règles de cohérence des stocks | TERMINÉE | 10 règles appliquées dans les services et vérifiées par les tests stocks/réception |
+| 10 | Fonctionnalités IA simulées et limites | TERMINÉE (simulation) | RAG câblé, prédictions live, vision gardée, 4 outils d'écriture ; aucune inférence réelle, désormais testé |
+| 11 | Tests exécutés et résultats réels | TERMINÉE | **44 frontend + 42 backend + 29 FastAPI**, tous passés localement |
+| 12 | Résultat du lint | TERMINÉE | Frontend : 0 erreur / 35 warnings ; backend : 0 erreur |
+| 13 | Résultat du build | TERMINÉE | 3 658 modules transformés, `✓ built in 14.08s` |
+| 14 | Éléments restant incomplets | TERMINÉE | Inventaire honnête livré (HTTP, PDF, vrais modèles, i18n AR, backend à durcir) |
+| 15 | Raccordement futur NestJS | TERMINÉE (doc.) / NON IMPLÉMENTÉE (branchement) | Matrice et plan Phase 7 livrés dans `SMARTSITE-PHASE7-INTEGRATION.md`, sans appel HTTP |
+| 16 | Instructions comptes de démonstration | TERMINÉE | 7 comptes seed, 6 scénarios A–F, reset documenté |
+
+> Une fonctionnalité notée **PARTIELLE** est implémentée et compile, mais n'a pas de test automatisé
+> dédié ; cela respecte la règle « ne pas marquer terminée sans test ».
+
+### 2. État initial et bugs corrigés
+
+L'application était visuellement complète, mais plusieurs parcours critiques n'étaient pas fiables :
+
+| Constat initial | Correction livrée |
+| --- | --- |
+| `Demo@2026` accepté pour les comptes inscrits, mots de passe en clair | `DEMO_PASSWORD` réservé aux comptes seed ; sel + SHA-256 dans `smartsite_credentials` |
+| `loginAsRole` connectait un compte désactivé | filtre `status === 'active'` et `getSession()` revalide l'annuaire |
+| Dernier `SUPER_ADMIN` désactivable | garde dédiée dans `users.mock-service.ts` |
+| `CLIENT` voyait les projets de `cl1`, documents figés sur `cl1` | `client-scope.ts`, binding des documents, refus de repli ambigu |
+| Notifications écrites avec `userId = 'u1'`, préférences ignorées | destinataire réel via `current-user.ts`, préférences respectées |
+| Reset détruisait la session/les préférences et ne réinitialisait qu'une partie | reset complet avec préservation de `auth`, `auth_session`, `ui` |
+| `TRANSFER` ne créditait pas l'entrepôt destination ; `OUT` consommait le réservé | débit source + crédit destination, gardes négatif/réservation, `availableStock` |
+| Aucune garde anti-double réception, PO jamais mis à jour, `'partiel'` traité comme complet | réceptions incrémentales, statuts/totaux recalculés, stock crédité sur accepté uniquement |
+| Fournisseur blacklisté réactivable, recommandation incluait des suspendus | actions explicites, éligibilité persistée |
+| Audit écrit dans les pages avec auteur `u1` | centralisation dans les services + acteur courant |
+| Dépendances de tâches non validées, rapport validé supprimable | cycles interdits, complétion gardée, verrouillage du rapport |
+| Acteurs incidents `u*` recherchés chez les employés | machine à états + `getActorById` |
+| `AIPredictions` plantait (`AlertTriangle` non importé) | import corrigé, source unifiée avec le dashboard |
+| RAG lexical jamais appelé, 3 résultats figés | `searchKnowledge()` câblé à l'écran RAG |
+| Tool calling : erreurs enregistrées comme succès, `reseed()` recréait l'historique | gestion d'erreurs et persistance corrigées |
+| JSX non fermé dans `Projects.tsx`, 25 erreurs `tsc`, state updates après démontage | corrections ciblées, gardes `active`/`mountedRef` |
+| `npm run test:cov` backend : « No test files found » | `backend/src/common/utils/utils.spec.ts` ajouté (21 tests) |
+
+### 3. Périmètre livré : fichiers et services
+
+**Fichiers créés**
+
+- Frontend : `services/mock/client-scope.ts`, `services/mock/current-user.ts`,
+  `services/mock/password.service.ts`, `test/foundations.test.ts`.
+- Backend/CI : `backend/src/common/utils/utils.spec.ts`, `backend-fastapi/` complet
+  (`app/`, `tests/test_api.py`, `tests/test_services.py`, `README.md`, `requirements.txt`),
+  `.github/workflows/ci.yml` étendu, `docs/FRONTEND-REMAINING-WORK.md`, ce `README.md`.
+
+**Fichiers modifiés**
+
+- **56 fichiers frontend** : `+6 077 / −2 278` lignes.
+- **34 pages** : `App.tsx`, `Dashboard.tsx`, `Login.tsx`, les 5 pages IA, clients, employés,
+  incidents, matériaux, notifications, planning, portail client, achats, avancement, projets,
+  reporting, paramètres, fournisseurs, utilisateurs.
+- **6 composants/constants/types/stores** : `LoginScene.tsx`, `SupplierProximitySelector.tsx`,
+  `DashboardLayout.tsx`, `constants/ai-tools.ts`, `types/index.ts`, `stores/auth-store.ts`.
+- **18 services mock + helper** :
+
+| Service | Changement principal |
+| --- | --- |
+| `auth.mock-service.ts` | `AuthProvider`, session 8 h, seed-only `Demo@2026`, audit `LOGIN` |
+| `users.mock-service.ts` | désactivation, protection du dernier SUPER_ADMIN |
+| `permissions.mock-service.ts` | droits effectifs, révocations, dérogations |
+| `notifications.mock-service.ts` | destinataire réel, préférences, absence de fuite |
+| `audit.mock-service.ts` | auteur courant, journal inaltérable, `logSync` |
+| `storage.service.ts` | accès centralisé, gardes sur données corrompues |
+| `reset-demo.ts` | reset complet avec préservation session/UI |
+| `clients.mock-service.ts` | CRUD, audit centralisé, isolation client |
+| `employees.mock-service.ts` | affectations synchronisées, auteur d'audit |
+| `projects.mock-service.ts` | relations, suppression logique, cohérence client/employés |
+| `suppliers.mock-service.ts` | `suspended`, blacklist, réactivation contrôlée, performance |
+| `materials.mock-service.ts` | 8 mouvements, transfert, réservation, alertes persistées |
+| `procurement.mock-service.ts` | workflow demandes/PO, réception incrémentale, totaux |
+| `delivery-tracking.service.ts` | éligibilité fournisseur, quantité positive, jalons |
+| `planning.mock-service.ts` | dépendances, cycles, garde de complétion |
+| `incidents.mock-service.ts` | machine à états, acteurs, alertes de retard |
+| `ai.mock-service.ts` | réponses basées données, RAG câblé, prédictions live |
+| `tool-calling.mock-service.ts` | outils d'écriture réels, erreurs, historique persistant |
+| `reports.mock-service.ts` | inchangé, consommé via `getReportDataset` |
+
+### 4. Workflows métier finalisés
+
+| Workflow | États / règle |
+| --- | --- |
+| Demande matériaux | `DRAFT → SUBMITTED → APPROVED → PROCUREMENT → PURCHASE_ORDER → DELIVERY → QUALITY_INSPECTION → STOCK_UPDATE → ALLOCATED → CONSUMED → CLOSED`, branches `REJECTED`/`CANCELLED`, historique et motifs |
+| Commande d'achat | `DRAFT → PENDING_APPROVAL → APPROVED → SENT → PARTIALLY_DELIVERED → DELIVERED → CLOSED`, branches `REJECTED`/`CANCELLED`, totaux recalculés |
+| Réception livraison | complète/partielle/multiple ; reçu/accepté/rejeté/endommagé ; stock crédité sur accepté uniquement ; anti-double |
+| Incident | `OPEN → INVESTIGATING → RESOLVED → CLOSED`, retour possible, `RESOLVED` bloqué si actions correctives ouvertes |
+| Tâche / planning | dépendances même projet, pas de cycle, complétion interdite si dépendances ouvertes, progression projet synchronisée |
+| Avancement | rapport validé verrouillé, tous les `taskIds` enregistrés, matériaux liés |
+| Fournisseur | `active / inactive / suspended / blacklisted`, transition explicite, éligibilité aux commandes |
+| Auth / RBAC | 7 rôles, 54 permissions, dérogations, session 8 h, SUPER_ADMIN protégé |
+
+### 5. Règles de cohérence des stocks
+
+| Règle | Application |
+| --- | --- |
+| `Stock disponible = Stock actuel − Stock réservé` | listes, filtres, stats, recommandations, formulaires |
+| Aucun stock négatif | gardes sur `OUT`, `DAMAGE`, `ADJUSTMENT` |
+| Aucune réservation > disponible | garde sur `RESERVE` |
+| `TRANSFER` débite la source et crédite la destination | validation matériau/entrepôt + deux écritures |
+| `RETURN` crédite, `OUT`/consommation débitent | mouvements typés (8 types) |
+| Réservation ≠ consommation | types distincts, `RELEASE` explicite |
+| Mouvement validé non supprimable | historique conservé dans le service |
+| Stock crédité uniquement sur quantité acceptée réceptionnée | réception incrémentale |
+| Alertes `LOW_STOCK` / `OUT_OF_STOCK` / `OVER_MAX` | persistées et affichées dans Materials |
+| Stock global = somme des entrepôts | calcul centralisé dans le service, pas dans la page |
+
+### 6. IA simulée : ce qui est réellement branché
+
+| Module | Implémenté | Limite explicite |
+| --- | --- | --- |
+| Copilot | conversations multiples, réponses calculées sur 8 sources, références, 8 invites | templates déterministes, pas de LLM |
+| RAG | recherche lexicale câblée, citations, historique, filtres, stats du corpus | pas d'embeddings, indexation affichée simulée |
+| Prédictions | 7 moteurs de règles, dashboard et page dédiée synchronisés | pas de ML entraîné |
+| Computer Vision | validation MIME/taille, quota, confirmation, suppression, export CSV/JSON | aucune image analysée par un modèle |
+| Tool Calling | 10 outils, 6 lecture + 4 écriture réelle après confirmation | durées simulées, effets uniquement dans la démo |
+| FastAPI | `/api/v1/health`, `/predictions/recompute`, `/rag/*`, `/vision/*`, 29 tests | simulation déterministe, aucun modèle chargé |
+
+### 7. CI et validations réellement exécutées
+
+| Commande | Résultat réel |
+| --- | --- |
+| `cd frontend && npx tsc --noEmit -p tsconfig.app.json` | **pass** (exit 0) ; `tsconfig.json` est un fichier de références et ne vérifie rien |
+| `cd frontend && npm test` | **8 fichiers / 44 tests passés** : 28 historiques + 16 tests ciblés (workflows, achats/planning/incidents, IA/reporting) |
+| `cd frontend && npm run lint` | **0 erreur**, 35 warnings non bloquants (`react-refresh`, `react-hooks/exhaustive-deps`, punycode/Browserslist) |
+| `cd frontend && npm run build` | **pass** — 3 658 modules transformés, `✓ built in 14.08s` |
+| `cd backend && npm test` / `npm run test:cov` | **4 fichiers / 42 tests passés** — 100 % statements, 94,93 % branches, 100 % functions, 100 % lines |
+| `cd backend && npm run lint` | **0 erreur** (`oxlint --type-aware src/ test/`, warnings préexistants) |
+| `cd backend-fastapi && python -m pytest -q` | **29 passed** (25 services + 4 HTTP), 1 warning `pytest-asyncio` non bloquant, 0,74 s |
+
+Avertissements de build non bloquants : `browserslist` ancien (`caniuse-lite`, 17 mois) et chunks
+> 500 kB (`Float` 871,78 kB, `generateCategoricalChart` 374,28 kB, `DashboardLayout` 307,97 kB).
+Aucune nouvelle bibliothèque frontend n'a été ajoutée.
+
+### 8. Ce qui reste volontairement incomplet
+
+| Élément | Statut | Suite possible |
+| --- | --- | --- |
+| CRUD Équipes complet dans l'UI | TERMINÉE | création, modification, consultation, toggle, suppression, recherche/filtres/tri/pagination et permissions livrés |
+| Contrats, factures et paiements clients réels | NON IMPLÉMENTÉE | simulation volontaire |
+| Pièces jointes / photos réelles | NON IMPLÉMENTÉE | restent simulées par design |
+| Export PDF | NON IMPLÉMENTÉE | export CSV réel livré, aucune solution PDF dans la stack |
+| Vrais LLM / embeddings / vision | NON IMPLÉMENTÉE | contrainte explicite : simulation locale uniquement |
+| Internationalisation arabe / RTL | PARTIELLE | FR/EN conservés, pas d'extension AR vérifiée |
+| Audit responsive/accessibilité exhaustif | PARTIELLE | identité visuelle conservée |
+| Tests unitaires stocks / workflows / IA ciblés | TERMINÉE | 16 nouveaux tests frontend + 21 specs backend pures |
+| Durcissement backend (RBAC, client scope, upload) | PARTIELLE | écarts documentés dans le rapport d'implémentation et le plan Phase 7 |
+| Branchement HTTP vers NestJS/FastAPI | NON IMPLÉMENTÉE | interdit par la mission ; matrice et plan livrés séparément |
+| Campagne CI distante complète | BLOQUÉE | dépend du runner GitHub ; résultat distant non lu ici |
+
+### 9. Périmètre des commits poussés
+
+Commits présents sur `origin/feature/backend-fastapi` :
+
+| Commit | Contenu |
+| --- | --- |
+| `cf1dbc1` | service FastAPI autonome |
+| `1d8a831` | tests FastAPI + job CI |
+| `33780a8` | `utils.spec.ts` backend (correction `test:cov`) |
+| `ccb8006` | finalisation frontend + README + docs |
+| `41e34f1` | correction de la note de livraison du rapport |
+
+PR de création : `https://github.com/ghadabannourii/SmartSite/pull/new/feature/backend-fastapi`.
+
+Les fichiers backend préexistants non demandés (`serialize.util.ts`, `vitest.config.e2e.ts`,
+`backend/.github/`, `test/*.e2e-spec.ts`, `test/helpers/`, `test/probe-mms.mjs`, `test/setup-env.ts`,
+`test/global-setup.ts`) restent modifiés/non suivis dans l'arbre de travail et **n'ont pas été inclus**
+dans ces commits.
+
+Les changements de la passe finale (tests ciblés, corrections frontend, CI frontend, documentation de
+clôture) sont également **non commités** : aucune validation, aucun commit ni push n'a été effectué sans
+confirmation explicite. Voir l'inventaire dans `docs/SMARTSITE-IMPLEMENTATION-REPORT.md` §5.
+
+---
+
+<a id="partie-vii"></a>
+
+## Partie VII — Guide de démonstration complet et commandes de vérification
+
+### 1. Démarrer la démo frontend (autonome)
+
+```bash
+cd frontend
+npm install
+npm run dev        # http://localhost:8080
+```
+
+Aucun backend n'est nécessaire : toutes les données sont dans `localStorage` sous le préfixe
+`smartsite_`. Pour repartir d'un état propre : **Paramètres → Réinitialiser les données de
+démonstration** (la session et le thème/langue sont conservés).
+
+### 2. Démarrer le backend NestJS (optionnel, non branché)
+
+```bash
+cd backend
+cp .env.example .env
+# renseigner MONGODB_URI, JWT_ACCESS_SECRET, JWT_REFRESH_SECRET, OTP_HASH_SECRET
+npm install
+npm run start:dev
+npm run bootstrap:admin
+# API : http://localhost:3000/api/v1 — Swagger : http://localhost:3000/api/docs
+```
+
+### 3. Démarrer le service FastAPI (optionnel, non branché)
+
+```bash
+cd backend-fastapi
+python -m venv .venv
+# Windows : .venv\Scripts\activate  |  Linux/macOS : source .venv/bin/activate
+pip install -r requirements.txt
+uvicorn app.main:app --reload --port 8001
+# Swagger : http://localhost:8001/docs
+```
+
+Exemple minimal de vérification du service :
+
+```bash
+curl http://localhost:8001/api/v1/health
+```
+
+> Le frontend n'appelle ni NestJS ni FastAPI : ces deux services servent à préparer le branchement
+> futur et à démontrer que les mêmes règles existent côté serveur.
+
+### 4. Comptes de démonstration
+
+Mot de passe partagé `Demo@2026` **uniquement pour ces comptes seed** :
+
+| Rôle | Email | À observer |
+| --- | --- | --- |
+| SUPER_ADMIN | `admin@smartsite.tn` | matrice des permissions, utilisateurs, audit |
+| DIRECTOR | `director@smartsite.tn` | dashboard global, reporting |
+| PROJECT_MANAGER | `project.manager@smartsite.tn` | projets, planning, budgets, avancement |
+| SITE_MANAGER | `site.manager@smartsite.tn` | stocks, demandes matériaux, incidents |
+| PROCUREMENT_MANAGER | `procurement@smartsite.tn` | fournisseurs, commandes, réceptions |
+| QHSE_MANAGER | `qhse@smartsite.tn` | incidents, vision IA, actions correctives |
+| CLIENT | `client@smartsite.tn` | portail `/client/overview`, uniquement ses projets |
+
+- Un compte créé via **Register** utilise son propre mot de passe haché : `Demo@2026` est refusé.
+- Les raccourcis de connexion par rôle ignorent les comptes désactivés.
+- La session dure 8 h ; un compte désactivé perd l'accès dès la prochaine lecture de session.
+
+### 5. Scénarios de validation manuelle
+
+| Scénario | Rôle | Parcours à vérifier |
+| --- | --- | --- |
+| **A — Approvisionnement** | SITE_MANAGER → PROJECT_MANAGER → PROCUREMENT_MANAGER | créer une demande matériau → l'approuver → générer la commande → enregistrer 2 réceptions partielles → vérifier le stock crédité uniquement sur le accepté, l'historique, les notifications et l'audit |
+| **B — Consommation stock** | SITE_MANAGER | réserver un matériau → l'affecter à une tâche → consommer → vérifier `disponible = actuel − réservé`, les 8 types de mouvements et les alertes de seuil |
+| **C — Incident QHSE** | QHSE_MANAGER | déclarer un incident → ajouter une action corrective → essayer de résoudre (bloqué tant que l'action est ouverte) → clore → vérifier dashboard et notifications |
+| **D — Planning** | PROJECT_MANAGER | créer des tâches avec dépendances → tenter un cycle (refusé) → compléter dans l'ordre → vérifier la progression du projet et le verrouillage du rapport validé |
+| **E — Portail client** | CLIENT | ouvrir `/client/overview` → vérifier que seuls ses projets et rapports approuvés sont visibles → tenter d'accéder à `/dashboard` (redirection `/unauthorized`) |
+| **F — Copilot / Outils IA** | rôle autorisé | poser une question sur les retards → vérifier que les chiffres viennent des données → exécuter un outil d'écriture → confirmer → vérifier la création réelle dans le module métier, l'audit et la notification ; annuler une confirmation et vérifier l'entrée `blocked` |
+| **G — RAG** | rôle autorisé | rechercher un terme du corpus → vérifier citations, extraits, métadonnées du moteur et historique ; importer un document puis observer les statuts simulés |
+| **H — Vision** | QHSE_MANAGER | importer une image valide → confirmer l'analyse → vérifier le libellé « simulation », le quota, l'export JSON, la revue d'une détection et la création d'incident |
+
+### 6. Vérification express en ligne de commande
+
+```bash
+# Frontend
+cd frontend
+npx tsc --noEmit -p tsconfig.app.json
+npm test
+npm run lint
+npm run build
+
+# Backend NestJS
+cd ../backend
+npm run test:cov
+npm run lint
+
+# Service FastAPI
+cd ../backend-fastapi
+python -m pytest -q
+```
+
+Résultat attendu : type-check OK, 44 tests frontend, 0 erreur de lint frontend, build OK,
+42 tests backend avec couverture, 0 erreur de lint backend, 29 tests FastAPI.
+
+### 7. Conclusion
+
+SmartSite AI reste une démonstration **autonome et honnête** : la stack et l'identité visuelle sont
+intactes, les parcours métier sont persistants et cohérents, les permissions et l'isolation client sont
+centralisées, et l'IA est présentée partout comme une simulation. NestJS et FastAPI fournissent deux
+frontières serveur prêtes à être branchées plus tard, sans qu'aucun appel HTTP n'ait été ajouté au
+frontend dans cette itération.
+
+---
+
+<a id="partie-viii"></a>
+
+## Partie VIII — Addendum final : état réel après corrections
+
+> Cette section est **la source de vérité finale** de ce README. Les parties I–VII décrivent
+> l'architecture et l'historique ; les chiffres ci-dessous remplacent toute valeur obsolète
+> (`28 tests`, `21 tests backend`, `34 warnings`, `8 jobs`, `19,47 s`) encore présente dans le texte.
+
+| Élément | État final réel |
+| --- | --- |
+| Frontend | **8 fichiers / 44 tests passés**, type-check OK, lint **0 erreur / 35 warnings**, build **3 658 modules / 14,08 s**. |
+| Backend NestJS | **4 fichiers / 42 tests passés**, couverture **100 % statements / 94,93 % branches / 100 % functions / 100 % lines**, lint 0 erreur, build OK. |
+| FastAPI | **29 tests passés**, 1 warning pytest-asyncio non bloquant, 0,74 s. |
+| CI | **12 jobs** : 4 frontend, 6 backend, 1 FastAPI, 1 gate ; `frontend/**` inclus dans les `paths` ; artifact `frontend-dist`. |
+| Nouveaux tests | 16 tests frontend ciblés + 21 specs backend pures. |
+| CRUD équipes | Finalisé dans `pages/employees/Employees.tsx` et `services/mock/employees.mock-service.ts`. |
+| IA | Toujours simulée et explicitement étiquetée : Copilot, RAG lexical, 7 moteurs de règles, Vision scriptée, Tool Calling démonstratif, FastAPI `simulated: true`. |
+| HTTP | **Aucun appel ajouté**. Préparation complète dans `docs/SMARTSITE-PHASE7-INTEGRATION.md`. |
+| Commit / push | **Aucun** pour cette passe finale ; confirmation explicite requise. |
+
+Rapports de clôture :
+
+- [`docs/SMARTSITE-FINAL-AUDIT.md`](docs/SMARTSITE-FINAL-AUDIT.md) — audit avant corrections.
+- [`docs/SMARTSITE-IMPLEMENTATION-REPORT.md`](docs/SMARTSITE-IMPLEMENTATION-REPORT.md) — bugs corrigés, fichiers, tests réels, restes, recommandations.
+- [`docs/SMARTSITE-PHASE7-INTEGRATION.md`](docs/SMARTSITE-PHASE7-INTEGRATION.md) — matrice de correspondance et plan HTTP/JWT/OTP/cookies/erreurs/pagination/upload/audit/temps réel/FastAPI JWT/RBAC.
+- [`docs/FRONTEND-REMAINING-WORK.md`](docs/FRONTEND-REMAINING-WORK.md) — rapport 16 points avec addendum final.

@@ -333,9 +333,10 @@ export const projectsMockService = {
     const projects = getProjects();
     const idx = projects.findIndex(p => p.id === id);
     if (idx === -1 || !projects[idx].deletedAt) throw new Error('Projet supprimé introuvable.');
+    const before = projects[idx];
     const now = new Date().toISOString();
     const restored: StoredProject = {
-      ...projects[idx],
+      ...before,
       deletedAt: null,
       deletedBy: undefined,
       deleteReason: undefined,
@@ -345,7 +346,7 @@ export const projectsMockService = {
     saveProjects(projects);
     syncAssignments(restored);
     addHistory({ projectId: id, action: 'restored', at: now, by: currentUserId(), summary: `Projet ${restored.code} restauré`, after: toSnapshot(restored) });
-    logProject('UPDATE', restored, `Restauration du projet ${restored.code}`, toSnapshot(projects[idx]), toSnapshot(restored));
+    logProject('UPDATE', restored, `Restauration du projet ${restored.code}`, toSnapshot(before), toSnapshot(restored));
     return restored;
   },
 

@@ -21,6 +21,8 @@ import { PageHeader } from '@/components/common/PageHeader';
 import { StatCard } from '@/components/common/StatCard';
 import { SearchFilter } from '@/components/common/SearchFilter';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
+import { Can } from '@/components/common/PermissionGate';
+import { usePermission } from '@/hooks/usePermission';
 import { EmptyState } from '@/components/common/EmptyState';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { availableStock, materialsMockService, type StockAlert } from '@/services/mock/materials.mock-service';
@@ -240,9 +242,11 @@ function MaterialDetailModal({ m, onClose, onOrder }: { m: Material; onClose: ()
           )}
 
           <div className="flex gap-2 pt-1">
-            <button onClick={onOrder} className="flex-1 h-10 rounded-xl bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 flex items-center justify-center gap-1.5">
-              <ShoppingCart className="w-4 h-4" /> Commander
-            </button>
+            <Can permission="orders.create" disabledHint="Création de commande non autorisée">
+              <button onClick={onOrder} className="flex-1 h-10 rounded-xl bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 flex items-center justify-center gap-1.5">
+                <ShoppingCart className="w-4 h-4" /> Commander
+              </button>
+            </Can>
             <button onClick={onClose} className="px-4 h-10 rounded-xl border border-border text-sm text-muted-foreground hover:bg-muted/50">Fermer</button>
           </div>
         </div>
@@ -290,9 +294,11 @@ function AutoOrdersTab({ materials, onOrder }: { materials: Material[]; onOrder:
                     </div>
                     <div className="flex items-center gap-2 flex-shrink-0">
                       <span className="text-xs text-orange-400">Stockout {getStockoutStr(m)}</span>
-                      <button onClick={() => onOrder(m)} className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-orange-500 text-white text-xs font-bold hover:bg-orange-600">
-                        <Truck className="w-3 h-3" /> Order ({qty})
-                      </button>
+                      <Can permission="orders.create" disabledHint="Création de commande non autorisée">
+                        <button onClick={() => onOrder(m)} className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-orange-500 text-white text-xs font-bold hover:bg-orange-600">
+                          <Truck className="w-3 h-3" /> Order ({qty})
+                        </button>
+                      </Can>
                     </div>
                   </div>
                 </div>
@@ -326,9 +332,11 @@ function AutoOrdersTab({ materials, onOrder }: { materials: Material[]; onOrder:
                     </div>
                     <div className="flex items-center gap-2 flex-shrink-0">
                       <span className="text-xs text-yellow-400">37h restant</span>
-                      <button onClick={() => onOrder(m)} className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-yellow-500 text-white text-xs font-bold hover:bg-yellow-600">
-                        <Truck className="w-3 h-3" /> Orders ({qty})
-                      </button>
+                      <Can permission="orders.create" disabledHint="Création de commande non autorisée">
+                        <button onClick={() => onOrder(m)} className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-yellow-500 text-white text-xs font-bold hover:bg-yellow-600">
+                          <Truck className="w-3 h-3" /> Orders ({qty})
+                        </button>
+                      </Can>
                     </div>
                   </div>
                 </div>
@@ -1013,6 +1021,7 @@ function MLTrainingTab({ materials }: { materials: Material[] }) {
 // MAIN PAGE
 // ══════════════════════════════════════════════════════════════
 export default function MaterialsEnhanced() {
+  const canDelete = usePermission('materials.delete');
   // Service data is authoritative; the extended mock only enriches demo-only fields.
   const [materials, setMaterials] = useState<Material[]>([]);
   const [movements, setMovements] = useState<StockMovement[]>([]);
@@ -1036,8 +1045,8 @@ export default function MaterialsEnhanced() {
     const extendedById = new Map(MOCK_MATERIALS_EXTENDED.map(m => [m.id, m]));
     // Service wins on every canonical field (stock, reservations, prices…).
     const merged = serviceMats.map(srv => ({ ...(extendedById.get(srv.id) ?? {}), ...srv }));
-    const extras = MOCK_MATERIALS_EXTENDED.filter(m => !serviceMats.some(s => s.id === m.id));
-    setMaterials([...merged, ...extras]);
+    // The mock catalogue only enriches service records: a deleted material must stay deleted.
+    setMaterials(merged);
     setMovements(movs);
     setAlerts(stockAlerts);
     setLoading(false);
@@ -1062,6 +1071,7 @@ export default function MaterialsEnhanced() {
 
   const handleDelete = async () => {
     if (!deleteTarget) return;
+    if (!canDelete) { toast.error('Suppression de matériau non autorisée'); return; }
     try {
       await materialsMockService.delete(deleteTarget.id);
       toast.success('Matériau supprimé');
@@ -1123,9 +1133,11 @@ export default function MaterialsEnhanced() {
                 {btn.icon} {btn.label}
               </button>
             ))}
-            <button onClick={() => toast.info('Formulaire nouveau matériau')} className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary text-primary-foreground text-sm font-bold hover:bg-primary/90 transition-colors shadow-lg shadow-primary/20">
-              <Plus className="w-4 h-4" /> Add
-            </button>
+            <Can permission="materials.create" disabledHint="Création de matériau non autorisée">
+              <button onClick={() => toast.info('Formulaire nouveau matériau (simulation)')} className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary text-primary-foreground text-sm font-bold hover:bg-primary/90 transition-colors shadow-lg shadow-primary/20">
+                <Plus className="w-4 h-4" /> Add
+              </button>
+            </Can>
           </div>
         </div>
       </div>
@@ -1238,19 +1250,25 @@ export default function MaterialsEnhanced() {
                       {/* Actions */}
                       <div className="flex items-center gap-1 flex-shrink-0">
                         <button onClick={() => setDetailMat(m)} className="p-2 rounded-lg hover:bg-muted/50 text-muted-foreground hover:text-foreground transition-colors" title="Détail"><Eye className="w-4 h-4" /></button>
-                        <button onClick={() => toast.info('Modifier matériau')} className="p-2 rounded-lg hover:bg-muted/50 text-muted-foreground transition-colors" title="Modifier"><Pencil className="w-4 h-4" /></button>
-                        <button onClick={() => setDeleteTarget(m)} className="p-2 rounded-lg hover:bg-destructive/10 text-destructive transition-colors" title="Supprimer"><Trash2 className="w-4 h-4" /></button>
-                        <button onClick={() => toast.info('QR Code')} className="p-2 rounded-lg hover:bg-muted/50 text-muted-foreground transition-colors" title="QR Code"><QrCode className="w-4 h-4" /></button>
-                        {s === 'out' && (
-                          <button onClick={() => setOrderMat(m)} className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-destructive text-destructive-foreground text-xs font-bold hover:bg-destructive/90 transition-colors">
-                            <AlertTriangle className="w-3.5 h-3.5" /> Urgent
-                          </button>
-                        )}
-                        {(s === 'low' || s === 'critical') && (
-                          <button onClick={() => setOrderMat(m)} className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-orange-500 text-white text-xs font-bold hover:bg-orange-600 transition-colors">
-                            <ShoppingCart className="w-3.5 h-3.5" /> Order
-                          </button>
-                        )}
+                        <Can permission="materials.update" fallback={null}>
+                          <button onClick={() => toast.info('Modifier matériau (simulation)')} className="p-2 rounded-lg hover:bg-muted/50 text-muted-foreground transition-colors" title="Modifier"><Pencil className="w-4 h-4" /></button>
+                        </Can>
+                        <Can permission="materials.delete" fallback={null}>
+                          <button onClick={() => setDeleteTarget(m)} className="p-2 rounded-lg hover:bg-destructive/10 text-destructive transition-colors" title="Supprimer"><Trash2 className="w-4 h-4" /></button>
+                        </Can>
+                        <button onClick={() => toast.info('QR Code (simulation)')} className="p-2 rounded-lg hover:bg-muted/50 text-muted-foreground transition-colors" title="QR Code"><QrCode className="w-4 h-4" /></button>
+                        <Can permission="orders.create" fallback={null}>
+                          {s === 'out' && (
+                            <button onClick={() => setOrderMat(m)} className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-destructive text-destructive-foreground text-xs font-bold hover:bg-destructive/90 transition-colors">
+                              <AlertTriangle className="w-3.5 h-3.5" /> Urgent
+                            </button>
+                          )}
+                          {(s === 'low' || s === 'critical') && (
+                            <button onClick={() => setOrderMat(m)} className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-orange-500 text-white text-xs font-bold hover:bg-orange-600 transition-colors">
+                              <ShoppingCart className="w-3.5 h-3.5" /> Order
+                            </button>
+                          )}
+                        </Can>
                       </div>
                     </div>
                   </div>

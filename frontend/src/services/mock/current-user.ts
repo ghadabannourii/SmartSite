@@ -19,8 +19,9 @@ export function currentUser(): User | null {
   return user && typeof user === 'object' && typeof user.id === 'string' ? user : null;
 }
 
-export function currentUserId(fallback = 'system'): string {
-  return currentUser()?.id ?? fallback;
+/** An explicit actor always wins; the signed-in demo user is only the default. */
+export function currentUserId(explicitId?: string): string {
+  return explicitId ?? currentUser()?.id ?? 'system';
 }
 
 export function currentUserRole(): string | undefined {

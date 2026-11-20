@@ -30,7 +30,7 @@ const STATUS_OPTIONS: Array<{ value: ProjectStatus; label: string }> = [
 
 const schema = z.object({
   name: z.string().min(3, 'Au moins 3 caractères'),
-  code: z.string().min(3, 'Code requis (ex. PRJ-2026-009)'),
+  code: z.string().refine(v => v.trim() === '' || v.trim().length >= 3, 'Code requis (ex. PRJ-2026-009)'),
   description: z.string().min(10, 'Décrivez le projet (10 caractères minimum)'),
   clientId: z.string().min(1, 'Sélectionnez un client'),
   priority: z.enum(['low', 'medium', 'high', 'critical']),
@@ -150,7 +150,13 @@ export default function ProjectForm() {
       toast.error('Corrigez les champs signalés');
       return;
     }
-    if (!coordinates.latitude || !coordinates.longitude) {
+    if (isEdit && !form.code.trim()) {
+      setErrors({ code: 'Le code est requis lors de la modification' });
+      toast.error('Corrigez le code du projet');
+      return;
+    }
+    if (typeof coordinates.latitude !== 'number' || !Number.isFinite(coordinates.latitude) ||
+        typeof coordinates.longitude !== 'number' || !Number.isFinite(coordinates.longitude)) {
       setErrors({ latitude: 'Positionnez le chantier sur la carte' });
       toast.error('Positionnement manquant');
       return;
@@ -218,7 +224,7 @@ export default function ProjectForm() {
               <Field label="Nom du projet" required error={errors.name}>
                 <TextInput value={form.name} onChange={e => set('name', e.target.value)} placeholder="Résidence Les Pins" invalid={!!errors.name} />
               </Field>
-              <Field label="Code" required error={errors.code} hint="Généré automatiquement si vide">
+              <Field label="Code" required={isEdit} error={errors.code} hint={isEdit ? 'Référence existante du projet' : 'Généré automatiquement si vide'}>
                 <TextInput value={form.code} onChange={e => set('code', e.target.value.toUpperCase())} placeholder="PRJ-2026-009" invalid={!!errors.code} />
               </Field>
             </FieldGrid>

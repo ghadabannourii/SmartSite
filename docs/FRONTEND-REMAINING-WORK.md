@@ -5,6 +5,12 @@
 > Ce document remplace le rapport d'audit initial. Il conserve la matrice d'audit dans la section 1 puis suit exactement les **16 points obligatoires** du cahier de finalisation.
 >
 > **Légende des statuts** : **TERMINÉE** = implémentée et vérifiée (tests automatisés et/ou suite complète lint + type-check + build exécutée) · **PARTIELLE** = implémentée et compilée, mais non couverte par un test dédié ou avec des limites connues · **NON IMPLÉMENTÉE** = volontairement hors périmètre de cette mission (pas de branchement HTTP, pas de vrai modèle IA) · **BLOQUÉE** = empêchée par une dépendance externe (aucune à ce jour).
+>
+> ⚠️ **Addendum final** : ce rapport décrit l'état avant la dernière passe de finalisation. Les statuts
+> et chiffres réconciliés (44 tests frontend, 42 tests backend, 35 warnings, 12 jobs CI, CRUD équipes
+> terminé) sont donnés dans la section **« Addendum final — réconciliation »** en fin de fichier et dans
+> [`SMARTSITE-IMPLEMENTATION-REPORT.md`](SMARTSITE-IMPLEMENTATION-REPORT.md). En cas de divergence, ces
+> sources font foi.
 
 ---
 
@@ -92,7 +98,7 @@ L'application était visuellement complète mais plusieurs parcours métier crit
 | Notifications | Destinataire réel, préférences respectées, badge, suppression, navigation | TERMINÉE (test de non-fuite) |
 | Audit | Centralisé dans les services, auteur = utilisateur courant, export CSV, movements non supprimables | PARTIELLE |
 | Reporting | Séries recalculées, filtres période/projet/regroupement, comparaison, tableaux, vrai export CSV gate par permission | PARTIELLE (PDF non implémenté) |
-| IA | RAG réellement câblé, copilot basé sur les données, prédictions live, vision avec garde-fous, 3 outils d'écriture réels avec confirmation | PARTIELLE (voir §10) |
+| IA | RAG réellement câblé, copilot basé sur les données, prédictions live, vision avec garde-fous, 4 outils d'écriture réels avec confirmation | PARTIELLE (voir §10) |
 | Tests | `foundations.test.ts` ajouté (auth, mot de passe, notifications, reset, SUPER_ADMIN) | TERMINÉE |
 
 > Une fonctionnalité est marquée PARTIELLE lorsqu'elle est implémentée et compile, mais qu'aucun test automatisé dédié ne la couvre : cela respecte la règle « ne pas marquer terminée sans test ».
@@ -238,7 +244,7 @@ L'application était visuellement complète mais plusieurs parcours métier crit
 | RAG | pipeline `Document → extraction simulée → chunks → indexation → recherche lexicale → classement → citations`, recherche réellement appelée, historique, métadonnées | pas d'embeddings, pas de LLM ; moteur remplaçable par abstraction | PARTIELLE |
 | Prédictions | 7 moteurs de règles explicables, recalcul depuis les services, mêmes données que le dashboard | scores déterministes, pas de ML entraîné | PARTIELLE |
 | Computer Vision | import avec validation MIME/taille, prévisualisation, confirmation, quota, suppression, export CSV/JSON, libellé « simulation » | aucune image n'est analysée par un modèle de vision ; détections simulées | PARTIELLE |
-| Tool Calling | 10 outils, schémas + permissions + validation, 3 outils d'écriture appellent les vrais services mock après confirmation, erreurs persistantes | écriture limitée aux 3 outils demandés ; durée simulée | PARTIELLE |
+| Tool Calling | 10 outils, schémas + permissions + validation, 4 outils d'écriture appellent les vrais services mock après confirmation, erreurs persistantes | écriture limitée aux 4 outils du registre ; durée simulée | PARTIELLE |
 | Service FastAPI | `/api/v1/health`, `/predictions/recompute`, `/rag/*`, `/vision/*`, 29 tests | simulation déterministe, aucun modèle chargé | TERMINÉE (service livré) |
 
 ---
@@ -250,14 +256,17 @@ L'application était visuellement complète mais plusieurs parcours métier crit
 | Commande | Résultat réel |
 | --- | --- |
 | `cd frontend && npx tsc --noEmit -p tsconfig.app.json` | **pass** (aucune erreur, exit 0). `tsconfig.json` est un fichier de références : il ne vérifie rien, d'où l'usage de `tsconfig.app.json`. |
-| `cd frontend && npm test` | **5 fichiers / 28 tests passés** : `example` (1), `permissions` (9), `nav-rbac` (3), `foundations` (7), `screens` (8). |
-| `cd frontend && npm run lint` | **0 erreur**, 34 warnings non bloquants. |
-| `cd frontend && npm run build` | **pass** — 3 658 modules transformés, `✓ built in 19.47s`. |
-| `cd backend && npm run test:cov` | **21 tests passés**, couverture **100 % statements / 95,16 % branches / 100 % functions / 100 % lines**. |
+| `cd frontend && npm test` | **8 fichiers / 44 tests passés** (valeur finale ; historique : 5 fichiers / 28 tests). |
+| `cd frontend && npm run lint` | **0 erreur**, 35 warnings non bloquants (valeur finale ; historique : 34). |
+| `cd frontend && npm run build` | **pass** — 3 658 modules transformés, `✓ built in 14.08s` (valeur finale ; historique : 19,47 s). |
+| `cd backend && npm test` / `npm run test:cov` | **4 fichiers / 42 tests passés**, couverture **100 % statements / 94,93 % branches / 100 % functions / 100 % lines** (valeur finale ; historique : 21 tests / 95,16 % branches). |
 | `cd backend && npm run lint` | **0 erreur** (warnings préexistants). |
-| `cd backend-fastapi && python -m pytest -q` | **29 passed**, 1 warning `pytest-asyncio` non bloquant, 0,90 s. |
+| `cd backend-fastapi && python -m pytest -q` | **29 passed**, 1 warning `pytest-asyncio` non bloquant, 0,74 s. |
 
-Détail des 28 tests frontend : authentification de démonstration (mot de passe seed uniquement, aucun mot de passe en clair, pas de shortcut sur compte désactivé), notifications sans fuite, protection du dernier SUPER_ADMIN, reset avec préservation de la session, permissions (9), navigation RBAC (3), rendu métier de 8 écrans.
+Détail des 44 tests frontend : 28 tests historiques (auth de démonstration, notifications sans fuite,
+protection du dernier SUPER_ADMIN, reset avec préservation de la session, permissions (9), navigation
+RBAC (3), rendu métier de 8 écrans) + 16 tests ciblés ajoutés dans la passe finale
+(`mock-workflows` 6, `procurement-planning-incidents` 5, `ai-reports` 5).
 
 ---
 
@@ -267,7 +276,7 @@ Détail des 28 tests frontend : authentification de démonstration (mot de passe
 
 ```text
 > eslint .
-✖ 34 problems (0 errors, 34 warnings)
+✖ 35 problems (0 errors, 35 warnings)
 ```
 
 - Warnings `react-refresh/only-export-components` sur les composants UI et `SupplierProximitySelector.tsx` / `SupplierForm.tsx`.
@@ -283,7 +292,7 @@ Détail des 28 tests frontend : authentification de démonstration (mot de passe
 
 ```text
 ✓ 3658 modules transformed.
-✓ built in 19.47s
+✓ built in 14.08s
 ```
 
 - Avertissements non bloquants : `browserslist` data ancien (`caniuse-lite`, 17 mois) et chunks > 500 kB (`Float` 871,78 kB, `generateCategoricalChart` 374,28 kB, `DashboardLayout` 307,97 kB).
@@ -362,6 +371,65 @@ Détail des 28 tests frontend : authentification de démonstration (mot de passe
 
 ## Conclusion
 
-Le frontend SmartSite AI reste **une application de démonstration autonome** : identité visuelle et stack intactes, parcours métier réels et persistants, IA explicitement simulée et branchée sur les données métier. Les validations locales sont toutes au vert (type-check, 28 tests, lint 0 erreur, build, 21 tests backend, 29 tests FastAPI). Les seuls points non livrés sont ceux que la mission excluait explicitement (HTTP/NestJS, vrais modèles IA, export PDF) ou qui nécessitent une itération ultérieure (tests métier ciblés, CRUD Équipes, audit responsive exhaustif).
+Le frontend SmartSite AI reste **une application de démonstration autonome** : identité visuelle et stack intactes, parcours métier réels et persistants, IA explicitement simulée et branchée sur les données métier. Les validations locales finales sont toutes au vert (type-check, **44 tests frontend**, lint 0 erreur, build, **42 tests backend**, 29 tests FastAPI). Les seuls points non livrés sont ceux que la mission excluait explicitement (HTTP/NestJS, vrais modèles IA, export PDF) ou qui nécessitent une itération ultérieure (audit responsive exhaustif, i18n arabe, durcissement backend).
 
-**Note de livraison** : les changements frontend, `README.md` et `docs/` ont été commités et poussés dans `ccb8006`. Les commits poussés sur `origin/feature/backend-fastapi` sont `cf1dbc1`, `1d8a831`, `33780a8` et `ccb8006`. Les fichiers backend préexistants modifiés (`serialize.util.ts`, `vitest.config.e2e.ts`, `test/*.e2e-spec.ts`, `backend/.github/`, etc.) restent volontairement non commités.
+**Note de livraison** : les commits déjà poussés sur `origin/feature/backend-fastapi` sont `cf1dbc1`, `1d8a831`, `33780a8`, `ccb8006` et `41e34f1`. Les changements de la passe finale décrits dans l'addendum ci-dessous sont **non commités** et attendent une confirmation explicite. Les fichiers backend préexistants modifiés (`serialize.util.ts`, `vitest.config.e2e.ts`, `test/*.e2e-spec.ts`, `backend/.github/`, etc.) restent volontairement non commités.
+
+---
+
+## Addendum final — réconciliation
+
+> Date : 20 novembre 2026. Cette section corrige les statuts historiques ci-dessus après la dernière
+> passe d'audit et de finalisation. Elle fait foi avec
+> [`SMARTSITE-IMPLEMENTATION-REPORT.md`](SMARTSITE-IMPLEMENTATION-REPORT.md).
+
+### Statuts réconciliés des 16 points
+
+| # | Point | Statut final | Correction apportée au statut historique |
+| --- | --- | --- | --- |
+| 1 | État initial | TERMINÉE | Audit conserve sa valeur historique ; matrice aussi livrée dans `SMARTSITE-FINAL-AUDIT.md`. |
+| 2 | Éléments conservés | TERMINÉE | Aucun changement : stack, routes, design et mocks intacts. |
+| 3 | Fonctionnalités manquantes | **TERMINÉE** | CRUD Équipes finalisé, permissions UI/reporting corrigés, 16 tests ciblés ajoutés. |
+| 4 | Bugs corrigés | **TERMINÉE** | 18 lignes détaillées fichier/cause/correction/test dans le rapport d'implémentation §4. |
+| 5 | Fichiers créés | **TERMINÉE** | 3 docs de clôture + 3 tests frontend + 3 specs backend. |
+| 6 | Fichiers modifiés | **TERMINÉE** | 11 pages frontend, 8 services mock, CI, README et ce rapport. |
+| 7 | Services modifiés | **TERMINÉE** | 8 services/helpers frontend ; aucun service dupliqué. |
+| 8 | Workflows métier | **TERMINÉE** | PO/réception, planning, incidents, stocks couverts par des tests services. |
+| 9 | Règles de stocks | **TERMINÉE** | Tests disponibilité, sur-sortie et stock crédité sur quantité acceptée. |
+| 10 | IA simulée | **TERMINÉE (simulation)** | Copilot/RAG/Vision/étiquetage vérifiés par tests ; toujours aucune inférence réelle. |
+| 11 | Tests exécutés | **TERMINÉE** | 44 frontend + 42 backend + 29 FastAPI, tous passés. |
+| 12 | Lint | **TERMINÉE** | 0 erreur frontend (35 warnings) et backend (warnings préexistants). |
+| 13 | Build | **TERMINÉE** | 3 658 modules, 14,08 s. |
+| 14 | Restes | **TERMINÉE** | Inventaire réconcilié : HTTP, PDF, vrais modèles, i18n AR, backend à durcir. |
+| 15 | Raccordement futur | TERMINÉE (doc.) / NON IMPLÉMENTÉE (branchement) |Matrice et plan livrés dans `SMARTSITE-PHASE7-INTEGRATION.md`. |
+| 16 | Comptes de démonstration | TERMINÉE | Inchangé. |
+
+### Correction du §14 « fonctionnalités restantes »
+
+| Ancien constat | État final |
+| --- | --- |
+| « CRUD Équipes complet dans l'UI … non exposé » | **Résolu** : création, modification, consultation, activation/désactivation, suppression, recherche, filtres, tri, pagination et permissions dans `Employees.tsx`. |
+| « Tests unitaires dédiés stocks / workflows / IA … non couverts » | **Résolu** : 16 tests frontend ciblés et 21 specs backend pures ajoutés. |
+| « Campagne CI distante … BLOQUÉE » | Toujours non lue localement ; la CI locale et le parsing YAML (12 jobs) sont vérifiés. |
+| Internationalisation arabe / RTL | Toujours partielle : FR/EN conservés, AR non audité écran par écran. |
+| Audit responsive/accessibilité exhaustif | Toujours partiel : identité visuelle conservée, pas d'audit navigateur complet. |
+
+### Chaînes exactes rejouées
+
+```text
+cd frontend && npx tsc --noEmit -p tsconfig.app.json && npm test && npm run lint && npm run build
+  → tsc OK ; 8 fichiers / 44 tests ; 0 erreur / 35 warnings ; 3658 modules / 14.08s
+
+cd backend && npm test && npm run test:cov && npm run lint && npm run build
+  → 4 fichiers / 42 tests ; 100 % statements / 94,93 % branches ; lint 0 erreur ; build OK
+
+cd backend-fastapi && python -m pytest -q
+  → 29 passed, 1 warning pytest-asyncio, 0.74s
+```
+
+### Cohérence IA conservée
+
+Aucun module n'a été transformé en vrai modèle : Copilot = templates, RAG = scoring lexical,
+prédictions = 7 moteurs de règles, Vision = détections scriptées, Tool Calling = outils démonstratifs
+passant par les services mock, FastAPI = `simulated: true`. Toute mention contraire dans une version
+antérieure de ce rapport est remplacée par cette section.

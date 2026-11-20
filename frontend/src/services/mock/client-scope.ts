@@ -13,7 +13,6 @@ export async function resolveClientIdForUser(user: User | null = currentUser()):
   const projects = await projectsMockService.getAll();
   const assigned = projects.filter(p =>
     user.assignedProjects.includes(p.id) ||
-    (p.teamIds ?? []).includes(user.id) ||
     (p.employeeIds ?? []).includes(user.id)
   );
   const ids = new Set<string>(

@@ -37,6 +37,12 @@ interface RoleKpi {
 export default function Dashboard() {
   const { user } = useAuthStore();
   const navigate = useNavigate();
+  const canProjects = usePermission('projects.read');
+  const canEmployees = usePermission('employees.read');
+  const canMaterials = usePermission('materials.read');
+  const canOrders = usePermission('orders.read');
+  const canIncidents = usePermission('incidents.read');
+  const canAI = usePermission('ai.read');
   const canTasks = usePermission('tasks.read');
   const canAudit = usePermission('audit.read');
   const canNotifications = usePermission('notifications.read');
@@ -99,6 +105,28 @@ export default function Dashboard() {
 
   const { projStats, matStats, incStats, empStats, poStats } = stats;
 
+  const moduleKpis: RoleKpi[] = [];
+  if (canProjects) {
+    moduleKpis.push(
+      { title: 'Projets actifs', value: projStats.active, icon: <Building2 className="w-5 h-5" />, color: 'primary' },
+      { title: 'Budget total', value: `${(projStats.totalBudget / 1_000_000).toFixed(1)} M DT`, icon: <DollarSign className="w-5 h-5" />, color: 'cyan' },
+      { title: 'Projets terminés', value: projStats.completed, icon: <CheckCircle2 className="w-5 h-5" />, color: 'primary' },
+      { title: 'Projets retardés', value: projStats.statusCounts.delayed, icon: <Clock className="w-5 h-5" />, color: 'red' },
+    );
+  }
+  if (canEmployees) {
+    moduleKpis.push({ title: 'Employés', value: empStats.total, subtitle: `${empStats.assigned} assignés`, icon: <Users className="w-5 h-5" />, color: 'blue' });
+  }
+  if (canIncidents) {
+    moduleKpis.push({ title: 'Incidents ouverts', value: incStats.open, subtitle: `${incStats.critical} critiques`, icon: <AlertTriangle className="w-5 h-5" />, color: 'red' });
+  }
+  if (canMaterials) {
+    moduleKpis.push({ title: 'Stock matériaux', value: `${(matStats.totalValue / 1000).toFixed(0)} K DT`, subtitle: `${matStats.lowStockCount} en alerte`, icon: <Package className="w-5 h-5" />, color: 'orange' });
+  }
+  if (canOrders) {
+    moduleKpis.push({ title: 'Commandes en cours', value: poStats.totalOrders, subtitle: `${poStats.pendingApproval} en approbation`, icon: <ShoppingCart className="w-5 h-5" />, color: 'purple' });
+  }
+
   const roleKpis: RoleKpi[] = [];
   if (canTasks && taskStats) {
     roleKpis.push(
@@ -147,20 +175,12 @@ export default function Dashboard() {
         <p className="text-sm text-muted-foreground mt-1">Voici l'état de la plateforme SmartSite AI</p>
       </div>
 
-      {/* KPI Row */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-        <StatCard title="Projets actifs" value={projStats.active} icon={<Building2 className="w-5 h-5" />} color="primary" />
-        <StatCard title="Employés" value={empStats.total} subtitle={`${empStats.assigned} assignés`} icon={<Users className="w-5 h-5" />} color="blue" />
-        <StatCard title="Budget total" value={`${(projStats.totalBudget / 1_000_000).toFixed(1)} M DT`} icon={<DollarSign className="w-5 h-5" />} color="cyan" />
-        <StatCard title="Incidents ouverts" value={incStats.open} subtitle={`${incStats.critical} critiques`} icon={<AlertTriangle className="w-5 h-5" />} color="red" />
-      </div>
-
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-        <StatCard title="Stock matériaux" value={`${(matStats.totalValue / 1000).toFixed(0)} K DT`} subtitle={`${matStats.lowStockCount} en alerte`} icon={<Package className="w-5 h-5" />} color="orange" />
-        <StatCard title="Commandes en cours" value={poStats.totalOrders} subtitle={`${poStats.pendingApproval} en approbation`} icon={<ShoppingCart className="w-5 h-5" />} color="purple" />
-        <StatCard title="Projets terminés" value={projStats.completed} icon={<CheckCircle2 className="w-5 h-5" />} color="primary" />
-        <StatCard title="Projets retardés" value={projStats.statusCounts.delayed} icon={<Clock className="w-5 h-5" />} color="red" />
-      </div>
+      {/* KPI Row – only modules the user is allowed to read */}
+      {moduleKpis.length > 0 && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+          {moduleKpis.map(kpi => <StatCard key={kpi.title} {...kpi} />)}
+        </div>
+      )}
 
       {roleKpis.length > 0 && (
         <div className="mb-6">
@@ -251,9 +271,9 @@ export default function Dashboard() {
         <MapView points={mapPoints} height="300px" />
       </div>
 
-      {/* Bottom row */}
+      {/* Bottom row – permission-scoped panels */}
       <div className="grid lg:grid-cols-3 gap-4">
-        <div className="lg:col-span-2 glass-card overflow-hidden">
+        {canProjects && <div className="lg:col-span-2 glass-card overflow-hidden">
           <div className="flex items-center justify-between px-5 py-4 border-b border-border">
             <h3 className="font-semibold text-sm">Projets récents</h3>
             <Link to="/projects" className="text-xs text-primary hover:underline flex items-center gap-1">
@@ -284,12 +304,12 @@ export default function Dashboard() {
               </Link>
             ))}
           </div>
-        </div>
+        </div>}
 
         {/* AI Insights + Notifications */}
         <div className="space-y-4">
           {/* AI Predictions */}
-          <div className="glass-card overflow-hidden">
+          {canAI && <div className="glass-card overflow-hidden">
             <div className="flex items-center justify-between px-5 py-4 border-b border-border">
               <div className="flex items-center gap-2">
                 <Brain className="w-4 h-4 text-primary" />
@@ -316,10 +336,10 @@ export default function Dashboard() {
                 <div className="px-4 py-4 text-xs text-muted-foreground text-center">Aucune prédiction disponible</div>
               )}
             </div>
-          </div>
+          </div>}
 
           {/* Unread notifications */}
-          <div className="glass-card overflow-hidden">
+          {canNotifications && <div className="glass-card overflow-hidden">
             <div className="flex items-center justify-between px-5 py-4 border-b border-border">
               <h3 className="font-semibold text-sm">Alertes récentes</h3>
               <Link to="/notifications" className="text-xs text-primary hover:underline">Voir tout</Link>
@@ -338,7 +358,7 @@ export default function Dashboard() {
                 <div className="px-4 py-4 text-xs text-muted-foreground text-center">Aucune alerte non lue</div>
               )}
             </div>
-          </div>
+          </div>}
         </div>
       </div>
     </DashboardLayout>

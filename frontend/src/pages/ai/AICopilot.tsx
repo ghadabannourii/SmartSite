@@ -1,6 +1,9 @@
 import { useState, useEffect, useRef } from 'react';
 import { Bot, Check, Pencil, Plus, Send, Loader2, Trash2, MessageSquare, Sparkles, CheckCircle2, ChevronDown, ChevronRight } from 'lucide-react';
 import DashboardLayout from '@/components/dashboard/DashboardLayout';
+import { Can } from '@/components/common/PermissionGate';
+import { ConfirmDialog } from '@/components/common/ConfirmDialog';
+import { usePermission } from '@/hooks/usePermission';
 import { aiMockService } from '@/services/mock/ai.mock-service';
 import { projectsMockService } from '@/services/mock/projects.mock-service';
 import { useAuthStore } from '@/stores/auth-store';
@@ -117,6 +120,7 @@ function MessageBubble({ message }: { message: Message }) {
 
 export default function AICopilot() {
   const { user } = useAuthStore();
+  const canUse = usePermission('ai.use');
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeConv, setActiveConv] = useState<Conversation | null>(null);
   const [input, setInput] = useState('');
@@ -127,6 +131,7 @@ export default function AICopilot() {
   const [selectedProjectId, setSelectedProjectId] = useState('');
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
+  const [deleteId, setDeleteId] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const suggestedPrompts = aiMockService.getSuggestedPrompts();
 
@@ -147,26 +152,30 @@ export default function AICopilot() {
   useEffect(() => { scrollToBottom(); }, [activeConv?.messages]);
 
   const createConversation = async () => {
-    if (!user) return;
+    if (!user || !canUse) { toast.error('Utilisation du copilot non autorisée'); return; }
     const conv = await aiMockService.createConversation(user.id);
     setConversations(prev => [conv, ...prev]);
     setActiveConv(conv);
   };
 
-  const deleteConversation = async (id: string, e: React.MouseEvent) => {
-    e.stopPropagation();
+  const deleteConversation = async () => {
+    if (!deleteId || !canUse) { toast.error('Suppression non autorisée'); return; }
+    const id = deleteId;
     await aiMockService.deleteConversation(id);
     setConversations(prev => prev.filter(c => c.id !== id));
     if (activeConv?.id === id) setActiveConv(conversations.find(c => c.id !== id) ?? null);
+    setDeleteId(null);
     toast.success('Conversation supprimée');
   };
 
   const startRename = (conv: Conversation) => {
+    if (!canUse) { toast.error('Renommage non autorisé'); return; }
     setRenamingId(conv.id);
     setRenameValue(conv.title);
   };
 
   const commitRename = async (id: string) => {
+    if (!canUse) { toast.error('Renommage non autorisé'); return; }
     try {
       const updated = await aiMockService.renameConversation(id, renameValue);
       if (updated) {
@@ -183,6 +192,7 @@ export default function AICopilot() {
 
   const sendMessage = async (content: string) => {
     if (!content.trim() || sending) return;
+    if (!canUse) { toast.error('Utilisation du copilot non autorisée'); return; }
     let conv = activeConv;
     if (!conv) {
       conv = await aiMockService.createConversation(user?.id ?? 'u1');
@@ -225,9 +235,11 @@ export default function AICopilot() {
               <Bot className="w-4 h-4 text-primary" />
               <span className="text-sm font-semibold">AI Copilot</span>
             </div>
-            <button onClick={createConversation} className="p-1.5 rounded-lg hover:bg-muted/50 text-muted-foreground" title="Nouvelle conversation">
-              <Plus className="w-4 h-4" />
-            </button>
+            <Can permission="ai.use" disabledHint="Utilisation du copilot non autorisée">
+              <button onClick={createConversation} className="p-1.5 rounded-lg hover:bg-muted/50 text-muted-foreground" title="Nouvelle conversation">
+                <Plus className="w-4 h-4" />
+              </button>
+            </Can>
           </div>
           <div className="flex-1 overflow-y-auto py-2 px-2">
             {loading ? (
@@ -261,24 +273,26 @@ export default function AICopilot() {
                   ) : (
                     <span className="text-xs truncate flex-1">{conv.title}</span>
                   )}
-                  <button
-                    onClick={e => {
-                      e.stopPropagation();
-                      if (renamingId === conv.id) commitRename(conv.id);
-                      else startRename(conv);
-                    }}
-                    className="opacity-0 group-hover:opacity-100 p-0.5 hover:text-primary transition-all"
-                    title="Renommer"
-                  >
-                    {renamingId === conv.id ? <Check className="w-3 h-3" /> : <Pencil className="w-3 h-3" />}
-                  </button>
-                  <button
-                    onClick={e => deleteConversation(conv.id, e)}
-                    className="opacity-0 group-hover:opacity-100 p-0.5 hover:text-destructive transition-all"
-                    title="Supprimer"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                  </button>
+                  <Can permission="ai.use" fallback={null}>
+                    <button
+                      onClick={e => {
+                        e.stopPropagation();
+                        if (renamingId === conv.id) commitRename(conv.id);
+                        else startRename(conv);
+                      }}
+                      className="opacity-0 group-hover:opacity-100 p-0.5 hover:text-primary transition-all"
+                      title="Renommer"
+                    >
+                      {renamingId === conv.id ? <Check className="w-3 h-3" /> : <Pencil className="w-3 h-3" />}
+                    </button>
+                    <button
+                      onClick={e => { e.stopPropagation(); setDeleteId(conv.id); }}
+                      className="opacity-0 group-hover:opacity-100 p-0.5 hover:text-destructive transition-all"
+                      title="Supprimer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </Can>
                 </div>
               ))
             )}
@@ -388,7 +402,8 @@ export default function AICopilot() {
                   value={input}
                   onChange={e => setInput(e.target.value)}
                   onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(input); } }}
-                  placeholder="Posez votre question... (Entrée pour envoyer)"
+                  placeholder={canUse ? 'Posez votre question... (Entrée pour envoyer)' : 'Accès au copilot non autorisé'}
+                  disabled={!canUse}
                   rows={1}
                   className="w-full px-4 py-2.5 rounded-xl bg-muted/40 border border-border text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary/40 resize-none"
                   style={{ minHeight: '44px', maxHeight: '120px' }}
@@ -396,7 +411,7 @@ export default function AICopilot() {
               </div>
               <button
                 onClick={() => sendMessage(input)}
-                disabled={!input.trim() || sending}
+                disabled={!canUse || !input.trim() || sending}
                 className="w-11 h-11 rounded-xl bg-primary text-primary-foreground flex items-center justify-center hover:bg-primary/90 disabled:opacity-40 transition-colors flex-shrink-0"
               >
                 {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
@@ -405,6 +420,15 @@ export default function AICopilot() {
           </div>
         </div>
       </div>
+      <ConfirmDialog
+        open={!!deleteId}
+        onOpenChange={o => { if (!o) setDeleteId(null); }}
+        title="Supprimer la conversation"
+        description="Cette conversation et ses messages seront supprimés définitivement de la démonstration."
+        confirmLabel="Supprimer"
+        variant="destructive"
+        onConfirm={deleteConversation}
+      />
     </DashboardLayout>
   );
 }
