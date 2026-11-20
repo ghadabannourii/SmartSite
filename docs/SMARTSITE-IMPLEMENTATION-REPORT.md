@@ -997,7 +997,7 @@ Les 9 routes IA de `backend-fastapi` étaient publiques : aucun `Depends`, aucun
 | `backend-fastapi/tests/test_security.py` | **Nouveau** — 33 cas : 9 routes × (sans jeton → 401 / jeton valide → succès), 9 variants de jetons invalides, audience liste, `/health` public, 4 cas de configuration fail-fast. |
 | `backend-fastapi/tests/test_api.py` | Les 4 tests HTTP utilisent désormais les fixtures `client` et `auth_headers`. |
 | `backend-fastapi/.gitignore`, `backend-fastapi/.env.example` | `.env`/`.env.*` ignorés (sauf `.env.example`) ; modèle de configuration sans valeur secrète réelle. |
-| `backend-fastapi/README.md` | Auth documentée, tableau des endpoints avec colonne `Auth`, passage de 29 à 62 tests, retrait de l'étape « JWT à ajouter ». |
+| `backend-fastapi/README.md` | Auth documentée, tableau des endpoints avec colonne `Auth`, passage de 29 à 62 tests (puis 68 au lot 2), retrait de l'étape « JWT à ajouter ». |
 
 ### Décisions documentées
 
@@ -1018,4 +1018,40 @@ Les 9 routes IA de `backend-fastapi` étaient publiques : aucun `Depends`, aucun
 
 ### Reste ouvert
 
-Les docs `/docs`, `/redoc` et `/openapi.json` restent publiques, `allow_headers` reste `"*"`, et il n'y a ni `TrustedHostMiddleware`, ni rate limit, ni borne sur les listes `projects`/`materials`/`content`, ni enveloppe d'erreurs commune. L'introspection de session NestJS, #F7, #F4, #B15 et l'IA simulée (étape 5) demeurent ouverts.
+À l'issue du lot 1, les docs `/docs`, `/redoc` et `/openapi.json` restaient publiques, `allow_headers` valait `"*"` et il n'y avait ni `TrustedHostMiddleware` (corrigés au lot 2). Restent le rate limit, les bornes sur `projects`/`materials`/`content`, l'enveloppe d'erreurs commune, l'introspection de session NestJS, #F7, #F4, #B15 et l'IA simulée (étape 5).
+
+---
+
+## 29. Étape 4, lot 2 — Surface d'attaque réduite
+
+### Périmètre et écarts relevés dans le code
+
+Le lot 1 avait protégé les routes mais laissé `/docs`, `/redoc` et `/openapi.json` publics, `allow_headers=["*"]` et aucun contrôle du `Host`. Le README annonçait d'ailleurs `/docs` comme point d'entrée. Aucun service IA ni schéma Pydantic n'est modifié dans ce lot.
+
+### Modifications réelles
+
+| Fichier | Contenu |
+| --- | --- |
+| `backend-fastapi/app/config.py` | `allowed_hosts` et `enable_docs` ajoutés au `Settings` ; listes CSV validées ; documentation forcément désactivée en production même si `SMARTSITE_ENABLE_DOCS=true`. |
+| `backend-fastapi/app/main.py` | `docs_url`/`redoc_url`/`openapi_url` conditionnels ; `TrustedHostMiddleware` ajouté après CORS pour filtrer le `Host` en premier ; en-têtes CORS réduits à `Authorization` et `Content-Type`. |
+| `backend-fastapi/.env.example`, `backend-fastapi/README.md` | Nouvelles variables documentées, `/docs` présenté comme opt-in développement, 68 tests annoncés. |
+| `backend-fastapi/tests/test_security.py` | Six cas : docs 404 par défaut, opt-in développement, hôte inconnu 400, preflight CORS strict (en-têtes requis, refus d'un en-tête arbitraire et d'une origine inconnue), docs interdits en production, hôtes configurables. |
+
+### Décisions documentées
+
+1. **Fail-closed documentaire** : sans `SMARTSITE_ENABLE_DOCS=true`, les trois routes de documentation n'existent pas (404), y compris en local.
+2. **Production plus stricte** : même avec l'option activée, la documentation reste désactivée en production ; `CORS_ORIGINS=*` y est déjà refusé depuis le lot 1.
+3. **Hôtes explicites** : `SMARTSITE_ALLOWED_HOSTS` remplace la liste par défaut (`localhost`, `127.0.0.1`, `testserver` pour les tests) ; un `Host` inconnu donne 400 via Starlette.
+4. **CORS minimal** : seules les origines configurées et les en-têtes `Authorization`/`Content-Type` sont acceptés ; les en-têtes safelistés par le navigateur restent gérés par Starlette, mais aucun `*` n'est annoncé.
+5. **Aucune régression IA** : les 9 routes protégées par JWT, `/health` public et les simulations étiquetées restent inchangés.
+
+### Validation réelle
+
+| Commande | Résultat |
+| --- | --- |
+| `cd backend-fastapi && python -m pytest -q` | **68 passed** (62 avant le lot + 6 nouveaux), 1 warning `pytest-asyncio` non bloquant, 0,69 s. |
+| `git diff --check` | Aucune erreur. |
+
+### Reste ouvert
+
+Le rate limit, les bornes Pydantic sur les listes `projects`/`materials`/`content`, la limite de taille des documents RAG, l'enveloppe d'erreurs commune, l'introspection de session NestJS, #F7, #F4, #B15 et l'IA simulée (étape 5) demeurent ouverts.

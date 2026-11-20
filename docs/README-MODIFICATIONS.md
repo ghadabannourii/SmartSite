@@ -246,11 +246,24 @@ Validation : typecheck OK · `api-business` **50/50** · **14 fichiers / 139 tes
 | `backend-fastapi/app/main.py` | `create_app(settings_override=None)` ; `/health` public, 9 routes IA protégées par la dépendance d'auth. |
 | `backend-fastapi/tests/conftest.py`, `backend-fastapi/tests/test_security.py` | **Nouveaux** : client isolé, signeur indépendant, 33 tests de sécurité (9 routes × 2, 9 jetons invalides, config, health, audience liste). |
 | `backend-fastapi/tests/test_api.py` | 4 tests HTTP existants passés aux fixtures avec `Authorization: Bearer`. |
-| `backend-fastapi/.gitignore`, `backend-fastapi/.env.example`, `backend-fastapi/README.md` | `.env` ignoré, modèle de configuration sans secret réel, documentation de l'auth et des 62 tests. |
+| `backend-fastapi/.gitignore`, `backend-fastapi/.env.example`, `backend-fastapi/README.md` | `.env` ignoré, modèle de configuration sans secret réel, documentation de l'auth et des 62 tests (68 après le lot 2). |
 
 Les 9 routes IA ne sont plus anonymement accessibles ; `/health` reste public pour les sondes. Aucun secret n'est journalisé ni ajouté au frontend, aucun service de simulation ni schéma Pydantic n'a changé. La révocation de session (`sid`) reste non vérifiée faute d'accès MongoDB depuis FastAPI.
 
 Validation : `python -m pytest -q` **62 passed** (29 + 33), 1 warning `pytest-asyncio` non bloquant, 0,55 s · même résultat avec le secret du workflow CI · `git diff --check` propre.
+
+### 2.17 Étape 4, lot 2 — surface d'attaque FastAPI réduite (4 fichiers modifiés)
+
+| Fichier | Rôle réel |
+| --- | --- |
+| `backend-fastapi/app/config.py` | `allowed_hosts` et `enable_docs`, parsing CSV, documentation désactivée même en production si l'option est posée. |
+| `backend-fastapi/app/main.py` | `/docs`, `/redoc`, `/openapi.json` conditionnels ; `TrustedHostMiddleware` ; CORS limité à `Authorization`/`Content-Type`. |
+| `backend-fastapi/.env.example`, `backend-fastapi/README.md` | Nouvelles variables documentées, démarrage et tests mis à jour (68 cas). |
+| `backend-fastapi/tests/test_security.py` | Six cas ajoutés : docs 404 par défaut, opt-in dev, hôte inconnu 400, preflight CORS strict, docs interdits en prod, hôtes configurables. |
+
+Aucun service IA ni schéma Pydantic modifié : les 9 routes restent JWT-protégées et `/health` public. Aucun secret ni nouveau `VITE_*`.
+
+Validation : `python -m pytest -q` **68 passed** (62 + 6), 1 warning `pytest-asyncio` non bloquant, 0,69 s · `git diff --check` propre.
 
 ---
 

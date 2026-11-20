@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
 from app.config import Settings, settings as default_settings
 from app.routers import health, predictions, rag, vision
@@ -17,10 +18,14 @@ from app.security import require_access_token
 
 def create_app(settings_override: Settings | None = None) -> FastAPI:
     resolved = settings_override or default_settings
+    docs_url = "/docs" if resolved.enable_docs else None
     application = FastAPI(
         title="SmartSite AI — FastAPI AI service",
         description="Service IA de démonstration : règles explicables, RAG lexical et vision simulée.",
         version=resolved.version,
+        docs_url=docs_url,
+        redoc_url="/redoc" if resolved.enable_docs else None,
+        openapi_url="/openapi.json" if resolved.enable_docs else None,
     )
     application.state.settings = resolved
     application.add_middleware(
@@ -28,7 +33,12 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         allow_origins=list(resolved.cors_origins),
         allow_credentials=False,
         allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
-        allow_headers=["*"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
+    # Added last so the host check runs before CORS handling.
+    application.add_middleware(
+        TrustedHostMiddleware,
+        allowed_hosts=list(resolved.allowed_hosts),
     )
 
     application.include_router(health.router, prefix=resolved.api_prefix)

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 from uuid import uuid4
 
@@ -10,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Settings, get_settings
+from app.main import create_app
 
 PROJECT = {
     "id": "p1",
@@ -187,3 +189,72 @@ def test_malformed_upload_limit_fails(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SMARTSITE_MAX_UPLOAD_BYTES", "many")
     with pytest.raises(ValueError, match="SMARTSITE_MAX_UPLOAD_BYTES"):
         get_settings()
+
+
+def test_docs_and_openapi_are_disabled_by_default(client: TestClient) -> None:
+    for path in ("/docs", "/redoc", "/openapi.json"):
+        assert client.get(path).status_code == 404, path
+
+
+def test_docs_can_be_enabled_explicitly_in_development(settings: Settings) -> None:
+    docs_client = TestClient(create_app(settings_override=replace(settings, enable_docs=True)))
+    assert docs_client.get("/docs").status_code == 200
+    assert docs_client.get("/openapi.json").status_code == 200
+
+
+def test_unknown_host_is_rejected(client: TestClient, settings: Settings) -> None:
+    hostile = TestClient(create_app(settings_override=settings), base_url="http://evil.example")
+    response = hostile.get("/api/v1/health")
+    assert response.status_code == 400
+
+
+def test_cors_preflight_allows_only_required_headers(client: TestClient) -> None:
+    response = client.options(
+        "/api/v1/rag/stats",
+        headers={
+            "Origin": "http://localhost:5173",
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": "authorization,content-type",
+        },
+    )
+    assert response.status_code == 200, response.text
+    allowed = {
+        value.strip().lower()
+        for value in response.headers["access-control-allow-headers"].split(",")
+    }
+    assert {"authorization", "content-type"} <= allowed
+    assert "*" not in allowed
+
+    custom = client.options(
+        "/api/v1/rag/stats",
+        headers={
+            "Origin": "http://localhost:5173",
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": "x-debug",
+        },
+    )
+    assert custom.status_code == 400
+
+    unknown = client.options(
+        "/api/v1/rag/stats",
+        headers={
+            "Origin": "https://evil.example",
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": "authorization",
+        },
+    )
+    assert unknown.status_code == 400
+
+
+def test_production_never_enables_docs(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings
+) -> None:
+    monkeypatch.setenv("SMARTSITE_ENVIRONMENT", "production")
+    monkeypatch.setenv("JWT_ACCESS_SECRET", settings.jwt_access_secret)
+    monkeypatch.setenv("SMARTSITE_ENABLE_DOCS", "true")
+    assert get_settings().enable_docs is False
+
+
+def test_allowed_hosts_are_configurable(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SMARTSITE_ALLOWED_HOSTS", "ai.smartsite.tn, 10.0.0.5")
+    assert get_settings().allowed_hosts == ("ai.smartsite.tn", "10.0.0.5")

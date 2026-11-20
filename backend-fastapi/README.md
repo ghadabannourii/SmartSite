@@ -22,12 +22,16 @@ Toutes les routes IA exigent `Authorization: Bearer <access token NestJS>`. `/ap
 reste public pour les sondes. En développement, si `JWT_ACCESS_SECRET` est absent, un secret
 éphémère est généré : le service reste fermé mais les jetons NestJS ne sont pas acceptés.
 En production (`SMARTSITE_ENVIRONMENT=production`), l'absence de secret, un secret trop court
-ou `SMARTSITE_CORS_ORIGINS=*` font échouer le démarrage.
+ou `SMARTSITE_CORS_ORIGINS=*` font échouer le démarrage. `TrustedHostMiddleware` rejette les
+`Host` inconnus (400). Le CORS n'autorise que les origines configurées et les en-têtes
+`Authorization`/`Content-Type`.
 
-Documentation interactive : `http://localhost:8001/docs` (encore publique ; désactivation
-prévue au lot 2). Variables : `JWT_ACCESS_SECRET`, `JWT_ISSUER`, `JWT_AUDIENCE`,
-`SMARTSITE_ENVIRONMENT`, `SMARTSITE_CORS_ORIGINS` (CSV), `SMARTSITE_MAX_UPLOAD_BYTES`,
-`SMARTSITE_RAG_CHUNK_SIZE`, `SMARTSITE_RAG_CHUNK_OVERLAP`. Voir `.env.example`.
+Documentation interactive : désactivée par défaut (`/docs`, `/redoc` et `/openapi.json`
+renvoient 404). Poser `SMARTSITE_ENABLE_DOCS=true` pour l'activer en développement ; elle
+reste désactivée en production. Variables : `JWT_ACCESS_SECRET`, `JWT_ISSUER`, `JWT_AUDIENCE`,
+`SMARTSITE_ENVIRONMENT`, `SMARTSITE_CORS_ORIGINS` (CSV), `SMARTSITE_ALLOWED_HOSTS` (CSV),
+`SMARTSITE_ENABLE_DOCS`, `SMARTSITE_MAX_UPLOAD_BYTES`, `SMARTSITE_RAG_CHUNK_SIZE`,
+`SMARTSITE_RAG_CHUNK_OVERLAP`. Voir `.env.example`.
 
 ## Endpoints
 
@@ -48,8 +52,8 @@ cd backend-fastapi
 python -m pytest -q
 ```
 
-62 tests are executed locally: 25 service unit tests (`tests/test_services.py`), 4 HTTP
-tests (`tests/test_api.py`) and 33 security tests (`tests/test_security.py`, with helpers in
+68 tests are executed locally: 25 service unit tests (`tests/test_services.py`), 4 HTTP
+tests (`tests/test_api.py`) and 39 security tests (`tests/test_security.py`, with helpers in
 `tests/conftest.py`). The same command runs in `.github/workflows/ci.yml` via the
 `fastapi-tests` job (Python 3.11 ; `JWT_ACCESS_SECRET` is already provided workflow-wide).
 

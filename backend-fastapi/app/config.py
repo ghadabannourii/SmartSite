@@ -31,6 +31,8 @@ class Settings:
         "http://localhost:5173",
         "http://127.0.0.1:5173",
     )
+    allowed_hosts: tuple[str, ...] = ("localhost", "127.0.0.1", "testserver")
+    enable_docs: bool = False
     max_upload_bytes: int = 5 * 1024 * 1024
     rag_chunk_size: int = 420
     rag_chunk_overlap: int = 60
@@ -56,6 +58,13 @@ def get_settings() -> Settings:
     if production and "*" in origins:
         raise ValueError("SMARTSITE_CORS_ORIGINS ne peut pas être '*' en production.")
 
+    hosts_raw = os.getenv("SMARTSITE_ALLOWED_HOSTS", "").strip()
+    hosts = tuple(h.strip() for h in hosts_raw.split(",") if h.strip()) or defaults.allowed_hosts
+    enable_docs = os.getenv("SMARTSITE_ENABLE_DOCS", "").strip().lower() in {"1", "true", "yes"}
+    if production:
+        # The schema and the interactive UI are never exposed in production.
+        enable_docs = False
+
     secret = os.getenv("JWT_ACCESS_SECRET", "").strip()
     ephemeral = False
     if not secret:
@@ -68,6 +77,8 @@ def get_settings() -> Settings:
 
     return Settings(
         cors_origins=origins,
+        allowed_hosts=hosts,
+        enable_docs=enable_docs,
         max_upload_bytes=_positive_int("SMARTSITE_MAX_UPLOAD_BYTES", defaults.max_upload_bytes),
         rag_chunk_size=_positive_int("SMARTSITE_RAG_CHUNK_SIZE", defaults.rag_chunk_size),
         rag_chunk_overlap=_positive_int(
