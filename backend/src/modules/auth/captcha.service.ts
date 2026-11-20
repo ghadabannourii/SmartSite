@@ -2,6 +2,13 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { BusinessException, ERROR_CODES } from '../../common/exceptions/business.exception.js';
 
+/** Actions that the frontend must use when minting a reCAPTCHA v3 token. */
+export const CAPTCHA_ACTIONS = {
+  register: 'register',
+  login: 'login',
+  forgotPassword: 'forgot_password',
+} as const;
+
 interface RecaptchaResponse {
   success: boolean;
   score?: number;
@@ -26,7 +33,11 @@ export class CaptchaService {
     return this.config.get<boolean>('recaptcha.enabled') ?? false;
   }
 
-  async assertValid(token: string | undefined, remoteIp?: string): Promise<void> {
+  async assertValid(
+    token: string | undefined,
+    remoteIp?: string,
+    expectedAction?: string,
+  ): Promise<void> {
     if (!this.enabled) return;
 
     if (!token || token.trim().length === 0) {
@@ -75,6 +86,14 @@ export class CaptchaService {
 
     const expectedHostname = this.config.get<string | undefined>('recaptcha.expectedHostname');
     if (expectedHostname && payload.hostname && payload.hostname !== expectedHostname) {
+      throw this.failure('La vérification CAPTCHA a échoué.');
+    }
+
+    // Bind a v3 token to the endpoint that requested it, so a token minted for
+    // another form cannot be replayed here. v2 checkbox tokens carry neither
+    // `score` nor `action`; they keep working unchanged.
+    const isV3 = typeof payload.score === 'number' || typeof payload.action === 'string';
+    if (expectedAction && isV3 && payload.action !== expectedAction) {
       throw this.failure('La vérification CAPTCHA a échoué.');
     }
   }

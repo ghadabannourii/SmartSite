@@ -183,6 +183,15 @@ export class TokenService {
       );
     }
 
+    // Validate the account BEFORE rotating: a disabled or deleted user must
+    // never be left with a freshly issued refresh token. Revoking the whole
+    // family is stronger than the old post-hoc single-session revoke.
+    const user = await this.findRotatingUser(current.userId);
+    if (!user || user.status !== 'active' || user.deletedAt) {
+      await this.revokeFamily(current.familyId, 'user_inactive');
+      throw new BusinessException(ERROR_CODES.TOKEN_INVALID, 'Session invalide.', 401);
+    }
+
     const claimed = await this.refreshModel.findOneAndUpdate(
       { _id: current._id, revokedAt: null },
       { $set: { revokedAt: new Date(), revokedReason: 'rotated' } },
@@ -209,11 +218,10 @@ export class TokenService {
       { $set: { replacedByJti: jti } },
     );
 
-    const user = await this.findUserRole(current.userId);
     return {
       accessToken: await this.signAccessToken(
         current.userId.toString(),
-        user,
+        user.role,
         current.sessionId,
       ),
       refreshToken: raw,
@@ -222,17 +230,23 @@ export class TokenService {
       userId: current.userId.toString(),
       accessExpiresIn: this.accessExpiresIn,
       refreshExpiresIn: this.refreshExpiresIn,
-      role: user,
+      role: user.role,
     };
   }
 
-  private async findUserRole(userId: Types.ObjectId): Promise<UserRole> {
-    // The role is re-read by JwtStrategy; this value is only used to sign a
-    // token that is immediately validated against the database.
+  /** Live account state used to refuse rotation for inactive users. */
+  private async findRotatingUser(
+    userId: Types.ObjectId,
+  ): Promise<{ role: UserRole; status?: string; deletedAt?: Date } | null> {
     const doc = await this.refreshModel.db
       .collection('users')
-      .findOne({ _id: userId }, { projection: { role: 1 } });
-    return (doc?.role as UserRole) ?? 'CLIENT';
+      .findOne({ _id: userId }, { projection: { role: 1, status: 1, deletedAt: 1 } });
+    if (!doc) return null;
+    return {
+      role: (doc.role as UserRole) ?? 'CLIENT',
+      status: doc.status as string | undefined,
+      deletedAt: (doc.deletedAt as Date | undefined) ?? undefined,
+    };
   }
 
   async isSessionActive(userId: string, sessionId: string): Promise<boolean> {

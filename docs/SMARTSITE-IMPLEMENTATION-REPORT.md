@@ -398,3 +398,41 @@ Risque assumé : les champs inconnus sont désormais rejetés par le `Validation
 qui transmettait `status` dans le corps d'une action à statut fixe obtient désormais un 400.
 
 Reste : #B1-#B5 (auth), #B9 (commentaires tâches), revue #B6 des autres modules, #B15, E2E.
+
+---
+
+## 14. Étape 1, lot 4 — Corrections d'authentification (#B1-#B5)
+
+### Modifications réelles
+
+| Fichier | Correctif |
+| --- | --- |
+| `auth.service.ts` | **#B1** : `registrationResponse(email)` unique pour les 3 issues (créé / doublon / conflit) — même message, même forme, email masqué issu de la valeur soumise (l'E2E existant l'attend). **#B3** : le ticket reset est revendiqué après la validation du mot de passe et avant l'écriture, avec `expiresAt` dans le filtre atomique. **#B5** : passe l'action CAPTCHA attendue à `assertValid`. |
+| `otp.service.ts` | **#B2** : `attempts: { $lt: maxAttempts }` dans le `$inc` atomique de `verify()` ; échec → 400 « déjà utilisé » ou 429 « trop de tentatives » selon l'état relu. `resend()` applique la même logique à `resends < max` et à la fenêtre `lastSentAt <= cutoff`. |
+| `token.service.ts` | **#B4** : lecture de `role`/`status`/`deletedAt` avant la rotation. Compte inactif ou supprimé → révocation de toute la famille avec motif `user_inactive`, 401, **aucun** nouveau jeton persisté et aucun JWT signé. Suppression du repli `?? 'CLIENT'` sur le rôle. |
+| `captcha.service.ts` | **#B5** : `CAPTCHA_ACTIONS` exporté (`register`, `login`, `forgot_password`) ; `assertValid(token, ip, expectedAction)` vérifie l'action des jetons v3. Les jetons v2 (sans `score` ni `action`) restent acceptés pour ne pas casser la compatibilité. |
+| `auth-security-regression.spec.ts` | **Nouveau** — 16 tests : non-énumération (3 cas), action CAPTCHA (4 cas), ticket reset (4 cas), courses OTP (3 cas), rotation inactive/deleted/active (3 cas). |
+
+### Contraintes vérifiées
+
+- Aucune route, aucun DTO de requête, aucune permission, aucun rôle ni aucune simulation modifié : 15 endpoints auth, 189 endpoints, 7 rôles / 54 permissions conservés.
+- Le format de réponse `POST /auth/register` reste compatible avec l'E2E non commité (`registered: true`, `email` masqué) ; le message est désormais le même dans tous les cas.
+- `TokenService.rotate()` révoque toute la famille pour un compte inactif (plus fort que l'ancienne révocation d'une seule session) ; c'est un renforcement volontaire documenté.
+- Aucun secret, log ou configuration ajouté.
+
+### Validation réelle
+
+| Commande | Résultat |
+| --- | --- |
+| `npx vitest run src/modules/auth/auth-security-regression.spec.ts` | **1 fichier / 16 tests passés**. |
+| `npm test` | **8 fichiers / 81 tests passés** (65 avant le lot). |
+| `npm run test:cov` | 8 fichiers / 81 tests passés ; couverture **31,64 % statements (469/1482)**, **18,93 % branches (202/1067)**, **25,17 % functions (74/294)**, **34,18 % lines (454/1328)**. |
+| `npm run lint` | **0 erreur** ; warnings uniquement, tous préexistants (dont `Types`, `durationToMs`, `PublicUser` dans `auth.service.ts`). |
+| `npm run build` | **`nest build` OK**. |
+| `git diff --check` | **Aucune erreur**. |
+
+La baisse de couverture agrégée est encore un artefact de dénominateur (763 → 1482 statements) : le nouveau spec importe quatre services auth et leurs dépendances. Aucun test existant n'a été supprimé ou affaibli.
+
+### Reste ouvert
+
+#B9 (commentaires de tâches en `tasks.read`), revue #B6 sur les autres modules, #B15 (limites fichiers), E2E non commités. En Étape 2, le frontend devra générer ses jetons reCAPTCHA v3 avec les actions exactes `register`, `login`, `forgot_password` ; aucun générateur n'existe aujourd'hui, donc rien n'est cassé immédiatement.

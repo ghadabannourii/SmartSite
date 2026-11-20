@@ -408,3 +408,16 @@ Détails dans la section 12 du rapport d'implémentation.
 
 Validation : **7 fichiers / 65 tests passés**, lint 0 erreur, build OK. Détails dans la section 13 du
 rapport d'implémentation.
+
+### Lot 4 — #B1-#B5 corrections d'authentification
+
+| Fichier | Nature | Contenu |
+| --- | --- | --- |
+| `backend/src/modules/auth/auth.service.ts` | Modifié | Réponse d'inscription identique dans tous les cas (#B1) ; ticket reset consommé après validation (#B3) ; action CAPTCHA transmise (#B5). |
+| `backend/src/modules/auth/otp.service.ts` | Modifié | Limites de tentatives et de renvois enforcées dans les filtres atomiques (#B2). |
+| `backend/src/modules/auth/token.service.ts` | Modifié | Compte validé avant rotation ; famille révoquée si inactif, aucun jeton émis (#B4). |
+| `backend/src/modules/auth/captcha.service.ts` | Modifié | `CAPTCHA_ACTIONS` exporté ; action v3 vérifiée, jetons v2 conservés (#B5). |
+| `backend/src/modules/auth/auth-security-regression.spec.ts` | Nouveau | 16 tests de non-régression des 5 correctifs. |
+
+Validation : **8 fichiers / 81 tests passés**, lint 0 erreur (warnings préexistants), build OK.
+Détails dans la section 14 du rapport d'implémentation et la section 9 de l'audit d'état courant.

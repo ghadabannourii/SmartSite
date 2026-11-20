@@ -130,13 +130,29 @@ export class OtpService {
       );
     }
 
+    // The attempt limit is part of the atomic filter: two concurrent requests
+    // can no longer both increment past `maxAttempts`.
     const counted = await this.otpModel.findOneAndUpdate(
-      { _id: challenge._id, consumedAt: { $exists: false } },
+      {
+        _id: challenge._id,
+        consumedAt: { $exists: false },
+        attempts: { $lt: challenge.maxAttempts },
+      },
       { $inc: { attempts: 1 } },
       { new: true },
     );
     if (!counted) {
-      throw new BusinessException(ERROR_CODES.OTP_INVALID, 'Code de vérification invalide.', 400);
+      // Distinguish an exhausted counter from a concurrent consumption so the
+      // caller gets an actionable error without weakening either guard.
+      const latest = await this.findById(challengeId);
+      if (latest?.consumedAt) {
+        throw new BusinessException(ERROR_CODES.OTP_INVALID, 'Ce code a déjà été utilisé.', 400);
+      }
+      throw new BusinessException(
+        ERROR_CODES.OTP_TOO_MANY_ATTEMPTS,
+        'Trop de tentatives. Demandez un nouveau code.',
+        429,
+      );
     }
 
     if (!verifyOtpHash(code, counted.codeHash, this.secret)) {
@@ -195,9 +211,17 @@ export class OtpService {
       );
     }
 
+    // Same race class as `verify()`: both the cooldown and the resend cap are
+    // enforced atomically, not only from the stale document read above.
+    const cutoff = new Date(Date.now() - this.resendCooldown * 1000);
     const code = generateNumericCode(this.length);
     const updated = await this.otpModel.findOneAndUpdate(
-      { _id: challenge._id, consumedAt: { $exists: false } },
+      {
+        _id: challenge._id,
+        consumedAt: { $exists: false },
+        resends: { $lt: this.maxResendsLimit },
+        lastSentAt: { $lte: cutoff },
+      },
       {
         $set: {
           codeHash: hashOtp(code, this.secret),
@@ -212,7 +236,24 @@ export class OtpService {
       { new: true },
     );
     if (!updated) {
-      throw new BusinessException(ERROR_CODES.OTP_INVALID, 'Demande de code invalide.', 400);
+      const latest = await this.findById(challengeId);
+      if (!latest || latest.consumedAt) {
+        throw new BusinessException(ERROR_CODES.OTP_INVALID, 'Demande de code invalide.', 400);
+      }
+      if (latest.resends >= this.maxResendsLimit) {
+        throw new BusinessException(
+          ERROR_CODES.OTP_TOO_MANY_ATTEMPTS,
+          'Nombre maximal de renvois atteint. Recommencez la procédure.',
+          429,
+        );
+      }
+      const retryMs = latest.lastSentAt.getTime() + this.resendCooldown * 1000 - Date.now();
+      throw new BusinessException(
+        ERROR_CODES.RATE_LIMITED,
+        `Veuillez patienter ${Math.max(1, Math.ceil(retryMs / 1000))} seconde(s) avant de demander un nouveau code.`,
+        429,
+        { retryAfterSeconds: Math.max(1, Math.ceil(retryMs / 1000)) },
+      );
     }
     return { challenge: updated, code };
   }

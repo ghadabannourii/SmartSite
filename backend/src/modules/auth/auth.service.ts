@@ -14,7 +14,7 @@ import { UsersService, type PublicUser } from '../users/users.service.js';
 import { PermissionsService } from '../permissions/permissions.service.js';
 import { MailService } from '../mail/mail.service.js';
 import { AuditService } from '../audit/audit.service.js';
-import { CaptchaService } from './captcha.service.js';
+import { CAPTCHA_ACTIONS, CaptchaService } from './captcha.service.js';
 import { LoginThrottleService } from './login-throttle.service.js';
 import { OtpService } from './otp.service.js';
 import { TokenService } from './token.service.js';
@@ -58,14 +58,15 @@ export class AuthService {
   ) {}
 
   async register(dto: RegisterDto, ctx: RequestContext) {
-    await this.captcha.assertValid(dto.captchaToken, ctx.ip);
+    await this.captcha.assertValid(dto.captchaToken, ctx.ip, CAPTCHA_ACTIONS.register);
     const email = normalizeEmail(dto.email);
 
     const existing = await this.users.findByEmail(email);
     if (existing) {
-      // Constant-time decoy work + generic response: no account enumeration.
+      // Constant-time decoy work + strictly identical response: no account
+      // enumeration, including through the response shape or the message.
       await this.passwords.verifyDummy(dto.password);
-      return { registered: true, message: 'Si les informations sont valides, un email a été envoyé.' };
+      return this.registrationResponse(email);
     }
 
     let user;
@@ -79,7 +80,7 @@ export class AuthService {
       });
     } catch (error) {
       if (error instanceof BusinessException && error.code === ERROR_CODES.CONFLICT) {
-        return { registered: true, message: 'Si les informations sont valides, un email a été envoyé.' };
+        return this.registrationResponse(email);
       }
       throw error;
     }
@@ -101,15 +102,11 @@ export class AuthService {
       { id: user.id, email },
     );
 
-    return {
-      registered: true,
-      message: 'Compte créé. Vérifiez votre adresse email pour vous connecter.',
-      email: maskEmail(email),
-    };
+    return this.registrationResponse(email);
   }
 
   async login(dto: LoginDto, ctx: RequestContext) {
-    await this.captcha.assertValid(dto.captchaToken, ctx.ip);
+    await this.captcha.assertValid(dto.captchaToken, ctx.ip, CAPTCHA_ACTIONS.login);
     await this.throttle.assertIpNotLocked(ctx.ip);
 
     const identifier = normalizeEmail(dto.email);
@@ -331,7 +328,7 @@ export class AuthService {
   }
 
   async forgotPassword(dto: ForgotPasswordDto, ctx: RequestContext) {
-    await this.captcha.assertValid(dto.captchaToken, ctx.ip);
+    await this.captcha.assertValid(dto.captchaToken, ctx.ip, CAPTCHA_ACTIONS.forgotPassword);
     const email = normalizeEmail(dto.email);
     const user = await this.users.findByEmail(email);
 
@@ -394,19 +391,6 @@ export class AuthService {
       );
     }
 
-    const claimed = await this.resetModel.findOneAndUpdate(
-      { _id: record._id, usedAt: null },
-      { $set: { usedAt: new Date() } },
-      { new: false },
-    );
-    if (!claimed) {
-      throw new BusinessException(
-        ERROR_CODES.TOKEN_INVALID,
-        'Lien de réinitialisation déjà utilisé.',
-        400,
-      );
-    }
-
     const user = await this.users.findById(record.userId.toString(), true);
     if (!user || user.status !== 'active') throw this.invalidCredentials();
 
@@ -416,6 +400,22 @@ export class AuthService {
     }
     if (await this.passwords.verify(user.passwordHash, dto.password)) {
       throw BusinessException.business('Le nouveau mot de passe doit être différent du mot de passe actuel.');
+    }
+
+    // Consume only after every validation passed: an invalid password must not
+    // burn a still-usable ticket. The atomic claim still blocks two concurrent
+    // resets from both changing the password.
+    const claimed = await this.resetModel.findOneAndUpdate(
+      { _id: record._id, usedAt: null, expiresAt: { $gt: new Date() } },
+      { $set: { usedAt: new Date() } },
+      { new: false },
+    );
+    if (!claimed) {
+      throw new BusinessException(
+        ERROR_CODES.TOKEN_INVALID,
+        'Lien de réinitialisation déjà utilisé.',
+        400,
+      );
     }
 
     await this.users.setPassword(user.id, await this.passwords.hash(dto.password), {
@@ -515,6 +515,19 @@ export class AuthService {
       expiresIn: this.otp.expiresInSeconds(),
       resendCooldown: this.otp.resendCooldownSeconds(),
       resendsRemaining: Math.max(0, this.otp.maxResends() - resent.challenge.resends),
+    };
+  }
+
+  /**
+   * One response shape for every registration outcome (created, duplicate,
+   * race). The masked address is derived from the submitted email, which the
+   * caller already knows, so it leaks nothing about account existence.
+   */
+  private registrationResponse(email: string) {
+    return {
+      registered: true,
+      message: 'Si les informations sont valides, un email a été envoyé.',
+      email: maskEmail(email),
     };
   }
 
