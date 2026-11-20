@@ -14,12 +14,14 @@ import hashlib
 import hmac
 import json
 import time
+from collections.abc import Callable
 from typing import Any
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.config import Settings
+from app.permissions import has_permission
 from app.session import SessionIntrospector
 
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -125,3 +127,30 @@ def require_access_token(
             "Session inactive ou révoquée.", code="auth.session_inactive"
         )
     return claims
+
+
+def require_permission(
+    code: str,
+) -> Callable[[dict[str, Any]], dict[str, Any]]:
+    """Factory for a route dependency enforcing a server-side permission.
+
+    The role comes from the signed JWT, never from a client-supplied
+    `permissions` claim. FastAPI caches `require_access_token`, so the session
+    introspection still happens exactly once per request.
+    """
+
+    def dependency(
+        claims: dict[str, Any] = Depends(require_access_token),
+    ) -> dict[str, Any]:
+        if not has_permission(claims.get("role"), code):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "code": "auth.permission_denied",
+                    "message": "Permission insuffisante pour cette ressource.",
+                    "errors": [],
+                },
+            )
+        return claims
+
+    return dependency

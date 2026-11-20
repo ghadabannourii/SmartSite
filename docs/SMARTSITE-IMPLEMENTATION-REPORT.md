@@ -1336,3 +1336,42 @@ donc accepté jusqu'à `exp` (10 min par défaut). Le frontend, lui, révoque bi
 L'introspection est désactivée hors production (comportement historique des tests) : un
 déploiement de développement avec un jeton révoqué reste permissif tant que le drapeau n'est pas
 activé. RBAC serveur, store de limitation partagé et concurrence `RagEngine` restent à traiter.
+
+---
+
+## 37. Étape 4, lot H3 — RBAC serveur FastAPI depuis les permissions NestJS
+
+### Écart constaté
+
+Toute session valide pouvait appeler les 9 routes IA, y compris un `CLIENT` ou un `SITE_MANAGER`
+sans permission IA. Le seul filtre existant était côté React : un contrôle frontend n'est pas une
+sécurité serveur. Le JWT ne contient pas de champ `permissions` : la source autoritative est
+`ROLE_PERMISSIONS` dans `backend/src/common/constants/permissions.ts` (7 rôles, 54 permissions).
+
+### Modifications réelles
+
+| Fichier | Contenu |
+| --- | --- |
+| `backend-fastapi/app/permissions.py` | **Nouveau** : miroir serveur des 7 rôles et 54 permissions, dérivé du rôle **signé** du JWT. Aucun champ `permissions` venant du client n'est accepté. |
+| `backend-fastapi/app/security.py` | `require_permission(code)` : dépendance 403 `auth.permission_denied` si le rôle du JWT n'a pas la permission. Réutilise le cache FastAPI pour ne pas rejouer l'introspection. |
+| `backend-fastapi/app/routers/{predictions,rag,vision}.py` | GET → `ai.read`, POST/DELETE → `ai.use`. Le rôle `QHSE_MANAGER` (lecture seule IA) ne peut donc pas inférer. |
+| `backend-fastapi/tests/test_permissions.py` | **Nouveau** : 75 tests (rôles complets, lecture seule, sans IA, champs `permissions`/`isAdmin` forgés, rôle manquant, priorité 401 sur 403). |
+| `backend-fastapi/tests/test_permissions_parity.py` | **Nouveau** : 2 tests de parité (7 rôles / 54 permissions, égalité exacte avec le fichier TypeScript NestJS). |
+
+### Application des permissions
+
+| Rôle | `ai.read` | `ai.use` |
+| --- | --- | --- |
+| `SUPER_ADMIN`, `DIRECTOR`, `PROJECT_MANAGER` | ✅ | ✅ |
+| `QHSE_MANAGER` | ✅ | ❌ |
+| `SITE_MANAGER`, `PROCUREMENT_MANAGER`, `CLIENT`, rôle inconnu | ❌ | ❌ |
+
+### Validation réelle
+
+`cd backend-fastapi && py -3.11 -m pytest -q` → **191 passed** (114 avant le lot + 77), 1 warning
+`StarletteDeprecationWarning` non bloquant. `git diff --check` → aucune erreur.
+
+### Reste ouvert
+
+Store de limitation partagé et concurrence `RagEngine` restent à traiter. L'IA reste simulée :
+les routes IA ne sont pas encore branchées au frontend, et aucun embedding/LLM n'est prouvé.

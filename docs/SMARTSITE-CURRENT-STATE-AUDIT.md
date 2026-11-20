@@ -13,9 +13,10 @@
 > reste différé), **Python 3.11 vérifié localement** (96 tests FastAPI), **#F1/#F2/#F4/#F5/#F6 clos**
 > (parité nav↔routes, `/unauthorized` sans boucle, wording démo, palette isolée pour CLIENT — rapport
 > section 33), **#F7 clos** (référence de reset transmise par email uniquement — rapport section 34),
-> **H1 clos** (limite brute du corps HTTP — section 35) et **H2 clos** (introspection `sid` — section 36).
-> Le reste de la production hardening FastAPI (RBAC serveur, store partagé, concurrence RAG)
-> reste à traiter tant qu'un rapport postérieur ne dit pas le contraire.
+> **H1 clos** (limite brute du corps HTTP — section 35), **H2 clos** (introspection `sid` — section 36)
+> et **H3 clos** (RBAC serveur depuis les 7 rôles / 54 permissions — section 37).
+> Le reste de la production hardening FastAPI (store partagé, concurrence RAG) reste à traiter
+> tant qu'un rapport postérieur ne dit pas le contraire.
 
 ## Légende des états
 
@@ -596,4 +597,14 @@ Règle de séquencement : une étape bloquante est documentée ; seuls les trava
 | Configuration | Activation automatique en production ; 4 variables documentées dans `.env.example`. Configuration incomplète en production → refus de démarrage. Désactivée par défaut en dev/tests pour préserver le parcours existant. |
 | Non-régression | JWT invalides, routes protégées, `/health` public et limitation de débit inchangés. Aucun secret n'est exposé au frontend. |
 | Tests | Backend **12 fichiers / 106 tests**, E2E **4 fichiers / 60 tests** (dont actif → révoqué et refus sans secret) ; FastAPI **114 passed** (dont 6 modes de défaillance fail-closed). Détails dans le rapport d'implémentation section 36. |
-| Reste ouvert | RBAC serveur, store de limitation partagé, concurrence `RagEngine`, adaptateurs métier API, IA réelle non prouvée, déploiement/staging et statut CI distant non lisible localement. |
+| Reste ouvert | Store de limitation partagé, concurrence `RagEngine`, adaptateurs métier API, IA réelle non prouvée, déploiement/staging et statut CI distant non lisible localement. |
+
+### Addendum — RBAC serveur FastAPI (lot H3)
+
+| Élément | Détail |
+| --- | --- |
+| Écart résolu | Toute session JWT valide pouvait appeler les 9 routes IA ; le seul filtre était frontend (`CLIENT` y avait accès). |
+| Correctif | Catalogue serveur `app/permissions.py` (7 rôles / 54 permissions, miroir de NestJS) et `require_permission()` dérivé du `role` **signé**. GET → `ai.read`, POST/DELETE → `ai.use`. |
+| Non-régression | `SUPER_ADMIN`/`DIRECTOR`/`PROJECT_MANAGER` conservent l'accès ; `QHSE_MANAGER` lit mais n'infère pas ; `CLIENT` et les rôles sans IA sont refusés en 403. Les champs `permissions`/`isAdmin` forgés dans un JWT valide sont ignorés. Un test de parité garantit l'égalité exacte avec `permissions.ts`. |
+| Tests | FastAPI **191 passed** (dont 77 nouveaux). Détails dans le rapport d'implémentation section 37. |
+| Reste ouvert | Store de limitation partagé, concurrence `RagEngine`, adaptateurs métier API, IA réelle non prouvée, déploiement/staging et statut CI distant non lisible localement. |

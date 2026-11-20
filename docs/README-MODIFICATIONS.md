@@ -721,3 +721,14 @@ Détails dans la section 35 du rapport.
 
 Validation backend : build OK · **12 fichiers / 106 tests** · E2E **4 fichiers / 60 tests** · lint 0 erreur.
 Validation FastAPI : **114 passed**. Détails dans la section 36 du rapport.
+
+### Étape 4, lot H3 — RBAC serveur FastAPI
+
+| Fichier | Nature | Contenu |
+| --- | --- | --- |
+| `backend-fastapi/app/permissions.py` | Nouveau | Miroir serveur des 7 rôles / 54 permissions de NestJS, dérivé du `role` signé du JWT. |
+| `backend-fastapi/app/security.py` | Modifié | `require_permission(code)` → 403 `auth.permission_denied`. |
+| `backend-fastapi/app/routers/{predictions,rag,vision}.py` | Modifiés | GET protégés par `ai.read`, POST/DELETE par `ai.use`. |
+| `backend-fastapi/tests/test_permissions.py`, `test_permissions_parity.py` | Nouveaux | 77 tests de RBAC et de parité avec `permissions.ts`. |
+
+Validation FastAPI : **191 passed**. Les champs `permissions`/`isAdmin` forgés dans un JWT valide sont ignorés ; `CLIENT` et les rôles sans IA sont refusés. Détails dans la section 37 du rapport.
