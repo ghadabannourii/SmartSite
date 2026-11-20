@@ -79,6 +79,22 @@ sur NestJS quand l'introspection est activée (automatique en production).
 Sauf `/api/v1/health`, ces routes sont comptées dans la fenêtre de débit configurée. La clé est
 dérivée du `sub` et du `sid` du jeton vérifié : deux sessions distinctes ont des quotas distincts.
 
+## Conteneur (image FastAPI)
+
+```bash
+# Depuis la racine du dépôt
+docker build -t smartsite-ai -f backend-fastapi/Dockerfile backend-fastapi
+
+# Depuis backend/ : service optionnel, profil « ai »
+docker compose --profile ai up -d --build
+```
+
+L'image utilise Python 3.11, installe les dépendances épinglées, exécute sous un utilisateur
+non-root et expose `/api/v1/health` sur le port 8001 pour le `HEALTHCHECK`. Le store de limitation
+SQLite est monté sur un volume dédié. Le service reste **optionnel** (profil `ai`) et n'est pas
+démarré par un `docker compose up` standard ; il n'est pas non plus branché au frontend. CI
+construit l'image sans la publier (`fastapi-docker`).
+
 ## Tests
 
 ```bash

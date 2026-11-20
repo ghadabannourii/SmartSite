@@ -296,7 +296,27 @@ jobs:
       - name: Run pytest
         run: python -m pytest -q
 
-  # ── 8. Deploy gate (main/backend branch only) ─────────────────────────────────
+  # ── 8. FastAPI Docker build check ──────────────────────────────────────────────
+  fastapi-docker:
+    name: FastAPI Docker build smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build FastAPI image (no push)
+        uses: docker/build-push-action@v5
+        with:
+          context: ./backend-fastapi
+          file: ./backend-fastapi/Dockerfile
+          push: false
+          tags: smartsite-ai:ci-${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # ── 9. Deploy gate (main/backend branch only) ─────────────────────────────────
   deploy-gate:
     name: Deploy readiness gate
     runs-on: ubuntu-latest
@@ -312,7 +332,11 @@ jobs:
       - security
       - docker
       - fastapi-tests
+      - fastapi-docker
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/backend'
     steps:
-      - name: All checks passed
-        run: echo "All CI checks passed. Frontend, backend and FastAPI are ready to deploy."
+      - name: Report readiness (no deployment is performed)
+        run: |
+          echo "All required CI checks passed for frontend, NestJS backend and FastAPI."
+          echo "This gate is informational only: it does NOT deploy to staging or production."
+          echo "No staging/production deployment workflow or credentials are configured yet."

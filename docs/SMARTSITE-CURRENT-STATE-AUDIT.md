@@ -660,3 +660,14 @@ Règle de séquencement : une étape bloquante est documentée ; seuls les trava
 | Documentation | README FastAPI aligné sur 206 tests, H2 (introspection) et H4 (store SQLite) livrés, et avertissement explicite : aucun modèle/provider réel prouvé. |
 | Tests | FastAPI **206 passed**. Détails dans le rapport section 42. |
 | Reste ouvert | IA simulée non branchée au frontend ; aucun embedding/LLM/vision/vector DB versionné. |
+
+### Addendum — image FastAPI et gate CI (étape 8)
+
+| Élément | Détail |
+| --- | --- |
+| Écart résolu | Aucune image FastAPI, aucun service compose, aucun smoke build CI ; le gate affichait « ready to deploy » sans déploiement configuré. |
+| Correctif | `backend-fastapi/Dockerfile` + `.dockerignore`, service `ai` optionnel (profil `ai`) dans `backend/docker-compose.yml`, job `fastapi-docker` dans la CI canonique (13 jobs), message du gate explicitement « aucun déploiement ». |
+| Non-régression | Le `docker compose up` standard ne démarre toujours que mongo + api ; aucun secret ajouté (`env_file: .env` réutilisé). |
+| Validation | `docker compose --profile ai config --quiet` OK, YAML CI valide, FastAPI **206 passed**. |
+| Limite locale | Daemon Docker arrêté : build d'image non vérifié ici, délégué au job CI. Aucun déploiement staging/prod configuré. |
+| Reste ouvert | Déploiement réel, statut CI distant (`gh` indisponible), `#F3` (actions Matériaux en toasts). |

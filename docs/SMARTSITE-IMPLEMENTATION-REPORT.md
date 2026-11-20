@@ -1570,3 +1570,48 @@ alignés. Aucun provider, modèle ou version n'a été introduit.
 
 L'IA reste **explicitement simulée** : aucun LLM, embedding, moteur de vision, base vectorielle ou
 provider versionné n'est prouvé localement, et les routes FastAPI ne sont pas branchées au frontend.
+
+---
+
+## 43. Étape 8 — image FastAPI, service compose optionnel et gate CI honnête
+
+### Écart constaté
+
+Le workflow canonical ne construisait que l'image NestJS. Le service FastAPI, pourtant testé en CI,
+n'avait ni `Dockerfile`, ni service compose, ni smoke build : il n'existait aucun chemin de
+déploiement même minimal. Par ailleurs, le « deploy gate » affichait « ready to deploy » alors
+qu'aucun déploiement n'était configuré.
+
+### Modifications réelles
+
+| Fichier | Contenu |
+| --- | --- |
+| `backend-fastapi/Dockerfile` | **Nouveau** : Python 3.11 slim, requirements épinglés, utilisateur non-root, port 8001, `HEALTHCHECK` sur `/api/v1/health` (route publique). |
+| `backend-fastapi/.dockerignore` | **Nouveau** : exclut `.env`, `.venv`, `__pycache__`, `tests/`, fichiers SQLite et caches du contexte de build. |
+| `backend/docker-compose.yml` | **Nouveau service `ai`** sous le profil `ai` (donc absent du `docker compose up` par défaut) : build depuis `../backend-fastapi`, mêmes secrets JWT que NestJS, store SQLite sur volume dédié, introspection de session vers `http://api:3000/...`, healthcheck, dépendance à `api`. |
+| `.github/workflows/ci.yml` | **Nouveau job `fastapi-docker`** (build sans push, cache GHA) ajouté aux dépendances du gate : 13 jobs au total. Le gate annonce désormais explicitement qu'**aucun déploiement** n'est effectué. |
+| `backend-fastapi/README.md` | Commandes de build et de démarrage compose documentées. |
+
+Aucun secret n'est ajouté : le service compose réutilise `backend/.env` via `env_file`, comme le
+service `api` existant. En production, l'absence de jeton d'introspection fait échouer le
+démarrage (comportement fail-closed déjà livré en H2).
+
+### Validation réelle
+
+| Commande | Résultat |
+| --- | --- |
+| `docker compose --profile ai config --quiet` (depuis `backend/`) | OK — configuration valide. |
+| Parse YAML du workflow CI (PyYAML) | OK — 13 jobs dont `fastapi-docker`. |
+| `cd backend-fastapi && py -3.11 -m pytest -q` | **206 passed** (aucun code applicatif modifié dans ce lot). |
+| `git diff --check` | Aucune erreur. |
+
+**Limite locale** : le CLI Docker est installé mais le **daemon n'est pas démarré** sur cette
+machine (`failed to connect to ... dockerDesktopLinuxEngine`). Le build de l'image n'a donc **pas
+pu être exécuté localement** ; seul le job CI `fastapi-docker` le validera. Aucun déploiement
+staging/production n'est configuré ni exécuté.
+
+### Reste ouvert
+
+Déploiement réel (staging/production) non configuré ; statut CI distant non lisible localement
+(`gh` indisponible). `#F3` (actions Éditer/QR de `MaterialsEnhanced` réduites à des toasts)
+reste ouvert.

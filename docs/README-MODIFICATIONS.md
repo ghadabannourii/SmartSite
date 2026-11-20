@@ -781,3 +781,14 @@ Validation frontend : **16 fichiers / 154 tests**, typecheck OK, lint 0 erreur, 
 | `backend-fastapi/README.md` | Mis à jour | 206 tests, H2/H4 livrés, variables complètes, avertissement « pas d'IA réelle prouvée ». |
 
 Validation FastAPI : **206 passed**. Détails dans la section 42 du rapport.
+
+### Étape 8 — image FastAPI et CI/CD
+
+| Fichier | Nature | Contenu |
+| --- | --- | --- |
+| `backend-fastapi/Dockerfile`, `.dockerignore` | Nouveaux | Image Python 3.11 non-root, healthcheck public, contexte de build nettoyé. |
+| `backend/docker-compose.yml` | Modifié | Service `ai` optionnel (profil `ai`), store SQLite sur volume, introspection vers NestJS. |
+| `.github/workflows/ci.yml` | Modifié | Job `fastapi-docker` (build sans push) ; gate 13 jobs, message « aucun déploiement » explicite. |
+| `backend-fastapi/README.md` | Mis à jour | Commandes Docker/compose. |
+
+Validation : `docker compose --profile ai config --quiet` OK, YAML CI valide (13 jobs), FastAPI **206 passed**. Build d'image **non vérifié localement** (daemon Docker arrêté) : le job CI `fastapi-docker` le couvre. Détails dans la section 43 du rapport.

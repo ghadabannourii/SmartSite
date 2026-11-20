@@ -50,6 +50,52 @@ services:
     networks:
       - smartsite
 
+  # ── Optional FastAPI AI service ──────────────────────────────────────
+  # Opt-in: start with `docker compose --profile ai up`. It stays out of the
+  # default stack because it is a simulated, not-yet-wired AI service.
+  # Production must also set SMARTSITE_ENVIRONMENT=production and the internal
+  # introspection token (INTERNAL_SERVICE_TOKEN) in backend/.env; the service
+  # fails closed when those are missing.
+  ai:
+    profiles: ["ai"]
+    build:
+      context: ../backend-fastapi
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      JWT_ISSUER: ${JWT_ISSUER:-smartsite-ai}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-smartsite-web}
+      SMARTSITE_ENVIRONMENT: ${SMARTSITE_ENVIRONMENT:-development}
+      SMARTSITE_ALLOWED_HOSTS: ${SMARTSITE_ALLOWED_HOSTS:-localhost,127.0.0.1,ai}
+      SMARTSITE_CORS_ORIGINS: ${SMARTSITE_CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      SMARTSITE_RATE_LIMIT_STORE: sqlite
+      SMARTSITE_RATE_LIMIT_SQLITE_PATH: /app/var/rate-limit.sqlite3
+      SMARTSITE_SESSION_INTROSPECTION_URL: ${SMARTSITE_SESSION_INTROSPECTION_URL:-http://api:3000/api/v1/auth/internal/session}
+      SMARTSITE_SESSION_INTROSPECTION_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
+    ports:
+      - "8001:8001"
+    volumes:
+      - ai-rate-limit:/app/var
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8001/api/v1/health', timeout=4).status == 200 else 1)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    networks:
+      - smartsite
+
   # ── Development helpers (not started by default) ───────────────────
   # mongo-express:
   #   image: mongo-express:1
@@ -69,6 +115,7 @@ volumes:
   mongo-data:
   uploads:
   mailoutbox:
+  ai-rate-limit:
 
 networks:
   smartsite:
