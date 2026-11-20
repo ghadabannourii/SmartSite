@@ -1,12 +1,28 @@
 """Configuration centralisée du service FastAPI.
 
 Aucun secret n'est lu depuis le navigateur : ce service est côté serveur et
-sera protégé par le JWT NestJS lors de l'intégration future.
+valide le JWT émis par NestJS. Les deux services partagent donc
+`JWT_ACCESS_SECRET`, `JWT_ISSUER` et `JWT_AUDIENCE`.
 """
 from __future__ import annotations
 
 import os
+import secrets
 from dataclasses import dataclass
+
+
+def _positive_int(name: str, default: int, *, minimum: int = 1) -> int:
+    """Parse an integer env var without crashing the import on a typo."""
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError(f"{name} doit être un entier valide.") from exc
+    if value < minimum:
+        raise ValueError(f"{name} doit être supérieur ou égal à {minimum}.")
+    return value
 
 
 @dataclass(frozen=True)
@@ -21,16 +37,47 @@ class Settings:
     api_prefix: str = "/api/v1"
     version: str = "0.1.0"
     mode: str = "simulation-locale"
+    environment: str = "development"
+    jwt_access_secret: str = ""
+    jwt_issuer: str = "smartsite-ai"
+    jwt_audience: str = "smartsite-web"
+    # Development-only: a random secret keeps the service fail-closed even when
+    # the operator forgot JWT_ACCESS_SECRET, but NestJS tokens won't validate.
+    ephemeral_secret: bool = False
 
 
 def get_settings() -> Settings:
-    origins = os.getenv("SMARTSITE_CORS_ORIGINS", "").strip()
     defaults = Settings()
+    environment = os.getenv("SMARTSITE_ENVIRONMENT", defaults.environment).strip() or defaults.environment
+    production = environment.lower() in {"production", "prod"}
+
+    origins_raw = os.getenv("SMARTSITE_CORS_ORIGINS", "").strip()
+    origins = tuple(o.strip() for o in origins_raw.split(",") if o.strip()) or defaults.cors_origins
+    if production and "*" in origins:
+        raise ValueError("SMARTSITE_CORS_ORIGINS ne peut pas être '*' en production.")
+
+    secret = os.getenv("JWT_ACCESS_SECRET", "").strip()
+    ephemeral = False
+    if not secret:
+        if production:
+            raise ValueError("JWT_ACCESS_SECRET est obligatoire en production (32 caractères minimum).")
+        secret = secrets.token_urlsafe(48)
+        ephemeral = True
+    elif production and len(secret) < 32:
+        raise ValueError("JWT_ACCESS_SECRET doit contenir au moins 32 caractères en production.")
+
     return Settings(
-        cors_origins=tuple(o.strip() for o in origins.split(",") if o.strip()) or defaults.cors_origins,
-        max_upload_bytes=int(os.getenv("SMARTSITE_MAX_UPLOAD_BYTES", str(defaults.max_upload_bytes))),
-        rag_chunk_size=int(os.getenv("SMARTSITE_RAG_CHUNK_SIZE", str(defaults.rag_chunk_size))),
-        rag_chunk_overlap=int(os.getenv("SMARTSITE_RAG_CHUNK_OVERLAP", str(defaults.rag_chunk_overlap))),
+        cors_origins=origins,
+        max_upload_bytes=_positive_int("SMARTSITE_MAX_UPLOAD_BYTES", defaults.max_upload_bytes),
+        rag_chunk_size=_positive_int("SMARTSITE_RAG_CHUNK_SIZE", defaults.rag_chunk_size),
+        rag_chunk_overlap=_positive_int(
+            "SMARTSITE_RAG_CHUNK_OVERLAP", defaults.rag_chunk_overlap, minimum=0
+        ),
+        environment=environment,
+        jwt_access_secret=secret,
+        jwt_issuer=os.getenv("JWT_ISSUER", defaults.jwt_issuer).strip() or defaults.jwt_issuer,
+        jwt_audience=os.getenv("JWT_AUDIENCE", defaults.jwt_audience).strip() or defaults.jwt_audience,
+        ephemeral_secret=ephemeral,
     )
 
 

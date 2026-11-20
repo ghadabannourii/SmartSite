@@ -976,4 +976,46 @@ Notifications temps réel, portail client/messagerie, matériels par relevé, co
 
 ### Reste ouvert
 
-La réinitialisation de mot de passe (#F7), les notifications temps réel, le portail client/messagerie, les matériels par relevé, les commentaires de tâches, les incidents, matériaux, achats, rapports et l'IA restent à brancher. #F4 demeure ouvert, #B15 reste non bloquant, FastAPI reste non authentifié (étape 4) et l'IA simulée (étape 5).
+La réinitialisation de mot de passe (#F7), les notifications temps réel, le portail client/messagerie, les matériels par relevé, les commentaires de tâches, les incidents, matériaux, achats, rapports et l'IA restent à brancher. #F4 demeure ouvert, #B15 reste non bloquant, FastAPI est désormais authentifié (étape 4, lot 1) et l'IA simulée (étape 5).
+
+---
+
+## 28. Étape 4, lot 1 — JWT FastAPI et échec fermé
+
+### Périmètre et écarts relevés dans le code
+
+Les 9 routes IA de `backend-fastapi` étaient publiques : aucun `Depends`, aucun `Bearer`, aucun secret et aucun test 401. `app/config.py` parsait les entiers avec `int()` nu (crash à l'import sur une valeur invalide), ne connaissait ni `JWT_ACCESS_SECRET` ni environnement de production et autorisait `CORS_ORIGINS=*`. Le backend NestJS signe pourtant ses access tokens en HS256 avec `JWT_ACCESS_SECRET`, `iss=smartsite-ai`, `aud=smartsite-web`, `sub`, `sid`, `jti`, `role` et `type=access`. La différence de langage interdit d'importer le code TypeScript : le contrat est donc réimplémenté avec la bibliothèque standard Python (`hmac`, `hashlib`, `base64`, `json`). Aucun routeur ni service de simulation n'a été modifié.
+
+### Modifications réelles
+
+| Fichier | Contenu |
+| --- | --- |
+| `backend-fastapi/app/config.py` | Ajout de `environment`, `jwt_access_secret`, `jwt_issuer`, `jwt_audience`, `ephemeral_secret` ; validation des entiers via `_positive_int()` ; refus de `CORS_ORIGINS=*` et de secret absent/court en production ; secret aléatoire éphémère uniquement en développement. |
+| `backend-fastapi/app/security.py` | **Nouveau** — `verify_access_token()` : HS256, `hmac.compare_digest`, `exp`/`nbf`, `iss`, `aud` (chaîne ou liste), `sub`/`sid` non vides, `type=access` ; `require_access_token()` renvoie 401 avec `WWW-Authenticate: Bearer`. |
+| `backend-fastapi/app/main.py` | `create_app(settings_override=None)` injecte les settings dans `app.state` ; `health` inclus sans dépendance, les 3 autres routeurs avec `dependencies=[Depends(require_access_token)]`. |
+| `backend-fastapi/tests/conftest.py` | **Nouveau** — client de test isolé, signeur HS256 indépendant de `app.security`, fabrique de claims conformes au contrat NestJS. |
+| `backend-fastapi/tests/test_security.py` | **Nouveau** — 33 cas : 9 routes × (sans jeton → 401 / jeton valide → succès), 9 variants de jetons invalides, audience liste, `/health` public, 4 cas de configuration fail-fast. |
+| `backend-fastapi/tests/test_api.py` | Les 4 tests HTTP utilisent désormais les fixtures `client` et `auth_headers`. |
+| `backend-fastapi/.gitignore`, `backend-fastapi/.env.example` | `.env`/`.env.*` ignorés (sauf `.env.example`) ; modèle de configuration sans valeur secrète réelle. |
+| `backend-fastapi/README.md` | Auth documentée, tableau des endpoints avec colonne `Auth`, passage de 29 à 62 tests, retrait de l'étape « JWT à ajouter ». |
+
+### Décisions documentées
+
+1. **Même secret que NestJS** : `JWT_ACCESS_SECRET`, `JWT_ISSUER` et `JWT_AUDIENCE` reprennent exactement les noms et valeurs par défaut de `backend/src/config/configuration.ts`. Aucun nouveau secret, aucun `VITE_*`, aucun secret journalisé.
+2. **Échec fermé** : en l'absence d'en-tête Bearer ou sur n'importe quelle règle de validation, la réponse est un 401 générique. Le détail ne révèle pas quelle vérification a échoué.
+3. **Refresh jamais accepté** : `type=refresh` est rejeté même si le jeton est signé avec le secret d'accès ; le secret de refresh n'est jamais lu par FastAPI.
+4. **Développement non ambigu** : sans secret, un secret aléatoire local garde le service fermé ; les jetons NestJS ne sont pas acceptés tant que `JWT_ACCESS_SECRET` n'est pas défini. En production, l'absence de secret fait échouer le démarrage.
+5. **Session non vérifiée** : FastAPI ne contacte pas MongoDB. Le `sid` doit être présent mais sa révocation n'est pas détectée ; un endpoint d'introspection NestJS sera nécessaire avant production.
+6. **Simulation intacte** : aucun service IA, schéma Pydantic ou comportement déterministe n'a changé ; FastAPI reste non appelé par le frontend et l'IA reste étiquetée simulée.
+
+### Validation réelle
+
+| Commande | Résultat |
+| --- | --- |
+| `cd backend-fastapi && python -m pytest -q` | **62 passed** (29 existants + 33 sécurité), 1 warning `pytest-asyncio` non bloquant, 0,55 s. |
+| `JWT_ACCESS_SECRET=<valeur CI> python -m pytest -q` | **62 passed**, 0,45 s — le secret global du workflow CI est compatible. |
+| `git diff --check` | Aucune erreur. |
+
+### Reste ouvert
+
+Les docs `/docs`, `/redoc` et `/openapi.json` restent publiques, `allow_headers` reste `"*"`, et il n'y a ni `TrustedHostMiddleware`, ni rate limit, ni borne sur les listes `projects`/`materials`/`content`, ni enveloppe d'erreurs commune. L'introspection de session NestJS, #F7, #F4, #B15 et l'IA simulée (étape 5) demeurent ouverts.

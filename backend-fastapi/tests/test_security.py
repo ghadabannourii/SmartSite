@@ -1,0 +1,189 @@
+"""Step 4, lot 1 — the FastAPI service must not be anonymously usable."""
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.config import Settings, get_settings
+
+PROJECT = {
+    "id": "p1",
+    "name": "Medina Mall",
+    "progress": 30,
+    "plannedProgress": 75,
+    "budget": 1_000_000,
+    "spent": 650_000,
+    "openIncidents": 2,
+    "dueInDays": 10,
+}
+MATERIAL = {
+    "id": "m1",
+    "name": "Ciment 42.5",
+    "currentStock": 100,
+    "reservedStock": 80,
+    "minimumStock": 50,
+    "consumption30d": 60,
+    "leadTimeDays": 12,
+    "supplierReliability": 0.9,
+}
+RAG_DOC = {
+    "title": "Plan de reprise du chantier",
+    "category": "planning",
+    "content": "La dalle du niveau six est reprise par sciage puis béton fibré. Le calendrier est validé.",
+}
+VISION = {
+    "filename": "casque_chantier.png",
+    "contentType": "image/png",
+    "sizeBytes": 120_000,
+    "analysisType": "helmet",
+}
+DELETE_DOC_ID = f"doc_secure_delete_{uuid4().hex}"
+CREATE_DOC_ID = f"doc_secure_create_{uuid4().hex}"
+
+# method, path, JSON body, expected status with a valid NestJS access token
+PROTECTED_ROUTES: tuple[tuple[str, str, dict[str, Any] | None, int], ...] = (
+    ("post", "/api/v1/predictions/recompute", {"projects": [PROJECT], "materials": [MATERIAL]}, 200),
+    ("get", "/api/v1/rag/documents", None, 200),
+    ("post", "/api/v1/rag/documents", {**RAG_DOC, "id": CREATE_DOC_ID}, 201),
+    ("post", "/api/v1/rag/search", {"query": "béton fibré dalle", "topK": 3}, 200),
+    ("get", "/api/v1/rag/history", None, 200),
+    ("get", "/api/v1/rag/stats", None, 200),
+    ("delete", f"/api/v1/rag/documents/{DELETE_DOC_ID}", None, 204),
+    ("post", "/api/v1/vision/analyze", VISION, 200),
+    ("get", "/api/v1/vision/analysis-types", None, 200),
+)
+
+
+def _call(
+    client: TestClient,
+    method: str,
+    path: str,
+    payload: dict[str, Any] | None,
+    headers: dict[str, str] | None = None,
+):
+    kwargs: dict[str, Any] = {}
+    if payload is not None:
+        kwargs["json"] = payload
+    if headers is not None:
+        kwargs["headers"] = headers
+    return getattr(client, method)(path, **kwargs)
+
+
+@pytest.mark.parametrize(("method", "path", "payload", "expected"), PROTECTED_ROUTES)
+def test_protected_routes_reject_missing_jwt(
+    client: TestClient, method: str, path: str, payload: dict[str, Any] | None, expected: int
+) -> None:
+    response = _call(client, method, path, payload)
+    assert response.status_code == 401, response.text
+    assert response.headers["www-authenticate"] == "Bearer"
+
+
+@pytest.mark.parametrize(("method", "path", "payload", "expected"), PROTECTED_ROUTES)
+def test_protected_routes_accept_valid_jwt(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    method: str,
+    path: str,
+    payload: dict[str, Any] | None,
+    expected: int,
+) -> None:
+    if method == "delete":
+        created = client.post(
+            "/api/v1/rag/documents", json={**RAG_DOC, "id": DELETE_DOC_ID}, headers=auth_headers
+        )
+        assert created.status_code == 201, created.text
+
+    response = _call(client, method, path, payload, auth_headers)
+    assert response.status_code == expected, response.text
+
+
+@pytest.mark.parametrize(
+    "kind",
+    (
+        "expired",
+        "wrong_secret",
+        "wrong_issuer",
+        "wrong_audience",
+        "refresh_token",
+        "missing_sid",
+        "alg_none",
+        "tampered",
+        "malformed",
+    ),
+)
+def test_invalid_tokens_are_rejected(
+    client: TestClient, make_token: Callable[..., str], kind: str
+) -> None:
+    if kind == "expired":
+        token = make_token({"exp": int(time.time()) - 10})
+    elif kind == "wrong_secret":
+        token = make_token(secret="another-test-secret-at-least-32-chars!!")
+    elif kind == "wrong_issuer":
+        token = make_token({"iss": "evil-issuer"})
+    elif kind == "wrong_audience":
+        token = make_token({"aud": "other-web"})
+    elif kind == "refresh_token":
+        token = make_token({"type": "refresh"})
+    elif kind == "missing_sid":
+        token = make_token({"sid": ""})
+    elif kind == "alg_none":
+        token = make_token(header={"alg": "none", "typ": "JWT"}, signature=b"")
+    elif kind == "tampered":
+        parts = make_token().split(".")
+        parts[1] = parts[1][:-1] + ("A" if parts[1][-1] != "A" else "B")
+        token = ".".join(parts)
+    else:
+        token = "not-a-jwt"
+
+    response = client.get("/api/v1/rag/stats", headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 401, response.text
+
+
+def test_audience_list_is_accepted(client: TestClient, make_token: Callable[..., str]) -> None:
+    token = make_token({"aud": ["smartsite-web"]})
+    response = client.get("/api/v1/rag/stats", headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 200, response.text
+
+
+def test_health_remains_public(client: TestClient) -> None:
+    response = client.get("/api/v1/health")
+    assert response.status_code == 200
+    assert response.json()["status"] == "ok"
+
+
+def test_production_without_secret_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SMARTSITE_ENVIRONMENT", "production")
+    monkeypatch.delenv("JWT_ACCESS_SECRET", raising=False)
+    with pytest.raises(ValueError, match="JWT_ACCESS_SECRET"):
+        get_settings()
+
+
+def test_production_with_short_secret_fails(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings
+) -> None:
+    monkeypatch.setenv("SMARTSITE_ENVIRONMENT", "production")
+    monkeypatch.setenv("JWT_ACCESS_SECRET", "too-short")
+    assert settings.jwt_access_secret  # fixture stays isolated from the env
+    with pytest.raises(ValueError, match="32"):
+        get_settings()
+
+
+def test_production_rejects_wildcard_cors(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings
+) -> None:
+    monkeypatch.setenv("SMARTSITE_ENVIRONMENT", "production")
+    monkeypatch.setenv("JWT_ACCESS_SECRET", settings.jwt_access_secret)
+    monkeypatch.setenv("SMARTSITE_CORS_ORIGINS", "*")
+    with pytest.raises(ValueError, match="CORS"):
+        get_settings()
+
+
+def test_malformed_upload_limit_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SMARTSITE_MAX_UPLOAD_BYTES", "many")
+    with pytest.raises(ValueError, match="SMARTSITE_MAX_UPLOAD_BYTES"):
+        get_settings()
