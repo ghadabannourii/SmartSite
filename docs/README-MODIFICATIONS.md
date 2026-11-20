@@ -667,3 +667,18 @@ Détails dans la section 20 du rapport d'implémentation et la section 9-bis de 
 | `backend/src/modules/files/file-upload-options.spec.ts` | Nouveau | 3 tests de la limite et du câblage Multer. |
 
 Validation : **11 fichiers / 101 tests backend passés**, lint 0 erreur, build OK. Le driver S3/minIO reste différé ; `#B15` est clos pour la partie limite.
+
+### Étape 7, lot UX — navigation et isolation (#F1, #F2, #F4, #F5, #F6)
+
+| Fichier | Nature | Contenu |
+| --- | --- | --- |
+| `frontend/src/constants/route-access.ts` | Nouveau | Gardes de routes partagés entre `App.tsx` et les tests de parité. |
+| `frontend/src/constants/navigation.ts` | Modifié | Permissions IA (`ai.read` / `ai.use`), Achats `any`, rôles centralisés. |
+| `frontend/src/App.tsx` | Modifié | Routes dérivées de `routeGuard()` ; redirection publique unifiée. |
+| `frontend/src/utils/home-route.ts` | Nouveau | Destination sûre par rôle (CLIENT → portail, invité → login). |
+| `frontend/src/pages/Unauthorized.tsx` | Modifié | Retour contextuel sans boucle. |
+| `frontend/src/components/dashboard/CommandPalette.tsx` | Modifié | Aucune recherche portefeuille pour CLIENT (isolation des données). |
+| `frontend/src/pages/users/Users.tsx` | Modifié | Réinitialisation clairement étiquetée « simulation » en démo. |
+| `frontend/src/test/route-access.test.ts`, `nav-rbac.test.tsx`, `command-palette.test.tsx` | Nouveaux | 10 tests de parité, RBAC et isolation. |
+
+Validation : typecheck OK · **16 fichiers / 149 tests frontend passés** · lint 0 erreur / 35 warnings préexistants · build OK. Détails dans la section 33 du rapport d'implémentation. `#F7` reste ouvert.

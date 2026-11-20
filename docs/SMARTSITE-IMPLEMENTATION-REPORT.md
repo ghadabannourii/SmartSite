@@ -1177,3 +1177,45 @@ le comportement imprévisible selon la configuration. Le driver S3 reste volonta
 
 Le stockage objet S3/minIO reste différé. La limite d'upload est désormais unique et configurée ;
 le fonctionnement local reste inchangé.
+
+---
+
+## 33. Étape 7, lot UX — navigation, gardes et isolation de la palette
+
+### Écarts constatés
+
+La visibilité de la sidebar (`utils/nav-access.ts`) et les gardes de routes (`App.tsx`) étaient
+définis séparément : les écrans IA annonçaient des entrées de menu sans `permission`, alors que les
+routes exigeaient `ai.read` / `ai.use`. `/unauthorized` renvoyait systématiquement vers `/dashboard`,
+ce qui bouclait pour un `CLIENT` et pour un utilisateur non connecté. Enfin, la palette de commandes
+(`⌘K`) lançait une recherche portefeuille (`projects`, `clients`, `suppliers`, …) même pour un
+`CLIENT`, exposant des libellés d'autres clients en mode démo.
+
+### Modifications réelles
+
+| Fichier | Contenu |
+| --- | --- |
+| `frontend/src/constants/route-access.ts` | **Nouveau** : `NAV_ROUTE_GUARDS` / `routeGuard()` — source unique des gardes partagée par `App.tsx` et les tests de parité. |
+| `frontend/src/constants/navigation.ts` | Les entrées IA déclarent `ai.read` (lecture) et `ai.use` (exécution) ; `Achats` accepte `orders.read` **ou** `deliveries.read` ; rôles internes/client centralisés. |
+| `frontend/src/App.tsx` | Toutes les routes de la navigation utilisent `routeGuard(path)` ; `PublicRoute` utilise le même helper de destination. |
+| `frontend/src/utils/home-route.ts` | **Nouveau** : `homePathFor()` — CLIENT → `/client/overview`, rôles internes → leur accueil, non connecté → `/login`. |
+| `frontend/src/pages/Unauthorized.tsx` | Lien de retour déterminé par le rôle réel, sans boucle. |
+| `frontend/src/components/dashboard/CommandPalette.tsx` | Recherche entité et actions rapides désactivées pour `CLIENT` ; la navigation reste filtrée par les permissions. |
+| `frontend/src/pages/users/Users.tsx` | Message de réinitialisation démonstration explicite (aucun email réellement envoyé). |
+| `frontend/src/test/route-access.test.ts`, `nav-rbac.test.tsx`, `command-palette.test.tsx` | **Nouveaux/étendus** : parité nav↔routes, permissions IA, boucle `/unauthorized`, isolation palette (10 tests). |
+
+### Validation réelle
+
+| Commande | Résultat |
+| --- | --- |
+| `cd frontend && npx tsc --noEmit` | OK. |
+| `cd frontend && npm test -- --reporter=dot` | **16 fichiers / 149 tests passés** (139 avant le lot + 3 parité + 5 UI + 2 palette). |
+| `cd frontend && npm run lint` | 0 erreur, 35 warnings préexistants. |
+| `cd frontend && npm run build` | OK (3683 modules). |
+| `git diff --check` | Aucune erreur. |
+
+### Reste ouvert
+
+`#F7` (référence de reset transmise par canal de confiance) reste ouvert : la réponse API doit
+rester générique, la `challengeId` ne doit apparaître que dans l'email. La production hardening
+FastAPI et les adaptateurs métier restent à traiter.")

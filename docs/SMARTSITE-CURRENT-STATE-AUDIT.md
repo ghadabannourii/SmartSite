@@ -10,8 +10,10 @@
 > **Mises à jour post-audit (source de vérité)** : les lots suivants ont refermé des écarts listés
 > plus bas dans les tableaux historiques. Le rapport d'implémentation sections 32 et suivantes fait
 > foi pour ces lots. À ce jour : **#B15 est clos** (limite Multer alignée sur `MAX_UPLOAD_MB` ; S3
-> reste différé), **Python 3.11 vérifié localement** (96 tests FastAPI). #F7, #F1–#F5, #F4 et la
-> production hardening FastAPI restent à traiter tant qu'un rapport postérieur ne dit pas le contraire.
+> reste différé), **Python 3.11 vérifié localement** (96 tests FastAPI), **#F1/#F2/#F4/#F5/#F6 clos**
+> (parité nav↔routes, `/unauthorized` sans boucle, wording démo, palette isolée pour CLIENT — rapport
+> section 33). **#F7** et la production hardening FastAPI restent à traiter tant qu'un rapport
+> postérieur ne dit pas le contraire.
 
 ## Légende des états
 

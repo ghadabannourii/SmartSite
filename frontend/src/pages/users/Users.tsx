@@ -244,7 +244,7 @@ export default function Users() {
     if (apiMode) return; // Backend has no reset route in /users; use /auth/forgot-password later.
     try {
       await usersService.update(u.id, { lastLogin: u.lastLogin });
-      toast.success(`Email de réinitialisation envoyé à ${u.email}`);
+      toast.success(`Simulation : email de réinitialisation non envoyé à ${u.email} (mode démo).`);
     } catch {
       toast.error('Envoi impossible');
     }

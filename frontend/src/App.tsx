@@ -5,7 +5,9 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { isApiMode } from '@/lib/auth-config';
+import { routeGuard } from '@/constants/route-access';
 import { permissionsFor, useAuthStore } from '@/stores/auth-store';
+import { homePathFor } from '@/utils/home-route';
 import type { Permission, UserRole } from '@/types';
 import { PageSkeleton } from '@/components/common/LoadingSkeleton';
 
@@ -107,16 +109,7 @@ function ProtectedRoute({
 function PublicRoute({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, user } = useAuthStore();
   if (isAuthenticated && user) {
-    const redirects: Record<UserRole, string> = {
-      SUPER_ADMIN: '/dashboard',
-      DIRECTOR: '/dashboard',
-      PROJECT_MANAGER: '/dashboard',
-      SITE_MANAGER: '/dashboard',
-      PROCUREMENT_MANAGER: '/procurement',
-      QHSE_MANAGER: '/incidents',
-      CLIENT: '/client/overview',
-    };
-    return <Navigate to={redirects[user.role] ?? '/dashboard'} replace />;
+    return <Navigate to={homePathFor(user.role)} replace />;
   }
   return <>{children}</>;
 }
@@ -156,8 +149,6 @@ function SuspenseFallback() {
 }
 
 // ─── App ───────────────────────────────────────────────────────
-const NON_CLIENT_ROLES: UserRole[] = ['SUPER_ADMIN', 'DIRECTOR', 'PROJECT_MANAGER', 'SITE_MANAGER', 'PROCUREMENT_MANAGER', 'QHSE_MANAGER'];
-
 const App = () => (
   <QueryClientProvider client={queryClient}>
     <TooltipProvider>
@@ -174,44 +165,44 @@ const App = () => (
             <Route path="/unauthorized" element={<Unauthorized />} />
 
             {/* ─── Dashboard ──────────────────────────────────── */}
-            <Route path="/dashboard" element={<ProtectedRoute allowedRoles={NON_CLIENT_ROLES}><Dashboard /></ProtectedRoute>} />
+            <Route path="/dashboard" element={<ProtectedRoute {...routeGuard('/dashboard')}><Dashboard /></ProtectedRoute>} />
 
             {/* ─── Management ─────────────────────────────────── */}
-            <Route path="/projects" element={<ProtectedRoute permission="projects.read"><Projects /></ProtectedRoute>} />
+            <Route path="/projects" element={<ProtectedRoute {...routeGuard('/projects')}><Projects /></ProtectedRoute>} />
             <Route path="/projects/new" element={<ProtectedRoute permission="projects.create"><ProjectForm /></ProtectedRoute>} />
             <Route path="/projects/:id" element={<ProtectedRoute permission="projects.read"><ProjectDetail /></ProtectedRoute>} />
             <Route path="/projects/:id/edit" element={<ProtectedRoute permission="projects.update"><ProjectForm /></ProtectedRoute>} />
-            <Route path="/employees" element={<ProtectedRoute permission="employees.read"><Employees /></ProtectedRoute>} />
-            <Route path="/clients" element={<ProtectedRoute permission="clients.read"><Clients /></ProtectedRoute>} />
+            <Route path="/employees" element={<ProtectedRoute {...routeGuard('/employees')}><Employees /></ProtectedRoute>} />
+            <Route path="/clients" element={<ProtectedRoute {...routeGuard('/clients')}><Clients /></ProtectedRoute>} />
             <Route path="/clients/:id" element={<ProtectedRoute permission="clients.read"><ClientDetail /></ProtectedRoute>} />
-            <Route path="/suppliers" element={<ProtectedRoute permission="suppliers.read"><Suppliers /></ProtectedRoute>} />
+            <Route path="/suppliers" element={<ProtectedRoute {...routeGuard('/suppliers')}><Suppliers /></ProtectedRoute>} />
             <Route path="/suppliers/:id" element={<ProtectedRoute permission="suppliers.read"><SupplierDetail /></ProtectedRoute>} />
 
             {/* ─── Operations ─────────────────────────────────── */}
-            <Route path="/materials" element={<ProtectedRoute permission="materials.read"><Materials /></ProtectedRoute>} />
-            <Route path="/procurement" element={<ProtectedRoute permission={['orders.read', 'deliveries.read']} mode="any"><Procurement /></ProtectedRoute>} />
-            <Route path="/planning" element={<ProtectedRoute permission="tasks.read"><Planning /></ProtectedRoute>} />
-            <Route path="/progress" element={<ProtectedRoute permission="projects.read"><Progress /></ProtectedRoute>} />
-            <Route path="/incidents" element={<ProtectedRoute permission="incidents.read"><Incidents /></ProtectedRoute>} />
+            <Route path="/materials" element={<ProtectedRoute {...routeGuard('/materials')}><Materials /></ProtectedRoute>} />
+            <Route path="/procurement" element={<ProtectedRoute {...routeGuard('/procurement')}><Procurement /></ProtectedRoute>} />
+            <Route path="/planning" element={<ProtectedRoute {...routeGuard('/planning')}><Planning /></ProtectedRoute>} />
+            <Route path="/progress" element={<ProtectedRoute {...routeGuard('/progress')}><Progress /></ProtectedRoute>} />
+            <Route path="/incidents" element={<ProtectedRoute {...routeGuard('/incidents')}><Incidents /></ProtectedRoute>} />
             <Route path="/incidents/:id" element={<ProtectedRoute permission="incidents.read"><IncidentDetail /></ProtectedRoute>} />
 
             {/* ─── Intelligence ───────────────────────────────── */}
-            <Route path="/ai-copilot" element={<ProtectedRoute permission="ai.read"><AICopilot /></ProtectedRoute>} />
-            <Route path="/ai-predictions" element={<ProtectedRoute permission="ai.read"><AIPredictions /></ProtectedRoute>} />
-            <Route path="/rag" element={<ProtectedRoute permission="ai.read"><RAG /></ProtectedRoute>} />
-            <Route path="/computer-vision" element={<ProtectedRoute permission="ai.read"><ComputerVision /></ProtectedRoute>} />
-            <Route path="/tool-calling" element={<ProtectedRoute permission="ai.use"><ToolCalling /></ProtectedRoute>} />
-            <Route path="/reports" element={<ProtectedRoute permission="reports.read"><Reports /></ProtectedRoute>} />
+            <Route path="/ai-copilot" element={<ProtectedRoute {...routeGuard('/ai-copilot')}><AICopilot /></ProtectedRoute>} />
+            <Route path="/ai-predictions" element={<ProtectedRoute {...routeGuard('/ai-predictions')}><AIPredictions /></ProtectedRoute>} />
+            <Route path="/rag" element={<ProtectedRoute {...routeGuard('/rag')}><RAG /></ProtectedRoute>} />
+            <Route path="/computer-vision" element={<ProtectedRoute {...routeGuard('/computer-vision')}><ComputerVision /></ProtectedRoute>} />
+            <Route path="/tool-calling" element={<ProtectedRoute {...routeGuard('/tool-calling')}><ToolCalling /></ProtectedRoute>} />
+            <Route path="/reports" element={<ProtectedRoute {...routeGuard('/reports')}><Reports /></ProtectedRoute>} />
 
             {/* ─── Administration ─────────────────────────────── */}
-            <Route path="/users" element={<ProtectedRoute permission={['users.create', 'users.update', 'users.delete']} mode="any"><Users /></ProtectedRoute>} />
-            <Route path="/permissions" element={<ProtectedRoute permission="permissions.read"><Permissions /></ProtectedRoute>} />
-            <Route path="/notifications" element={<ProtectedRoute permission="notifications.read"><Notifications /></ProtectedRoute>} />
-            <Route path="/audit" element={<ProtectedRoute permission="audit.read"><AuditLogs /></ProtectedRoute>} />
-            <Route path="/settings" element={<ProtectedRoute permission="settings.read"><Settings /></ProtectedRoute>} />
+            <Route path="/users" element={<ProtectedRoute {...routeGuard('/users')}><Users /></ProtectedRoute>} />
+            <Route path="/permissions" element={<ProtectedRoute {...routeGuard('/permissions')}><Permissions /></ProtectedRoute>} />
+            <Route path="/notifications" element={<ProtectedRoute {...routeGuard('/notifications')}><Notifications /></ProtectedRoute>} />
+            <Route path="/audit" element={<ProtectedRoute {...routeGuard('/audit')}><AuditLogs /></ProtectedRoute>} />
+            <Route path="/settings" element={<ProtectedRoute {...routeGuard('/settings')}><Settings /></ProtectedRoute>} />
 
             {/* ─── Client Portal ───────────────────────────────── */}
-            <Route path="/client/*" element={<ProtectedRoute allowedRoles={['CLIENT']}><ClientPortal /></ProtectedRoute>} />
+            <Route path="/client/*" element={<ProtectedRoute {...routeGuard('/client')}><ClientPortal /></ProtectedRoute>} />
 
             {/* ─── Legacy routes redirect ─────────────────────── */}
             <Route path="/sites" element={<Navigate to="/projects" replace />} />

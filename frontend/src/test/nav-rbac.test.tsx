@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { describe, it, expect, beforeAll } from 'vitest';
-import { render, waitFor, screen } from '@testing-library/react';
+import { afterEach, describe, it, expect, beforeAll } from 'vitest';
+import { render, waitFor, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import DashboardLayout from '@/components/dashboard/DashboardLayout';
+import Unauthorized from '@/pages/Unauthorized';
 import { useAuthStore } from '@/stores/auth-store';
 import { permissionsMockService } from '@/services/mock/permissions.mock-service';
 import type { User, UserRole } from '@/types';
@@ -32,6 +33,10 @@ beforeAll(() => {
   (window as unknown as { ResizeObserver: unknown }).ResizeObserver = Observer;
 });
 
+afterEach(() => {
+  useAuthStore.setState({ user: null, isAuthenticated: false });
+});
+
 describe('navigation pilotée par les permissions', () => {
   it('expose l\'administration des permissions au SUPER_ADMIN', async () => {
     renderLayout(asRole('SUPER_ADMIN'));
@@ -50,5 +55,46 @@ describe('navigation pilotée par les permissions', () => {
     renderLayout(asRole('CLIENT'));
     await waitFor(() => expect(screen.getByText('Vue d\'ensemble')).toBeInTheDocument());
     expect(screen.queryByText('Projets & Chantiers')).not.toBeInTheDocument();
+  });
+
+  it('masque les écrans IA quand ai.read est absent', async () => {
+    const { container } = renderLayout(asRole('SITE_MANAGER'));
+    const sidebar = container.querySelector('aside');
+    expect(sidebar).not.toBeNull();
+    await waitFor(() => expect(within(sidebar!).getByText('Matériaux & Stock')).toBeInTheDocument());
+    expect(within(sidebar!).queryByText('AI Copilot')).not.toBeInTheDocument();
+    expect(within(sidebar!).queryByText('Prédictions ML')).not.toBeInTheDocument();
+    expect(within(sidebar!).queryByText('Exécution d\'Outils IA')).not.toBeInTheDocument();
+  });
+
+  it('masque l\'exécution d\'outils quand seul ai.read est détenu', async () => {
+    const { container } = renderLayout(asRole('QHSE_MANAGER'));
+    const sidebar = container.querySelector('aside');
+    expect(sidebar).not.toBeNull();
+    await waitFor(() => expect(within(sidebar!).getByText('AI Copilot')).toBeInTheDocument());
+    expect(within(sidebar!).queryByText('Exécution d\'Outils IA')).not.toBeInTheDocument();
+  });
+});
+
+describe('/unauthorized — retour sûr (#F2)', () => {
+  const cases: Array<{ role: Parameters<typeof asRole>[0] | null; label: string; href: string }> = [
+    { role: 'CLIENT', label: 'Retour à mon portail', href: '/client/overview' },
+    { role: 'SUPER_ADMIN', label: 'Retour au tableau de bord', href: '/dashboard' },
+    { role: null, label: 'Retour à la connexion', href: '/login' },
+  ];
+
+  it.each(cases)('renvoie $role vers $href sans boucle', ({ role, label, href }) => {
+    useAuthStore.setState({
+      user: role ? asRole(role) : null,
+      isAuthenticated: Boolean(role),
+    });
+    render(
+      <MemoryRouter initialEntries={['/unauthorized']}>
+        <Unauthorized />
+      </MemoryRouter>,
+    );
+
+    const link = screen.getByRole('link', { name: label });
+    expect(link).toHaveAttribute('href', href);
   });
 });

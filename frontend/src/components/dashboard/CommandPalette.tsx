@@ -36,6 +36,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
   const [searching, setSearching] = useState(false);
   const navigate = useNavigate();
   const user = useAuthStore(s => s.user);
+  const isClient = user?.role === 'CLIENT';
   const matrix = usePermissionsStore(s => s.matrix);
   const overrides = usePermissionsStore(s => s.overrides);
 
@@ -52,7 +53,10 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
   }, [user?.role, permissions]);
 
   useEffect(() => {
-    if (!open) return;
+    // A CLIENT must never see another client's data. The entity search below
+    // calls portfolio-wide demo services, so it is disabled for CLIENT accounts;
+    // they keep the scoped /client/* navigation only.
+    if (!open || isClient) return;
     const term = query.trim();
     if (term.length < SEARCH_MIN) {
       setHits([]);
@@ -86,7 +90,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [query, open]);
+  }, [query, open, isClient]);
 
   const visibleNav = useMemo(() => {
     const term = query.trim().toLowerCase();
@@ -102,14 +106,14 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
     { label: 'Créer un bon de commande', path: '/procurement', icon: 'ShoppingCart', show: permissions.includes('orders.create') },
     { label: 'Interroger l\'IA', path: '/ai-copilot', icon: 'Bot', show: user?.role !== 'CLIENT' },
     { label: 'Ouvrir la matrice de permissions', path: '/permissions', icon: 'ShieldCheck', show: permissions.includes('permissions.read') },
-  ]).filter(a => a.show), [permissions, user?.role]);
+  ]).filter(a => !isClient && a.show), [permissions, isClient]);
 
   const go = (path: string) => {
     onOpenChange(false);
     navigate(path);
   };
 
-  const showEntities = query.trim().length >= SEARCH_MIN;
+  const showEntities = !isClient && query.trim().length >= SEARCH_MIN;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
