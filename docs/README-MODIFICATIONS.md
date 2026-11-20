@@ -460,3 +460,20 @@ Détails dans la section 16 du rapport d'implémentation et la section 9 de l'au
 
 Validation : **4 fichiers / 57 tests E2E passés** (`npm run test:e2e`) et **10 fichiers / 98 tests unitaires passés** ; lint 0 erreur, build OK.
 Détails dans la section 17 du rapport d'implémentation et la section 9 de l'audit d'état courant.
+
+## Étape 2 — Intégration auth
+
+### Lot 1 — Client HTTP, configuration et reCAPTCHA v3
+
+| Fichier | Nature | Contenu |
+| --- | --- | --- |
+| `frontend/.env.example` | Nouveau | `VITE_AUTH_MODE=demo`, `VITE_API_BASE_URL`, `VITE_RECAPTCHA_SITE_KEY` vide ; aucune valeur secrète. |
+| `frontend/.gitignore` | Modifié | `.env`/`.env.*` ignorés, `.env.example` autorisé. |
+| `frontend/src/lib/auth-config.ts` | Nouveau | Mode `demo` par défaut et sous Vitest, base URL normalisée, clé reCAPTCHA publique. |
+| `frontend/src/lib/auth-token.ts` | Nouveau | Access token en mémoire uniquement, jamais dans `localStorage`. |
+| `frontend/src/lib/api.ts` | Nouveau | Enveloppe déballée, `ApiError`, `credentials: 'include'`, refresh 401 single-flight. |
+| `frontend/src/lib/recaptcha.ts` | Nouveau | Actions exactes `register` / `login` / `forgot_password`. |
+| `frontend/src/lib/{api,recaptcha}.test.ts` | Nouveaux | 15 tests : enveloppe, erreurs, refresh concurrent, configuration, actions CAPTCHA. |
+
+Validation : typecheck OK · **10 fichiers / 59 tests passés** · lint **0 erreur / 35 warnings préexistants** · build OK.
+Détails dans la section 18 du rapport d'implémentation et la section 9-bis de l'audit d'état courant.

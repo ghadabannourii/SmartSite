@@ -942,9 +942,8 @@ aux rôles internes ; il ne dispense jamais un CLIENT de la possession du projet
 
 ### 8. Intégration avec le frontend
 
-Le backend n'est pas encore consommé. Le branchement nécessite : client HTTP (JWT + cookie refresh),
-adaptation du flux OTP (absent du frontend), mapping `meta.limit`/`meta.pageSize` ↔ `pageSize`, et
-remplacement des services mock. Voir les limites dans **Partie I — Vue d'ensemble**.
+Le backend n'est pas encore consommé par les écrans : le client HTTP centralisé existe depuis l'étape 2 lot 1 (`src/lib/api.ts`, `VITE_AUTH_MODE=demo` par défaut) mais aucun composant ne l'utilise encore. Le branchement nécessite : sélection du fournisseur API, écran de vérification OTP,
+mapping `meta.limit`/`meta.pageSize` ↔ `pageSize`, et remplacement progressif des services mock. Voir les limites dans **Partie I — Vue d'ensemble**.
 
 ---
 

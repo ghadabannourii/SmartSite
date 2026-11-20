@@ -572,3 +572,41 @@ Le fichier est donc inclus dans le commit E2E avec cette justification.
 ### Reste ouvert
 
 Étape 1 terminée. Restent hors de ce lot : #B15, résultat du CI GitHub distant non lu, exécution Python 3.11 en CI, et la sécurité FastAPI (étape 4). L'étape 2 doit câbler le client HTTP frontend et générer les jetons reCAPTCHA v3 avec les actions exactes `register`, `login`, `forgot_password`.
+
+---
+
+## 18. Étape 2, lot 1 — Client HTTP, configuration et reCAPTCHA v3
+
+### Modifications réelles
+
+| Fichier | Contenu |
+| --- | --- |
+| `frontend/.env.example` | **Nouveau** — `VITE_AUTH_MODE=demo` (défaut), `VITE_API_BASE_URL=http://localhost:3000/api/v1`, `VITE_RECAPTCHA_SITE_KEY` vide. Uniquement des valeurs publiques. |
+| `frontend/.gitignore` | **Modifié** — ignore `.env` et `.env.*`, autorise `.env.example`. Aucun `.env` n'est commité. |
+| `src/lib/auth-config.ts` | **Nouveau** — `authMode()`, `isApiMode()` (toujours `false` sous Vitest), `apiBaseUrl()` (normalise le slash final), `recaptchaSiteKey()`. |
+| `src/lib/auth-token.ts` | **Nouveau** — access token en mémoire uniquement ; `get/set/clearAccessToken`. |
+| `src/lib/api.ts` | **Nouveau** — `fetch` avec `credentials: 'include'`, enveloppe déballée, `ApiError` typée, bearer en mémoire, refresh 401 **single-flight** et retry unique. |
+| `src/lib/recaptcha.ts` | **Nouveau** — chargement différé du script v3, actions exactes `CAPTCHA_ACTIONS = { register, login, forgotPassword: 'forgot_password' }`, rejet d'une action inattendue. |
+| `src/lib/api.test.ts` | **Nouveau** — 10 tests : config, enveloppe, erreurs, bearer, absence de token dans `localStorage`, non-refresh sur endpoint public, refresh concurrent unique, échec de refresh. |
+| `src/lib/recaptcha.test.ts` | **Nouveau** — 5 tests : une action par endpoint, action invalide rejetée, aucun script chargé si la clé est vide. |
+
+### Contraintes vérifiées
+
+- Aucun secret : `VITE_*` est public par conception, les clés sont soit vides soit des valeurs de développement ; aucun `.env` n'est versionné et le `.gitignore` empêche un ajout accidentel.
+- Aucun composant, store ou service mock modifié : les 44 tests initiaux passent toujours et l'identifiant frontend `u1` n'est pas mélangé à un `ObjectId`.
+- Le mode test est verrouillé sur `demo` : une variable d'environnement ambiante ne peut pas faire appeler une API réelle par la suite Vitest.
+- Le cookie de refresh reste HttpOnly côté navigateur ; le JavaScript ne lit ni n'écrit de refresh token.
+
+### Validation réelle
+
+| Commande | Résultat |
+| --- | --- |
+| `npx tsc --noEmit -p tsconfig.app.json` | OK, aucune erreur. |
+| `npm test` | **10 fichiers / 59 tests passés** (8 fichiers / 44 avant le lot). |
+| `npm run lint` | **0 erreur / 35 warnings**, tous préexistants (aucun nouveau). |
+| `npm run build` | **OK** — 3658 modules transformés, 13,77 s. |
+| `git diff --check` | Aucune erreur. |
+
+### Reste ouvert
+
+Le client HTTP n'est pas encore utilisé par l'UI : le fournisseur `AuthProvider` d'API, l'état de challenge OTP dans le store et les écrans login/register/reset sont les lots 2 et 3. Aucune donnée métier n'est encore chargée depuis le backend (étape 3).
