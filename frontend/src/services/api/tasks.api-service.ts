@@ -3,13 +3,17 @@
 // ============================================================
 // Only endpoints that really exist on TasksController are called here:
 // GET /tasks, /tasks/stats, /tasks/:id ; POST /tasks ; PATCH /tasks/:id,
-// PATCH /tasks/:id/status ; DELETE /tasks/:id. There is no /tasks/all
-// route, so getAll() pages through the real list endpoint (100 per page).
+// PATCH /tasks/:id/status ; DELETE /tasks/:id ; and the three comment routes
+// GET/POST /tasks/:id/comments + DELETE /tasks/:id/comments/:commentId.
+// There is no /tasks/all route, so getAll() pages through the real list
+// endpoint (100 per page).
 //
 // The backend enforces 13 allowed status transitions and validates all
 // ObjectId references. Demo-only fields (isLate, comments on write) are
 // never sent; isLate is recomputed locally from the API dueDate/status.
-// No localStorage and no invented endpoint.
+// POST /comments accepts only { content }: the author always comes from the
+// signed JWT, never from a caller-supplied userId. No localStorage and no
+// invented endpoint.
 // ============================================================
 import { apiRequest, ApiError } from '@/lib/api';
 import { toPaginated } from './pagination';
@@ -212,6 +216,42 @@ export const tasksApiService = {
   async delete(id: string): Promise<void> {
     if (!isOpaqueId(id)) throw new Error('Identifiant tâche invalide pour l’API.');
     await apiRequest(`/tasks/${id}`, { method: 'DELETE' });
+  },
+
+  /** GET /tasks/:id/comments returns comments only (not the parent task). */
+  async listComments(taskId: string): Promise<TaskComment[]> {
+    if (!isOpaqueId(taskId)) throw new Error('Identifiant tâche invalide pour l’API.');
+    const rows = await apiRequest<Array<Record<string, unknown>>>(
+      `/tasks/${taskId}/comments`,
+    );
+    return (Array.isArray(rows) ? rows : [])
+      .filter((comment): comment is Record<string, unknown> => !!comment && typeof comment === 'object')
+      .map(comment => mapApiComment(comment, taskId));
+  },
+
+  /**
+   * POST /tasks/:id/comments takes `{ content }` only. `userId` is deliberately
+   * not part of the signature: the backend derives the author from the token.
+   * Returns the updated task, matching the mock service's addComment().
+   */
+  async addComment(taskId: string, content: string): Promise<StoredTask> {
+    if (!isOpaqueId(taskId)) throw new Error('Identifiant tâche invalide pour l’API.');
+    const trimmed = typeof content === 'string' ? content.trim() : '';
+    if (!trimmed) throw new Error('Le commentaire ne peut pas être vide.');
+    if (trimmed.length > 2000) throw new Error('Le commentaire ne peut pas dépasser 2000 caractères.');
+    const raw = await apiRequest<Record<string, unknown>>(`/tasks/${taskId}/comments`, {
+      method: 'POST',
+      body: { content: trimmed },
+    });
+    return mapApiTask(raw);
+  },
+
+  /** DELETE /tasks/:id/comments/:commentId returns `{ id, deleted: true }`. */
+  async removeComment(taskId: string, commentId: string): Promise<void> {
+    if (!isOpaqueId(taskId) || !isOpaqueId(commentId)) {
+      throw new Error('Identifiant tâche ou commentaire invalide pour l’API.');
+    }
+    await apiRequest(`/tasks/${taskId}/comments/${commentId}`, { method: 'DELETE' });
   },
 
   /** Backend stats use byStatus; map to the demo counters the UI reads. */

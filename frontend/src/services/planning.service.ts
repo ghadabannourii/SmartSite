@@ -2,14 +2,16 @@
 // SmartSite AI – Planning (tasks) service facade
 // ============================================================
 // Demo mode keeps the complete localStorage workflow. API mode delegates to
-// the real NestJS tasks endpoints; progress reports (relevés d'avancement)
-// are a separate backend domain and stay on the mock service for now, so
-// they are deliberately NOT exposed here as if they were real.
+// the real NestJS tasks endpoints, including the three /tasks/:id/comments
+// routes; progress reports (relevés d'avancement) are a separate backend
+// domain and stay on the mock service, so they are deliberately NOT exposed
+// here as if they were real.
 // ============================================================
 import { isApiMode } from '@/lib/auth-config';
 import { tasksApiService } from './api/tasks.api-service';
 import { planningMockService } from './mock/planning.mock-service';
 import type { StoredTask } from './mock/planning.mock-service';
+import type { TaskComment } from '@/types';
 
 export type {
   StoredTask,
@@ -44,6 +46,32 @@ export const planningService = {
     isApiMode() ? tasksApiService.delete(id) : planningMockService.delete(id),
   getStats: () =>
     isApiMode() ? tasksApiService.getStats() : planningMockService.getStats(),
+
+  /**
+   * Task comments. In API mode the author is derived by the backend from the
+   * signed JWT, so `userId` is accepted only to keep the demo signature stable.
+   */
+  async listComments(taskId: string): Promise<TaskComment[]> {
+    if (isApiMode()) return tasksApiService.listComments(taskId);
+    const task = await planningMockService.getById(taskId);
+    return task?.comments ?? [];
+  },
+  addComment(taskId: string, userId: string, content: string): Promise<StoredTask> {
+    return isApiMode()
+      ? tasksApiService.addComment(taskId, content)
+      : planningMockService.addComment(taskId, userId, content);
+  },
+  async removeComment(taskId: string, commentId: string): Promise<void> {
+    if (isApiMode()) {
+      await tasksApiService.removeComment(taskId, commentId);
+      return;
+    }
+    const task = await planningMockService.getById(taskId);
+    if (!task) throw new Error('Tâche introuvable.');
+    await planningMockService.update(taskId, {
+      comments: (task.comments ?? []).filter(comment => comment.id !== commentId),
+    });
+  },
 };
 
 export type PlanningTaskStats = Awaited<ReturnType<typeof planningService.getStats>>;

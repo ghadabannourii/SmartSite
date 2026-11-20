@@ -1496,4 +1496,41 @@ de permission ni contrat d'API n'a été modifié.
 Les services globaux sans `projectId` dans leur schéma (matériaux, fournisseurs, clients, audit)
 restent non cloisonnés ; avec la matrice 7 rôles / 54 permissions par défaut, un `CLIENT` ne peut
 pas les atteindre, mais un octroi manuel de permission exposerait des données globales. Le portail
-client et la messagerie n'ont pas encore d'API dédiée.")
+client et la messagerie n'ont pas encore d'API dédiée.
+
+---
+
+## 41. Étape 3 — adaptateur API des commentaires de tâches
+
+### Écart constaté
+
+Le backend NestJS expose déjà `GET/POST /tasks/:id/comments` et
+`DELETE /tasks/:id/comments/:commentId` (permissions `tasks.read` / `tasks.update`), mais le
+frontend n'avait qu'un `addComment()` dans le service **démo**. En mode API, aucune façade ne
+permettait d'appeler ces routes : la fonctionnalité existait côté serveur sans être atteignable.
+
+### Modifications réelles
+
+| Fichier | Contenu |
+| --- | --- |
+| `frontend/src/services/api/tasks.api-service.ts` | Nouveaux `listComments(taskId)`, `addComment(taskId, content)` et `removeComment(taskId, commentId)`. Validation des ObjectId, `{ content }` seul (trim, 1–2000 caractères), mappage des commentaires, retour de la tâche mise à jour pour `addComment()`. Le `userId` n'est **jamais** envoyé : l'auteur vient du JWT signé. |
+| `frontend/src/services/planning.service.ts` | Expose les trois méthodes avec repli démo : `listComments` lit `getById().comments`, `addComment` délègue au mock, `removeComment` filtre les commentaires via `update()`. Le mode API garde la signature `addComment(taskId, userId, content)` pour ne pas casser un futur appel UI, mais ignore `userId`. |
+| `frontend/src/test/api-business.test.ts` | **4 tests ajoutés** : mappage de `GET /comments`, corps strict `{ content }` sans `userId`, rejet avant HTTP des valeurs vides/trop longues/ids démo, et `DELETE /comments/:commentId` exact. |
+
+Aucune route, permission ni identifiant n'a été modifié côté backend ; le mode démo conserve son
+comportement localStorage d'origine.
+
+### Validation réelle
+
+| Commande | Résultat |
+| --- | --- |
+| `cd frontend && npm test` | **16 fichiers / 154 tests passés** (150 avant le lot + 4). |
+| `cd frontend && npx tsc --noEmit` | Aucune erreur. |
+| `cd frontend && npm run lint` | **0 erreur** (36 warnings préexistants). |
+| `cd frontend && npm run build` | OK. |
+| `git diff --check` | Aucune erreur. |
+
+### Reste ouvert
+
+Les autres domaines métier restent pilotés par le mock en mode API (matériaux, achats, incidents,
+portail client, audit). L'IA reste simulée et non branchée au frontend.

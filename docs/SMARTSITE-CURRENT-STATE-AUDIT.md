@@ -641,3 +641,13 @@ Règle de séquencement : une étape bloquante est documentée ; seuls les trava
 | Non-régression | Routes de détail déjà protégées par `assertProjectAccess()` inchangées ; aucun contrat d'API ni identifiant de permission modifié. |
 | Tests | Backend **12 fichiers / 120 tests**, E2E **4 fichiers / 60 tests**, build OK, lint 0 erreur. Détails dans le rapport d'implémentation section 40. |
 | Reste ouvert | Services globaux sans `projectId` de schéma (matériaux, fournisseurs, clients, audit) protégés par les permissions par défaut uniquement ; portail/messagerie sans API dédiée. |
+
+### Addendum — commentaires de tâches (adaptateur API, étape 3)
+
+| Élément | Détail |
+| --- | --- |
+| Écart résolu | Les routes NestJS de commentaires existaient mais aucun adaptateur frontend ne les appelait : la fonctionnalité était inaccessible en mode API. |
+| Correctif | `tasksApiService` + façade `planningService` avec repli démo ; `userId` non transmis en mode API (auteur issu du JWT). |
+| Non-régression | Aucune route/permission modifiée ; le mode démo garde son localStorage d'origine. |
+| Tests | Frontend **16 fichiers / 154 tests**, typecheck OK, lint 0 erreur, build OK. Détails dans le rapport section 41. |
+| Reste ouvert | Matériaux, achats, incidents, portail client et audit restent pilotés par le mock en mode API. |

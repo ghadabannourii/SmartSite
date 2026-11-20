@@ -761,3 +761,13 @@ Validation FastAPI : **206 passed**. Détails dans la section 39 du rapport.
 | `backend/src/modules/client-scope-regression.spec.ts` | Étendu | 14 tests de non-régression (périmètre CLIENT, projet possédé, rôle interne). |
 
 Validation backend : build OK · unitaires **12 fichiers / 120 tests** · E2E **4 fichiers / 60 tests** · lint 0 erreur. Détails dans la section 40 du rapport.
+
+### Étape 3 — adaptateur API des commentaires de tâches
+
+| Fichier | Nature | Contenu |
+| --- | --- | --- |
+| `frontend/src/services/api/tasks.api-service.ts` | Modifié | `listComments` / `addComment` / `removeComment` branchés sur les vraies routes NestJS ; `{ content }` seul, jamais de `userId`. |
+| `frontend/src/services/planning.service.ts` | Modifié | Façade API + repli démo pour les trois méthodes. |
+| `frontend/src/test/api-business.test.ts` | Étendu | 4 tests HTTP (liste, corps strict, validations avant appel, suppression). |
+
+Validation frontend : **16 fichiers / 154 tests**, typecheck OK, lint 0 erreur, build OK. Détails dans la section 41 du rapport.

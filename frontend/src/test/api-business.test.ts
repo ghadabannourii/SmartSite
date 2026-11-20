@@ -27,6 +27,7 @@ const planningMock = vi.hoisted(() => ({
   getById: vi.fn(),
   create: vi.fn(),
   update: vi.fn(),
+  addComment: vi.fn(),
   reopen: vi.fn(),
   delete: vi.fn(),
   getStats: vi.fn(),
@@ -664,6 +665,75 @@ describe('tasks — API mode', () => {
     await planningService.delete(TASK_ID);
 
     expect(http.request).toHaveBeenCalledWith(`/tasks/${TASK_ID}`, { method: 'DELETE' });
+  });
+
+  it('lists comments from the real route and maps the taskId onto each row', async () => {
+    http.request.mockResolvedValueOnce([{
+      id: '65f0c3a2b9d4e8f1a2b3c4e3',
+      userId: '65f0c3a2b9d4e8f1a2b3c4d7',
+      content: 'Prêt pour coulage',
+      createdAt: '2027-01-10T00:00:00.000Z',
+    }]);
+
+    const comments = await planningService.listComments(TASK_ID);
+
+    expect(http.request).toHaveBeenCalledWith(`/tasks/${TASK_ID}/comments`);
+    expect(comments).toEqual([{
+      id: '65f0c3a2b9d4e8f1a2b3c4e3',
+      taskId: TASK_ID,
+      userId: '65f0c3a2b9d4e8f1a2b3c4d7',
+      content: 'Prêt pour coulage',
+      createdAt: '2027-01-10T00:00:00.000Z',
+    }]);
+  });
+
+  it('posts only { content } and never forwards a caller-supplied userId', async () => {
+    http.request.mockResolvedValueOnce({
+      ...apiTask,
+      comments: [...apiTask.comments, {
+        id: '65f0c3a2b9d4e8f1a2b3c4e9',
+        taskId: TASK_ID,
+        userId: '65f0c3a2b9d4e8f1a2b3c4d7',
+        content: 'Coulage terminé',
+        createdAt: '2027-01-11T00:00:00.000Z',
+      }],
+    });
+
+    const updated = await planningService.addComment(
+      TASK_ID,
+      '65f0c3a2b9d4e8f1a2b3c4d7',
+      '  Coulage terminé  ',
+    );
+
+    expect(http.request).toHaveBeenCalledWith(`/tasks/${TASK_ID}/comments`, {
+      method: 'POST',
+      body: { content: 'Coulage terminé' },
+    });
+    expect(updated.comments).toHaveLength(2);
+    expect(planningMock.addComment).not.toHaveBeenCalled();
+  });
+
+  it('rejects empty, oversized and demo-id comments before any HTTP call', async () => {
+    await expect(planningService.addComment(TASK_ID, 'u1', '   ')).rejects.toThrow(/vide/);
+    await expect(planningService.addComment(TASK_ID, 'u1', 'x'.repeat(2001))).rejects.toThrow(/2000/);
+    await expect(planningService.listComments('tk1')).rejects.toThrow(/invalide/);
+    await expect(planningService.removeComment('tk1', 'cm1')).rejects.toThrow(/invalide/);
+    expect(http.request).not.toHaveBeenCalled();
+    expect(planningMock.addComment).not.toHaveBeenCalled();
+  });
+
+  it('deletes the exact comment through DELETE /tasks/:id/comments/:commentId', async () => {
+    http.request.mockResolvedValueOnce({
+      id: '65f0c3a2b9d4e8f1a2b3c4e3',
+      deleted: true,
+    });
+
+    await planningService.removeComment(TASK_ID, '65f0c3a2b9d4e8f1a2b3c4e3');
+
+    expect(http.request).toHaveBeenCalledWith(
+      `/tasks/${TASK_ID}/comments/65f0c3a2b9d4e8f1a2b3c4e3`,
+      { method: 'DELETE' },
+    );
   });
 });
 
