@@ -22,6 +22,7 @@
 - [Partie VI — Finalisation 2026-11-20 : 16 points, corrections et validations](#partie-vi)
 - [Partie VII — Guide de démonstration complet et commandes de vérification](#partie-vii)
 - [Partie VIII — Addendum final : état réel après corrections](#partie-viii)
+- [Partie IX — Registre d'audit complet des livrables](#partie-ix)
 
 ---
 
@@ -2014,11 +2015,111 @@ frontend dans cette itération.
 | CRUD équipes | Finalisé dans `pages/employees/Employees.tsx` et `services/mock/employees.mock-service.ts`. |
 | IA | Toujours simulée et explicitement étiquetée : Copilot, RAG lexical, 7 moteurs de règles, Vision scriptée, Tool Calling démonstratif, FastAPI `simulated: true`. |
 | HTTP | **Aucun appel ajouté**. Préparation complète dans `docs/SMARTSITE-PHASE7-INTEGRATION.md`. |
-| Commit / push | Poussé sur `origin/feature/backend-fastapi` dans `3e33ef2` (ce correctif documentaire est inclus dans un commit de suivi). |
+| Commit / push | Poussé sur `origin/feature/backend-fastapi` : `3e33ef2` (livrables) puis `261f257` (réconciliation documentaire). |
 
 Rapports de clôture :
 
 - [`docs/SMARTSITE-FINAL-AUDIT.md`](docs/SMARTSITE-FINAL-AUDIT.md) — audit avant corrections.
-- [`docs/SMARTSITE-IMPLEMENTATION-REPORT.md`](docs/SMARTSITE-IMPLEMENTATION-REPORT.md) — bugs corrigés, fichiers, tests réels, restes, recommandations.
-- [`docs/SMARTSITE-PHASE7-INTEGRATION.md`](docs/SMARTSITE-PHASE7-INTEGRATION.md) — matrice de correspondance et plan HTTP/JWT/OTP/cookies/erreurs/pagination/upload/audit/temps réel/FastAPI JWT/RBAC.
 - [`docs/FRONTEND-REMAINING-WORK.md`](docs/FRONTEND-REMAINING-WORK.md) — rapport 16 points avec addendum final.
+
+---
+
+<a id="partie-ix"></a>
+
+## Partie IX — Registre d'audit complet des livrables
+
+> Cette section répond à la demande d'audit exhaustif de **tout ce qui a été généré et modifié** lors
+> de la passe finale. Elle recense chaque fichier par son rôle et sa preuve de validation. Les
+> commit/push correspondants sont `3e33ef2` puis `261f257` sur `origin/feature/backend-fastapi`.
+
+### 1. Synthèse chiffrée
+
+| Indicateur | Valeur réelle |
+| --- | --- |
+| Fichiers créés | **9** : 3 documents de clôture, 3 fichiers de test frontend, 3 specs backend. |
+| Fichiers modifiés | **22** : 1 workflow CI, 1 README, 1 rapport frontend, 11 pages React, 8 services/helpers mock. |
+| Total livré | **31 fichiers**, **+3 002 / −443 lignes** (`3e33ef2`). |
+| Correctif documentaire | **3 fichiers**, **+7 / −6 lignes** (`261f257`), déjà inclus dans les 31 fichiers ci-dessus. |
+| Tests ajoutés | **16 tests frontend** (3 fichiers) + **21 tests backend** (3 specs). |
+| Tests finaux | **44 frontend / 42 backend / 29 FastAPI**, tous passés. |
+| CI | **12 jobs** (4 frontend, 6 backend, 1 FastAPI, 1 gate). |
+| Fichiers exclus | **11 entrées** backend préexistantes, laissées intactes. |
+
+### 2. Fichiers générés
+
+| Fichier | Type | Rôle / contenu | Preuve |
+| --- | --- | --- | --- |
+| `docs/SMARTSITE-FINAL-AUDIT.md` | Audit | Matrice complète `Module / Fonctionnalité / État réel / Problème identifié / Action nécessaire / Priorité`, produite avant toute correction. | 102 lignes, synthèse par domaine et risques prioritaires. |
+| `docs/SMARTSITE-IMPLEMENTATION-REPORT.md` | Rapport | État initial, conservé, terminé, 18 bugs corrigés, inventaire, tests réels, restes, intégration, commandes, recommandations. | 290 lignes, §4 et §6. |
+| `docs/SMARTSITE-PHASE7-INTEGRATION.md` | Préparation HTTP | Matrice `Frontend / Service mock / Endpoint / Écart` et plan JWT, refresh, OTP, cookies, erreurs, pagination, upload, audit, temps réel, FastAPI JWT/RBAC. | 217 lignes, aucun appel HTTP ajouté. |
+| `frontend/src/test/mock-workflows.test.ts` | Test frontend | 6 tests : cycle de vie équipes, conflits/responsable, périmètre CLIENT ambigu, stocks et demandes, audit CSV réel. | Inclus dans les 44 tests frontend. |
+| `frontend/src/test/procurement-planning-incidents.test.ts` | Test frontend | 5 tests : cycle PO, réception partielle et stock accepté, planning, avancement borné, transitions incidents. | Inclus dans les 44 tests frontend. |
+| `frontend/src/test/ai-reports.test.ts` | Test frontend | 5 tests : copilot/RAG/Vision étiquetés simulation, KPI/périmètre reporting, exports CSV/JSON. | Inclus dans les 44 tests frontend. |
+| `backend/src/common/constants/permissions.spec.ts` | Spec backend | 7 tests : parité des 54 permissions frontend/backend, groupes, actions, matrice de rôles, invariants SUPER_ADMIN. | Inclus dans les 42 tests backend. |
+| `backend/src/common/constants/workflow-status.spec.ts` | Spec backend | 5 tests : graphes de transitions clos (demandes, commandes, incidents) et vocabulaires uniques. | Inclus dans les 42 tests backend. |
+| `backend/src/common/utils/security-crypto.spec.ts` | Spec backend | 9 tests : HMAC OTP, SHA-256, jetons, Argon2id mocké, politique de mot de passe. | Inclus dans les 42 tests backend. |
+
+### 3. Fichiers modifiés
+
+| Fichier | Domaine | Modification apportée | Vérification |
+| --- | --- | --- | --- |
+| `.github/workflows/ci.yml` | CI | `frontend/**` ajouté aux `paths`, 4 jobs frontend, artifact `frontend-dist`, `if-no-files-found: ignore`, gate à 12 jobs. | Parsing YAML : 12 jobs. |
+| `README.md` | Documentation | Consolidation de l'état réel, addendum final et présent registre d'audit. | Partie VIII + Partie IX. |
+| `docs/FRONTEND-REMAINING-WORK.md` | Documentation | Addendum final : statuts réconciliés, 44/42/29 tests, CRUD équipes terminé. | Section « Addendum final ». |
+| `frontend/src/pages/Dashboard.tsx` | Dashboard | KPI et panneaux filtrés par permissions et périmètre CLIENT. | Suite frontend complète. |
+| `frontend/src/pages/ai/AICopilot.tsx` | IA | Mentions de simulation, gardes de permissions, filtrage des conversations, stabilisation des hooks. | `ai-reports.test.ts`. |
+| `frontend/src/pages/ai/ComputerVision.tsx` | IA | Libellé « simulation », validation/quota, permissions et messages d'erreur. | `ai-reports.test.ts`. |
+| `frontend/src/pages/ai/ToolCalling.tsx` | IA | `mountedRef` pour les callbacks async, permissions et confirmations renforcées. | 3 exécutions `npm test` sans erreur post-démontage. |
+| `frontend/src/pages/audit/AuditLogs.tsx` | Audit | Auteur issu de `currentUserId()`, IP fabriquée supprimée, export CSV fiable. | `mock-workflows.test.ts`. |
+| `frontend/src/pages/employees/Employees.tsx` | RH | CRUD Équipes complet : création, modification, consultation, toggle, suppression, recherche, filtres, tri, pagination, permissions, conflits. | `mock-workflows.test.ts`. |
+| `frontend/src/pages/incidents/IncidentDetail.tsx` | Incidents | Erreur de chargement affichée avant « introuvable », bouton « Réessayer », permissions. | Suite frontend complète. |
+| `frontend/src/pages/materials/MaterialsEnhanced.tsx` | Stocks | Matériaux supprimés non réinjectés, gardes UI et permissions appliquées. | Tests stocks et suite complète. |
+| `frontend/src/pages/planning/Planning.tsx` | Planning | Actions sensibles protégées par `tasks.create` / `tasks.update`. | Suite frontend complète. |
+| `frontend/src/pages/progress/Progress.tsx` | Avancement | Tri de tendance sur date ISO, tous les `taskIds` enregistrés. | `procurement-planning-incidents.test.ts`. |
+| `frontend/src/pages/projects/ProjectForm.tsx` | Projets | Coordonnée `0` acceptée, `code` optionnel à la création. | `tsc` + lint + build. |
+| `frontend/src/services/mock/client-scope.ts` | Sécurité démo | Comparaison invalide `teamIds` ↔ IDs utilisateur supprimée. | `mock-workflows.test.ts`. |
+| `frontend/src/services/mock/current-user.ts` | Sécurité démo | Un acteur explicite n'est plus écrasé par l'utilisateur courant. | Tests de transitions (approbation `u2`, correcteur `u6`). |
+| `frontend/src/services/mock/delivery-tracking.service.ts` | Livraisons | ETA/retard calculés depuis `estimatedArrival` / `deliveredAt`. | Test ETA/réception partielle. |
+| `frontend/src/services/mock/employees.mock-service.ts` | RH | CRUD équipes, rejet des doublons et d'un responsable hors membres, synchronisation projets. | `mock-workflows.test.ts`. |
+| `frontend/src/services/mock/procurement.mock-service.ts` | Achats | Statut initial `DRAFT` accepté lors de la création d'une commande. | Test cycle PO. |
+| `frontend/src/services/mock/projects.mock-service.ts` | Projets | Snapshot d'audit capturé avant la mutation de restauration. | Relecture + suite complète. |
+| `frontend/src/services/mock/rag.mock.ts` | IA | Comparateur de tri parenthesé (score/date). | `ai-reports.test.ts`. |
+| `frontend/src/services/mock/reports.mock-service.ts` | Reporting | KPI/statuts/périmètre recalculés, séries statiques et fallback supprimés. | `ai-reports.test.ts`. |
+
+### 4. Fichiers volontairement exclus des commits
+
+| Fichier / entrée | Raison |
+| --- | --- |
+| `backend/src/common/utils/serialize.util.ts` | Travail backend préexistant dans l'arbre de travail, non demandé. |
+| `backend/test/phase1-smoke.e2e-spec.ts` | Idem. |
+| `backend/vitest.config.e2e.ts` | Idem. |
+| `backend/.github/` | Copie obsolète non suivie ; `.github/workflows/ci.yml` à la racine reste la source canonique. |
+| `backend/test/auth.e2e-spec.ts` | Suite e2e locale préexistante, non incluse. |
+| `backend/test/business.e2e-spec.ts` | Suite e2e locale préexistante, non incluse. |
+| `backend/test/global-setup.ts` | Setup e2e local préexistant, non inclus. |
+| `backend/test/helpers/` | Helpers e2e locaux préexistants, non inclus. |
+| `backend/test/probe-mms.mjs` | Script local préexistant, non inclus. |
+| `backend/test/rbac.e2e-spec.ts` | Suite e2e locale préexistante, non incluse. |
+| `backend/test/setup-env.ts` | Setup e2e local préexistant, non inclus. |
+
+### 5. Historique des commits poussés
+
+| Commit | Objet |
+| --- | --- |
+| `cf1dbc1` | `feat(fastapi): add standalone simulated AI service` |
+| `1d8a831` | `test(fastapi): add unit tests and FastAPI CI job` |
+| `33780a8` | `test(backend): add unit specs so test:cov finds tests` |
+| `ccb8006` | `feat(frontend): finalize mock business workflows, RBAC and AI simulation` |
+| `41e34f1` | `docs: record final delivery commit in frontend report` |
+| `3e33ef2` | `Finalise audit, tests and CI across frontend and docs` |
+| `261f257` | `docs: reconcile delivery status with pushed final commit` |
+
+PR de création : `https://github.com/ghadabannourii/SmartSite/pull/new/feature/backend-fastapi`.
+
+### 6. Conclusion de l'audit de livraison
+
+Chaque fichier généré ou modifié par cette passe est nommé ci-dessus, avec son rôle et sa preuve de
+validation. Aucun fichier hors de ce registre n'a été touché par la mission. Le travail restant est
+exclusivement celui documenté dans `docs/SMARTSITE-IMPLEMENTATION-REPORT.md` §7 et
+`docs/SMARTSITE-PHASE7-INTEGRATION.md` §4 : durcissement backend, authentification FastAPI, contrats IA
+communs et intégration HTTP future, tous hors périmètre de cette passe.
