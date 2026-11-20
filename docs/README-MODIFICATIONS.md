@@ -225,6 +225,18 @@ Seules les routes utilisateur sont appelées : `GET/PATCH /settings` (plateforme
 
 Validation : typecheck OK · `api-business` **48/48** · **14 fichiers / 137 tests** · lint **0 erreur / 35 warnings préexistants** · build OK (3681 modules, 15,79 s) · `git diff --check` propre.
 
+### 2.15 Étape 3, lot 7 — création d'utilisateur API (3 fichiers modifiés)
+
+| Fichier | Rôle réel |
+| --- | --- |
+| `frontend/src/pages/users/Users.tsx` | Liste, création, modification, bascule et suppression via `usersService` ; mot de passe initial exigé seulement à la création API, champ masqué en démo, mot de passe retiré avant l'appel au mock, bouton reset masqué en API. |
+| `frontend/src/services/api/users.api-service.ts` | Commentaire du contrat `POST /users` mis à jour : le mot de passe est maintenant collecté par le formulaire API. Whitelist et mapping inchangés. |
+| `frontend/src/test/api-business.test.ts` | Étendu de 48 à 50 tests : création avec mot de passe et champs autorisés, suppression des champs démo (`userId`, `lastLogin`, inconnus), refus sans mot de passe avant HTTP, aucun appel au mock en API. |
+
+`POST /users` est désormais réellement utilisé par l'interface. Le corps ne contient que les champs de `CreateUserDto` ; aucun `u1`, aucun mot de passe envoyé au mock ou stocké en `localStorage`, aucun secret ni nouveau `VITE_*`. Le bouton de réinitialisation reste démo car le backend n'a pas de route dédiée dans `/users` (#F7).
+
+Validation : typecheck OK · `api-business` **50/50** · **14 fichiers / 139 tests** · lint **0 erreur / 35 warnings préexistants** · build OK (3681 modules, 14,12 s) · `git diff --check` propre.
+
 ---
 
 ## 3. Utilisateurs, rôles et permissions

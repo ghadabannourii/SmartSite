@@ -688,7 +688,7 @@ Le challenge de reset n'a toujours pas de référence exploitable côté backend
 
 ### Périmètre et écarts relevés dans le code
 
-Le backend expose réellement `GET /projects`, `/projects/all`, `/projects/:id`, `/projects/stats`, `POST /projects`, `PATCH /projects/:id`, `DELETE /projects/:id`, ainsi que les routes `/clients`, `/users`, `/employees`, `/teams` et `/audit-logs`. Il n'existe **aucune** route de corbeille/restauration projet, aucune route d'historique projet dédiée et aucun champ `password` collecté par `Users.tsx` alors que `CreateUserDto` l'exige. Ces différences sont documentées dans la matrice d'état avant intégration ; aucun endpoint n'a été supposé ni le backend modifié.
+Le backend expose réellement `GET /projects`, `/projects/all`, `/projects/:id`, `/projects/stats`, `POST /projects`, `PATCH /projects/:id`, `DELETE /projects/:id`, ainsi que les routes `/clients`, `/users`, `/employees`, `/teams` et `/audit-logs`. Il n'existe **aucune** route de corbeille/restauration projet, aucune route d'historique projet dédiée et aucun champ `password` collecté par `Users.tsx` alors que `CreateUserDto` l'exige (corrigé au lot 7). Ces différences sont documentées dans la matrice d'état avant intégration ; aucun endpoint n'a été supposé ni le backend modifié.
 
 ### Modifications réelles
 
@@ -711,7 +711,7 @@ Le backend expose réellement `GET /projects`, `/projects/all`, `/projects/:id`,
 1. **Aucune écriture simulée en API** : les opérations sans endpoint réel échouent avec un message explicite plutôt que d'écrire `localStorage` ou de renvoyer un faux succès.
 2. **IDs opaques** : aucun ObjectId n'est converti en `u1`/`p1`/`cl1`/`e1` et aucun ID démo n'est envoyé à un `@IsMongoId()`. Un projet API référence des employés et équipes lus depuis la même base.
 3. **Stats et historique** : les compteurs indisponibles côté backend sont à zéro (jamais inventés) et l'historique projet est dérivé des vraies entrées d'audit ; un 403/404 renvoie une liste vide pour ne pas casser la fiche projet.
-4. **Profil** : `updateUser()` utilise désormais la façade utilisateur ; la création d'utilisateur reste bloquée tant que le formulaire ne collecte pas le mot de passe requis par `POST /users`.
+4. **Profil** : `updateUser()` utilise désormais la façade utilisateur ; la création d'utilisateur restait bloquée tant que le formulaire ne collectait pas le mot de passe requis par `POST /users` (corrigé au lot 7).
 5. **Aucune dégradation démo** : aucune simulation, route, permission ni donnée `u1`/`p1` n'a été supprimée ; 7 rôles / 54 permissions inchangés.
 
 ### Validation réelle
@@ -727,7 +727,7 @@ Le backend expose réellement `GET /projects`, `/projects/all`, `/projects/:id`,
 
 ### Reste ouvert
 
-Les écritures employés/équipes, la création d'utilisateur (mot de passe manquant), puis planning, matériaux, achats, incidents, rapports, notifications et IA restent à brancher. #F7 et #F4 demeurent ouverts, FastAPI reste non authentifié (étape 4) et toute l'IA reste simulée et étiquetée (étape 5).
+À l'issue du lot 1, restaient à brancher : écritures employés/équipes, création d'utilisateur (mot de passe non collecté, corrigé au lot 7), planning, matériaux, achats, incidents, rapports, notifications et IA. #F7 et #F4 demeurent ouverts, FastAPI reste non authentifié (étape 4) et toute l'IA reste simulée et étiquetée (étape 5).
 
 ---
 
@@ -768,7 +768,7 @@ Les contrôleurs backend exposent bien `POST/PATCH/DELETE /employees` et `/teams
 
 ### Reste ouvert
 
-Planning, matériaux, achats, incidents, rapports, notifications et IA restent simulés en mode API ; la création d'utilisateur reste bloquée par le formulaire (mot de passe non collecté). #F7 et #F4 demeurent ouverts, FastAPI reste non authentifié (étape 4) et l'IA simulée (étape 5).
+Planning, matériaux, achats, incidents, rapports, notifications et IA restent simulés en mode API ; la création d'utilisateur restait bloquée par le formulaire (mot de passe non collecté, corrigé au lot 7). #F7 et #F4 demeurent ouverts, FastAPI reste non authentifié (étape 4) et l'IA simulée (étape 5).
 
 ---
 
@@ -810,7 +810,7 @@ Planning, matériaux, achats, incidents, rapports, notifications et IA restent s
 
 ### Reste ouvert
 
-Relevés d'avancement (`/progress`) et commentaires de tâches, matériaux, achats, incidents, rapports, notifications et IA restent à brancher ; la création d'utilisateur reste bloquée. #F7 et #F4 demeurent ouverts, FastAPI reste non authentifié (étape 4) et l'IA simulée (étape 5).
+Relevés d'avancement (`/progress`) et commentaires de tâches, matériaux, achats, incidents, rapports, notifications et IA restent à brancher ; la création d'utilisateur restait bloquée (corrigé au lot 7). #F7 et #F4 demeurent ouverts, FastAPI reste non authentifié (étape 4) et l'IA simulée (étape 5).
 
 ---
 
@@ -851,7 +851,7 @@ Relevés d'avancement (`/progress`) et commentaires de tâches, matériaux, acha
 
 ### Reste ouvert
 
-Matériels par relevé et commentaires de tâches, ainsi que matériaux, achats, incidents, rapports, notifications et IA, restent à brancher ; la création d'utilisateur reste bloquée. #F7 et #F4 demeurent ouverts, FastAPI reste non authentifié (étape 4) et l'IA simulée (étape 5).
+Matériels par relevé et commentaires de tâches, ainsi que matériaux, achats, incidents, rapports, notifications et IA, restent à brancher ; la création d'utilisateur restait bloquée (corrigé au lot 7). #F7 et #F4 demeurent ouverts, FastAPI reste non authentifié (étape 4) et l'IA simulée (étape 5).
 
 ---
 
@@ -894,7 +894,7 @@ Matériels par relevé et commentaires de tâches, ainsi que matériaux, achats,
 
 ### Reste ouvert
 
-Les préférences utilisateur sont désormais branchées au lot 6. Notifications temps réel, portail client/messagerie, matériels par relevé, commentaires de tâches, incidents, matériaux, achats, rapports et IA restent à brancher ; la création d'utilisateur reste bloquée. #F7 et #F4 demeurent ouverts, FastAPI reste non authentifié (étape 4) et l'IA simulée (étape 5).
+Les préférences utilisateur sont désormais branchées au lot 6. Notifications temps réel, portail client/messagerie, matériels par relevé, commentaires de tâches, incidents, matériaux, achats, rapports et IA restent à brancher ; la création d'utilisateur restait bloquée (corrigé au lot 7). #F7 et #F4 demeurent ouverts, FastAPI reste non authentifié (étape 4) et l'IA simulée (étape 5).
 
 ---
 
@@ -937,4 +937,43 @@ Le lot 5 avait documenté un repli temporaire : en API, les préférences étaie
 
 ### Reste ouvert
 
-Notifications temps réel, portail client/messagerie, matériels par relevé, commentaires de tâches, création d'utilisateur, incidents, matériaux, achats, rapports et IA restent à brancher. #F7 et #F4 demeurent ouverts, FastAPI reste non authentifié (étape 4) et l'IA simulée (étape 5).
+Notifications temps réel, portail client/messagerie, matériels par relevé, commentaires de tâches, incidents, matériaux, achats, rapports et IA restent à brancher ; la création d'utilisateur est branchée au lot 7. #F7 et #F4 demeurent ouverts, FastAPI reste non authentifié (étape 4) et l'IA simulée (étape 5).
+
+---
+
+## 27. Étape 3, lot 7 — Création d'utilisateur API
+
+### Périmètre et écarts relevés dans le code
+
+`CreateUserDto` exige `password` (10–128 caractères) et `POST /users` applique une whitelist stricte, mais `Users.tsx` appelait encore `usersMockService` pour la liste, la création, la modification, la bascule de statut et la suppression. Son formulaire ne collectait aucun mot de passe : `usersApiService.create()` refusait donc toute création en mode API. Le bouton « Réinitialiser le mot de passe » n'écrivait que `lastLogin` dans le mock et le backend n'expose aucune route dédiée dans `/users`. Le backend n'a pas été modifié et aucun endpoint n'a été supposé.
+
+### Modifications réelles
+
+| Fichier | Contenu |
+| --- | --- |
+| `frontend/src/pages/users/Users.tsx` | Passage aux façades `usersService` et `isApiMode()` ; schéma Zod conditionnel (téléphone backend en API, mot de passe initial obligatoire **uniquement à la création API**), champ masqué en démo, mot de passe retiré avant l'appel au mock, bouton de reset masqué en API. |
+| `frontend/src/services/api/users.api-service.ts` | Commentaire du contrat `POST /users` mis à jour : le mot de passe est désormais collecté par le formulaire en API. Aucun changement de whitelist ni de mapping. |
+| `frontend/src/test/api-business.test.ts` | Étendu de 48 à **50 tests** : création API avec mot de passe et champs whitelistés (`userId`, `lastLogin`, champs inconnus supprimés), refus de création sans mot de passe avant tout HTTP, absence d'appel à `usersMockService.create()`. |
+
+### Décisions documentées
+
+1. **Routes exactes** : `Users.tsx` utilise la façade existante — `GET /users`, `POST /users`, `PATCH /users/:id`, `POST /users/:id/toggle-status` et `DELETE /users/:id`. Aucune route de réinitialisation n'est appelée en API.
+2. **Mot de passe serveur** : en API, le formulaire exige 10 à 128 caractères, conformément à `CreateUserDto`. En démo, aucun champ n'apparaît et le mot de passe n'est jamais envoyé au mock ni persisté dans `localStorage`.
+3. **Whitelist et IDs** : le corps `POST /users` ne contient que les champs autorisés par le DTO ; les identifiants démo (`u1`) et les champs inconnus sont supprimés par l'adaptateur, aucun ObjectId n'entre dans le catalogue `u1`/`u2`.
+4. **Réinitialisation non simulée** : faute de route backend dans `/users`, le bouton démo est masqué en API plutôt que de laisser croire à un envoi d'email réel. Le parcours `/auth/forgot-password` reste générique (#F7).
+5. **Aucune dégradation démo** : le formulaire sans mot de passe, le catalogue `u1`, le reset local et les simulations restent inchangés ; 40 routes, 7 rôles / 54 permissions préservés.
+
+### Validation réelle
+
+| Commande | Résultat |
+| --- | --- |
+| `npx tsc --noEmit -p tsconfig.app.json` | OK, aucune erreur. |
+| `npx vitest run src/test/api-business.test.ts` | **50/50**. |
+| `npm test -- --run` | **14 fichiers / 139 tests passés** (137 avant le lot). |
+| `npm run lint` | **0 erreur / 35 warnings**, tous préexistants (`--quiet` sans erreur). |
+| `npm run build` | **OK** — 3681 modules, 14,12 s. |
+| `git diff --check` | Aucune erreur. |
+
+### Reste ouvert
+
+La réinitialisation de mot de passe (#F7), les notifications temps réel, le portail client/messagerie, les matériels par relevé, les commentaires de tâches, les incidents, matériaux, achats, rapports et l'IA restent à brancher. #F4 demeure ouvert, #B15 reste non bloquant, FastAPI reste non authentifié (étape 4) et l'IA simulée (étape 5).

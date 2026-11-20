@@ -10,7 +10,8 @@ import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { Can } from '@/components/common/PermissionGate';
 import { useModulePermissions } from '@/hooks/usePermission';
 import { Field, FieldGrid, FormActions, SelectInput, TextInput } from '@/components/common/FormFields';
-import { usersMockService } from '@/services/mock/users.mock-service';
+import { usersService } from '@/services/users.service';
+import { isApiMode } from '@/lib/auth-config';
 import { ROLE_LABELS, ROLE_COLORS } from '@/constants/permissions';
 import type { User, UserRole } from '@/types';
 import { toast } from 'sonner';
@@ -36,31 +37,42 @@ const STATUS_OPTIONS = [
 ];
 
 const TUNISIAN_PHONE = /^(\+216[\s.-]?)?([2-57-9]\d[\s.-]?){3}\d$/;
+const API_PHONE = /^\+?[0-9\s().-]{8,25}$/;
 
-const schema = z.object({
+type UserFormPayload = Partial<User> & { password?: string };
+
+// The demo directory has no real password; the backend requires one only on create.
+const schemaFor = (apiMode: boolean, isEdit: boolean) => z.object({
   firstName: z.string().min(2, 'Prénom requis (2 caractères minimum)'),
   lastName: z.string().min(2, 'Nom requis (2 caractères minimum)'),
   email: z.string().min(1, 'Email requis').email('Email invalide'),
-  phone: z.string().min(1, 'Téléphone requis').regex(TUNISIAN_PHONE, 'Numéro tunisien invalide (ex. +216 71 100 001)'),
+  phone: z.string().min(1, 'Téléphone requis').regex(
+    apiMode ? API_PHONE : TUNISIAN_PHONE,
+    apiMode ? 'Numéro invalide (8 à 25 caractères)' : 'Numéro tunisien invalide (ex. +216 71 100 001)',
+  ),
   role: z.enum(['SUPER_ADMIN', 'DIRECTOR', 'PROJECT_MANAGER', 'SITE_MANAGER', 'PROCUREMENT_MANAGER', 'QHSE_MANAGER', 'CLIENT']),
   status: z.enum(['active', 'inactive', 'suspended']),
   department: z.string().optional(),
   jobTitle: z.string().optional(),
+  password: apiMode && !isEdit
+    ? z.string().min(10, '10 caractères minimum (serveur)').max(128, '128 caractères maximum')
+    : z.string().optional(),
 });
 
 type FormValues = {
   firstName: string; lastName: string; email: string; phone: string;
-  role: UserRole; status: User['status']; department: string; jobTitle: string;
+  role: UserRole; status: User['status']; department: string; jobTitle: string; password: string;
 };
 type FieldErrors = Partial<Record<keyof FormValues, string>>;
 
 const EMPTY: FormValues = {
-  firstName: '', lastName: '', email: '', phone: '', role: 'PROJECT_MANAGER', status: 'active', department: '', jobTitle: '',
+  firstName: '', lastName: '', email: '', phone: '', role: 'PROJECT_MANAGER', status: 'active', department: '', jobTitle: '', password: '',
 };
 
-function UserForm({ user, onSave, onClose }: {
+function UserForm({ user, apiMode, onSave, onClose }: {
   user?: User | null;
-  onSave: (data: Partial<User>) => Promise<void>;
+  apiMode: boolean;
+  onSave: (data: UserFormPayload) => Promise<void>;
   onClose: () => void;
 }) {
   const [form, setForm] = useState<FormValues>(EMPTY);
@@ -72,6 +84,7 @@ function UserForm({ user, onSave, onClose }: {
       setForm({
         firstName: user.firstName, lastName: user.lastName, email: user.email, phone: user.phone,
         role: user.role, status: user.status, department: user.department ?? '', jobTitle: user.jobTitle ?? '',
+        password: '',
       });
     } else {
       setForm(EMPTY);
@@ -86,7 +99,7 @@ function UserForm({ user, onSave, onClose }: {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const parsed = schema.safeParse(form);
+    const parsed = schemaFor(apiMode, Boolean(user)).safeParse(form);
     if (!parsed.success) {
       const mapped: FieldErrors = {};
       parsed.error.issues.forEach(issue => { mapped[issue.path[0] as keyof FormValues] = issue.message; });
@@ -96,7 +109,13 @@ function UserForm({ user, onSave, onClose }: {
     }
     setLoading(true);
     try {
-      await onSave({ ...form, assignedProjects: user?.assignedProjects ?? [] });
+      const { password, ...base } = parsed.data;
+      const payload: UserFormPayload = {
+        ...base,
+        assignedProjects: user?.assignedProjects ?? [],
+        ...(apiMode && !user ? { password } : {}),
+      };
+      await onSave(payload);
       onClose();
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : 'Erreur');
@@ -139,6 +158,18 @@ function UserForm({ user, onSave, onClose }: {
           <SelectInput value={form.status} onChange={e => set('status', e.target.value as User['status'])} options={STATUS_OPTIONS} />
         </Field>
       </FieldGrid>
+      {apiMode && !user && (
+        <Field label="Mot de passe initial" required error={errors.password} hint="10 caractères minimum, exigés par le backend">
+          <TextInput
+            type="password"
+            value={form.password}
+            onChange={e => set('password', e.target.value)}
+            placeholder="Mot de passe provisoire"
+            invalid={!!errors.password}
+            autoComplete="new-password"
+          />
+        </Field>
+      )}
       <FormActions onCancel={onClose} submitting={loading} submitLabel={user ? 'Enregistrer' : 'Créer l\'utilisateur'} />
     </form>
   );
@@ -146,6 +177,7 @@ function UserForm({ user, onSave, onClose }: {
 
 export default function Users() {
   const { can } = useModulePermissions('users');
+  const apiMode = isApiMode();
   const [users, setUsers] = useState<User[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -160,20 +192,22 @@ export default function Users() {
 
   const load = () => {
     setLoading(true);
-    usersMockService.list({ page, pageSize: 10, search, role: roleFilter || undefined, status: statusFilter || undefined })
+    usersService.list({ page, pageSize: 10, search, role: roleFilter || undefined, status: statusFilter || undefined })
       .then(r => { setUsers(r.data); setTotal(r.total); })
       .finally(() => setLoading(false));
   };
 
   useEffect(() => { load(); }, [page, search, roleFilter, statusFilter]);
 
-  const handleSave = async (data: Partial<User>) => {
+  const handleSave = async (data: UserFormPayload) => {
     try {
+      const { password, ...base } = data;
       if (editUser) {
-        await usersMockService.update(editUser.id, data);
+        await usersService.update(editUser.id, base);
         toast.success('Utilisateur modifié');
       } else {
-        await usersMockService.create(data as Omit<User, 'id' | 'createdAt' | 'permissions'>);
+        if (apiMode && !password) throw new Error('Mot de passe initial requis.');
+        await usersService.create(apiMode ? { ...base, password: password! } : base);
         toast.success('Utilisateur créé');
       }
       setEditUser(null);
@@ -186,7 +220,7 @@ export default function Users() {
 
   const handleToggleStatus = async (u: User) => {
     try {
-      await usersMockService.toggleStatus(u.id);
+      await usersService.toggleStatus(u.id);
       toast.success(`Compte ${u.status === 'active' ? 'désactivé' : 'activé'}`);
       load();
     } catch (error) {
@@ -197,7 +231,7 @@ export default function Users() {
   const handleDelete = async () => {
     if (!deleteTarget) return;
     try {
-      await usersMockService.delete(deleteTarget.id);
+      await usersService.delete(deleteTarget.id);
       toast.success('Utilisateur supprimé');
       setDeleteTarget(null);
       load();
@@ -207,8 +241,9 @@ export default function Users() {
   };
 
   const handleResetPassword = async (u: User) => {
+    if (apiMode) return; // Backend has no reset route in /users; use /auth/forgot-password later.
     try {
-      await usersMockService.update(u.id, { lastLogin: u.lastLogin });
+      await usersService.update(u.id, { lastLogin: u.lastLogin });
       toast.success(`Email de réinitialisation envoyé à ${u.email}`);
     } catch {
       toast.error('Envoi impossible');
@@ -257,7 +292,7 @@ export default function Users() {
           {can.update && (
             <button onClick={() => handleToggleStatus(u)} className="p-1.5 rounded-lg hover:bg-muted/50 text-muted-foreground" title={u.status === 'active' ? 'Désactiver' : 'Activer'}><ToggleLeft className="w-3.5 h-3.5" /></button>
           )}
-          {can.update && (
+          {can.update && !apiMode && (
             <button onClick={() => handleResetPassword(u)} className="p-1.5 rounded-lg hover:bg-muted/50 text-muted-foreground" title="Réinitialiser le mot de passe"><KeyRound className="w-3.5 h-3.5" /></button>
           )}
           {can.delete && (
@@ -304,7 +339,7 @@ export default function Users() {
       <Dialog open={formOpen} onOpenChange={o => { setFormOpen(o); if (!o) setEditUser(null); }}>
         <DialogContent>
           <DialogHeader><DialogTitle>{editUser ? 'Modifier l\'utilisateur' : 'Nouvel utilisateur'}</DialogTitle></DialogHeader>
-          <UserForm user={editUser} onSave={handleSave} onClose={() => { setFormOpen(false); setEditUser(null); }} />
+          <UserForm user={editUser} apiMode={apiMode} onSave={handleSave} onClose={() => { setFormOpen(false); setEditUser(null); }} />
         </DialogContent>
       </Dialog>
 

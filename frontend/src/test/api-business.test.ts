@@ -52,6 +52,7 @@ const settingsMock = vi.hoisted(() => ({
   savePreferences: vi.fn(),
   resetToDefaults: vi.fn(),
 }));
+const usersMock = vi.hoisted(() => ({ create: vi.fn() }));
 
 vi.mock('@/lib/auth-config', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/auth-config')>();
@@ -83,6 +84,10 @@ vi.mock('@/services/mock/notifications.mock-service', async (importOriginal) => 
 vi.mock('@/services/mock/settings.mock-service', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/mock/settings.mock-service')>();
   return { ...actual, ...settingsMock };
+});
+vi.mock('@/services/mock/users.mock-service', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/services/mock/users.mock-service')>();
+  return { ...actual, create: usersMock.create };
 });
 
 import { projectsService, type ProjectCreatePayload } from '@/services/projects.service';
@@ -208,6 +213,7 @@ beforeEach(() => {
   Object.values(planningMock).forEach(mock => mock.mockReset());
   Object.values(notificationsMock).forEach(mock => mock.mockReset());
   Object.values(settingsMock).forEach(mock => mock.mockReset());
+  Object.values(usersMock).forEach(mock => mock.mockReset());
 });
 
 describe('projects — API mode', () => {
@@ -306,6 +312,49 @@ describe('referential lookups — API mode', () => {
     expect(usersService.peekByEmail('sara@smartsite.tn')).toBeNull();
     expect(usersService.peekAll()).toEqual([]);
     expect(usersMockService.peekByEmail('sara@smartsite.tn')).toBeNull();
+  });
+
+  it('creates an API user with the server-required password and whitelisted fields', async () => {
+    const newId = '65f0c3a2b9d4e8f1a2b3c4da';
+    http.request.mockResolvedValueOnce({
+      id: newId,
+      firstName: 'Sara', lastName: 'Benali', email: 'sara@smartsite.tn',
+      phone: '+216 71 100 001', role: 'PROJECT_MANAGER', status: 'active',
+      assignedProjects: [], permissions: ['users.read'],
+      createdAt: '2026-11-20T10:00:00.000Z', emailVerified: true,
+      mustChangePassword: true,
+    });
+
+    const created = await usersService.create({
+      firstName: 'Sara', lastName: 'Benali', email: 'sara@smartsite.tn',
+      phone: '+216 71 100 001', password: 'Strong@2026!', role: 'PROJECT_MANAGER',
+      status: 'active', department: 'Opérations', jobTitle: 'Chef de Projet',
+      assignedProjects: [], userId: 'u1', lastLogin: '1999-01-01T00:00:00.000Z',
+      unknownDemoField: true,
+    } as never);
+
+    expect(http.request.mock.calls[0][0]).toBe('/users');
+    expect(http.request.mock.calls[0][1].method).toBe('POST');
+    const body = http.request.mock.calls[0][1].body as Record<string, unknown>;
+    expect(Object.keys(body).sort()).toEqual([
+      'assignedProjects', 'department', 'email', 'firstName', 'jobTitle',
+      'lastName', 'password', 'phone', 'role', 'status',
+    ].sort());
+    expect(body.password).toBe('Strong@2026!');
+    expect(body).not.toHaveProperty('userId');
+    expect(body).not.toHaveProperty('lastLogin');
+    expect(body).not.toHaveProperty('unknownDemoField');
+    expect(created.id).toBe(newId);
+    expect(created.email).toBe('sara@smartsite.tn');
+    expect(created.assignedProjects).toEqual([]);
+    expect(usersMock.create).not.toHaveBeenCalled();
+  });
+
+  it('refuses API user creation without a password before any HTTP call', async () => {
+    await expect(usersService.create({ firstName: 'Sara', role: 'PROJECT_MANAGER' })).rejects.toThrow(/mot de passe/i);
+
+    expect(http.request).not.toHaveBeenCalled();
+    expect(usersMock.create).not.toHaveBeenCalled();
   });
 
   it('maps teams returned by /teams/all to the frontend type', async () => {

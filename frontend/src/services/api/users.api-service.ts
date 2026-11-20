@@ -40,7 +40,7 @@ function queryString(params?: { page?: number; pageSize?: number; search?: strin
 }
 
 export interface ApiUserCreatePayload extends Partial<User> {
-  /** Required by POST /users; the demo form does not collect it yet. */
+  /** Required by POST /users; collected by the form only in API mode. */
   password?: string;
 }
 
