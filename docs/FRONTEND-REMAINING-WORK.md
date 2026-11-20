@@ -373,7 +373,7 @@ RBAC (3), rendu métier de 8 écrans) + 16 tests ciblés ajoutés dans la passe 
 
 Le frontend SmartSite AI reste **une application de démonstration autonome** : identité visuelle et stack intactes, parcours métier réels et persistants, IA explicitement simulée et branchée sur les données métier. Les validations locales finales sont toutes au vert (type-check, **44 tests frontend**, lint 0 erreur, build, **42 tests backend**, 29 tests FastAPI). Les seuls points non livrés sont ceux que la mission excluait explicitement (HTTP/NestJS, vrais modèles IA, export PDF) ou qui nécessitent une itération ultérieure (audit responsive exhaustif, i18n arabe, durcissement backend).
 
-**Note de livraison** : les commits déjà poussés sur `origin/feature/backend-fastapi` sont `cf1dbc1`, `1d8a831`, `33780a8`, `ccb8006` et `41e34f1`. Les changements de la passe finale décrits dans l'addendum ci-dessous sont **non commités** et attendent une confirmation explicite. Les fichiers backend préexistants modifiés (`serialize.util.ts`, `vitest.config.e2e.ts`, `test/*.e2e-spec.ts`, `backend/.github/`, etc.) restent volontairement non commités.
+**Note de livraison** : les commits déjà poussés sur `origin/feature/backend-fastapi` sont `cf1dbc1`, `1d8a831`, `33780a8`, `ccb8006`, `41e34f1` et `3e33ef2` (ce dernier contient les changements de la passe finale décrits dans l'addendum ci-dessous). Les fichiers backend préexistants modifiés (`serialize.util.ts`, `vitest.config.e2e.ts`, `test/*.e2e-spec.ts`, `backend/.github/`, etc.) restent volontairement non commités.
 
 ---
 

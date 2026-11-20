@@ -1879,8 +1879,8 @@ Les fichiers backend préexistants non demandés (`serialize.util.ts`, `vitest.c
 dans ces commits.
 
 Les changements de la passe finale (tests ciblés, corrections frontend, CI frontend, documentation de
-clôture) sont également **non commités** : aucune validation, aucun commit ni push n'a été effectué sans
-confirmation explicite. Voir l'inventaire dans `docs/SMARTSITE-IMPLEMENTATION-REPORT.md` §5.
+clôture) ont été commités dans `3e33ef2` et poussés sur `origin/feature/backend-fastapi`. Voir
+l'inventaire dans `docs/SMARTSITE-IMPLEMENTATION-REPORT.md` §5.
 
 ---
 
@@ -2014,7 +2014,7 @@ frontend dans cette itération.
 | CRUD équipes | Finalisé dans `pages/employees/Employees.tsx` et `services/mock/employees.mock-service.ts`. |
 | IA | Toujours simulée et explicitement étiquetée : Copilot, RAG lexical, 7 moteurs de règles, Vision scriptée, Tool Calling démonstratif, FastAPI `simulated: true`. |
 | HTTP | **Aucun appel ajouté**. Préparation complète dans `docs/SMARTSITE-PHASE7-INTEGRATION.md`. |
-| Commit / push | **Aucun** pour cette passe finale ; confirmation explicite requise. |
+| Commit / push | Poussé sur `origin/feature/backend-fastapi` dans `3e33ef2` (ce correctif documentaire est inclus dans un commit de suivi). |
 
 Rapports de clôture :
 

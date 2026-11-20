@@ -286,5 +286,6 @@ natif dans cette version.
 6. **Garder les mocks pour les tests** même après migration : ils servent de référence de comportement et
    de filet de sécurité pour les parcours de démonstration.
 7. **Lire le résultat de la CI distante** après le prochain push, puis archiver la preuve dans ce rapport.
-8. **Ne pas committer/pousser sans confirmation explicite** : les changements de cette passe restent dans
-   l'arbre de travail.
+8. **Commit/push effectués après confirmation** : les changements de cette passe ont été commités dans
+   `3e33ef2` et poussés sur `origin/feature/backend-fastapi` ; les travaux backend préexistants restent
+   exclus.
