@@ -852,3 +852,46 @@ Relevés d'avancement (`/progress`) et commentaires de tâches, matériaux, acha
 ### Reste ouvert
 
 Matériels par relevé et commentaires de tâches, ainsi que matériaux, achats, incidents, rapports, notifications et IA, restent à brancher ; la création d'utilisateur reste bloquée. #F7 et #F4 demeurent ouverts, FastAPI reste non authentifié (étape 4) et l'IA simulée (étape 5).
+
+---
+
+## 25. Étape 3, lot 5 — Notifications réelles
+
+### Périmètre et écarts relevés dans le code
+
+`NotificationsController` expose huit routes utilisables par l'UI (liste paginée, compteur, détail, marquage lu/non lu, suppression unitaire et totale) plus `POST /notifications`, réservé aux administrateurs et non exposé. Le service backend applique un filtre `recipientId = user.id` sur chaque lecture et écriture : contrairement à la démo, aucun `userId` ne doit être envoyé. Le frontend nomme ce champ `userId` et la démo le passe à chaque appel ; un mapping `recipientId → userId` est donc fait une seule fois dans l'adaptateur. Enfin, les préférences de notification vivent dans `localStorage` (`user_preferences`) et aucune route backend n'est branchée côté frontend : en API, la façade renvoie les valeurs par défaut en mémoire plutôt que d'écrire une clé avec un ObjectId. Le backend n'est pas modifié.
+
+### Modifications réelles
+
+| Fichier | Contenu |
+| --- | --- |
+| `frontend/src/services/api/notifications.api-service.ts` | **Nouveau** — mapping des notifications API, `list()` et `getAll()` par pagination de `GET /notifications` (aucune route supposée), `getUnreadCount()`, `getById()` (404 → `null`), marquage lu/non lu, suppressions, whitelist des filtres `ListNotificationsQueryDto`, validation des IDs avant HTTP. |
+| `frontend/src/services/notifications.service.ts` | **Nouveau** — façade démo/API : délègue les lectures/écritures réelles, **ignore `userId` en API**, renvoie `DEFAULT_PREFERENCES` en mémoire et laisse la démo inchangée. |
+| `frontend/src/pages/notifications/Notifications.tsx` | Liste, préférences, marquage lu/tout lu et suppression passent par la façade ; le filtrage local par catégories et les heures de silence restent identiques. |
+| `frontend/src/components/dashboard/DashboardLayout.tsx` | Liste déroulante et compteur non lus passent par la façade. |
+| `frontend/src/pages/Dashboard.tsx` | Notifications récentes du tableau de bord passent par la façade. |
+| `frontend/src/test/api-business.test.ts` | Étendu de 36 à **43 tests** : pagination sans endpoint inventé, mapping `recipientId`, filtres DTO, compteur, mutations et leurs verbes, IDs démo refusés, préférences sans `localStorage`, 404 → `null`. |
+
+### Décisions documentées
+
+1. **Aucun faux endpoint** : la liste est parcourue avec `GET /notifications?page=N&pageSize=100` ; `POST /notifications` (admin) n'apparaît pas dans l'UI.
+2. **Destinataire serveur** : `userId` est accepté pour la compatibilité des appels démo mais jamais transmis en API ; l'acteur est tiré du jeton par le backend. Un `u1` ne peut donc pas être assimilé à un ObjectId.
+3. **Contrapartie de contrat** : `recipientId` est mappé vers `userId` dans l'adaptateur ; les catégories et priorités inconnues retombent sur `system`/`medium` plutôt que de faire échouer l'écran.
+4. **Préférences non persistées en API** : faute de route branchée, la façade renvoie les valeurs par défaut en mémoire et n'écrit pas le catalogue démo avec un ObjectId ; l'écran de paramètres n'a pas été modifié.
+5. **Suppressions concurrentes** : un 404 sur `GET /notifications/:id` donne `null`, sans casser l'affichage.
+6. **Mode démo préservé** : service localStorage, fils du portail, pushes locaux, catégories mute et heures de silence restent strictement inchangés (espions dans les tests).
+
+### Validation réelle
+
+| Commande | Résultat |
+| --- | --- |
+| `npx tsc --noEmit -p tsconfig.app.json` | OK, aucune erreur. |
+| `npx vitest run src/test/api-business.test.ts` | **43/43**. |
+| `npm test -- --run` | **14 fichiers / 132 tests passés** (125 avant le lot). |
+| `npm run lint` | **0 erreur / 35 warnings**, tous préexistants. |
+| `npm run build` | **OK** — 3679 modules, 14,56 s. |
+| `git diff --check` | Aucune erreur. |
+
+### Reste ouvert
+
+Préférences utilisateur et notifications temps réel, portail client/messagerie, matériels par relevé, commentaires de tâches, incidents, matériaux, achats, rapports et IA restent à brancher ; la création d'utilisateur reste bloquée. #F7 et #F4 demeurent ouverts, FastAPI reste non authentifié (étape 4) et l'IA simulée (étape 5).

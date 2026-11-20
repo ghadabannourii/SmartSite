@@ -3,10 +3,10 @@ import { Bell, Check, CheckCheck, Trash2, Filter, Settings2, VolumeX } from 'luc
 import DashboardLayout from '@/components/dashboard/DashboardLayout';
 import { PageHeader } from '@/components/common/PageHeader';
 import { EmptyState } from '@/components/common/EmptyState';
-import { notificationsMockService } from '@/services/mock/notifications.mock-service';
+import { notificationsService } from '@/services/notifications.service';
 import {
   DEFAULT_PREFERENCES, MUTABLE_CATEGORIES, isCategoryMuted, isWithinQuietHours,
-  settingsMockService, type UserPreferences,
+  type UserPreferences,
 } from '@/services/mock/settings.mock-service';
 import { useAuthStore } from '@/stores/auth-store';
 import type { Notification } from '@/types';
@@ -60,8 +60,8 @@ export default function Notifications() {
     if (!user) return;
     setLoading(true);
     const [data, savedPrefs] = await Promise.all([
-      notificationsMockService.list(user.id),
-      settingsMockService.getPreferences(user.id),
+      notificationsService.list(user.id),
+      notificationsService.getPreferences(user.id),
     ]);
     setNotifications(data);
     setPrefs(savedPrefs);
@@ -72,20 +72,20 @@ export default function Notifications() {
 
   const markRead = async (id: string) => {
     if (!user) return;
-    await notificationsMockService.markAsRead(id, user.id);
+    await notificationsService.markAsRead(id, user.id);
     setNotifications(prev => prev.map(n => n.id === id ? { ...n, read: true } : n));
   };
 
   const markAllRead = async () => {
     if (!user) return;
-    await notificationsMockService.markAllAsRead(user.id);
+    await notificationsService.markAllAsRead(user.id);
     setNotifications(prev => prev.map(n => ({ ...n, read: true })));
     toast.success('Toutes les notifications marquées comme lues');
   };
 
   const deleteNotif = async (id: string) => {
     if (!user) return;
-    await notificationsMockService.delete(id, user.id);
+    await notificationsService.delete(id, user.id);
     setNotifications(prev => prev.filter(n => n.id !== id));
     toast.success('Notification supprimée');
   };

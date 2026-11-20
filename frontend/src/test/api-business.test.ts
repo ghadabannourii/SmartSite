@@ -38,6 +38,16 @@ const planningMock = vi.hoisted(() => ({
   validateProgress: vi.fn(),
   deleteProgress: vi.fn(),
 }));
+const notificationsMock = vi.hoisted(() => ({
+  list: vi.fn(),
+  getUnreadCount: vi.fn(),
+  markAsRead: vi.fn(),
+  markAsUnread: vi.fn(),
+  markAllAsRead: vi.fn(),
+  delete: vi.fn(),
+  deleteAll: vi.fn(),
+}));
+const settingsMock = vi.hoisted(() => ({ getPreferences: vi.fn() }));
 
 vi.mock('@/lib/auth-config', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/auth-config')>();
@@ -62,6 +72,14 @@ vi.mock('@/services/mock/planning.mock-service', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/mock/planning.mock-service')>();
   return { ...actual, ...planningMock };
 });
+vi.mock('@/services/mock/notifications.mock-service', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/services/mock/notifications.mock-service')>();
+  return { ...actual, ...notificationsMock };
+});
+vi.mock('@/services/mock/settings.mock-service', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/services/mock/settings.mock-service')>();
+  return { ...actual, ...settingsMock };
+});
 
 import { projectsService, type ProjectCreatePayload } from '@/services/projects.service';
 import { clientsService } from '@/services/clients.service';
@@ -69,6 +87,7 @@ import { usersService } from '@/services/users.service';
 import { employeesService } from '@/services/employees.service';
 import { planningService } from '@/services/planning.service';
 import { progressService } from '@/services/progress.service';
+import { notificationsService } from '@/services/notifications.service';
 import { usersMockService } from '@/services/mock/users.mock-service';
 
 const PROJECT_ID = '65f0c3a2b9d4e8f1a2b3c4d5';
@@ -78,6 +97,7 @@ const TEAM_ID = '65f0c3a2b9d4e8f1a2b3c4de';
 const TASK_ID = '65f0c3a2b9d4e8f1a2b3c4e1';
 const OTHER_TASK_ID = '65f0c3a2b9d4e8f1a2b3c4e2';
 const REPORT_ID = '65f0c3a2b9d4e8f1a2b3c4e4';
+const NOTIFICATION_ID = '65f0c3a2b9d4e8f1a2b3c4e6';
 
 const apiProject = {
   id: PROJECT_ID,
@@ -181,6 +201,8 @@ beforeEach(() => {
   http.request.mockReset();
   Object.values(employeeMock).forEach(mock => mock.mockReset());
   Object.values(planningMock).forEach(mock => mock.mockReset());
+  Object.values(notificationsMock).forEach(mock => mock.mockReset());
+  Object.values(settingsMock).forEach(mock => mock.mockReset());
 });
 
 describe('projects — API mode', () => {
@@ -740,5 +762,133 @@ describe('progress reports — API mode', () => {
     await expect(progressService.deleteProgress('pr1')).rejects.toThrow(/invalide/);
     expect(http.request).not.toHaveBeenCalled();
     expect(planningMock.validateProgress).not.toHaveBeenCalled();
+  });
+});
+
+describe('notifications — API mode', () => {
+  const apiNotification = {
+    id: NOTIFICATION_ID,
+    title: 'Incident résolu',
+    message: 'Le chantier est sécurisé',
+    category: 'incident',
+    priority: 'high',
+    read: false,
+    recipientId: '65f0c3a2b9d4e8f1a2b3c4d7',
+    link: '/incidents/65f0c3a2b9d4e8f1a2b3c4e7',
+    createdAt: '2027-01-14T10:00:00.000Z',
+  };
+
+  it('pages through GET /notifications and maps recipientId to userId', async () => {
+    http.request.mockResolvedValueOnce({
+      data: [apiNotification],
+      meta: { page: 1, pageSize: 100, total: 2, totalPages: 2 },
+    });
+    http.request.mockResolvedValueOnce({
+      data: [{ ...apiNotification, id: '65f0c3a2b9d4e8f1a2b3c4e8', read: true }],
+      meta: { page: 2, pageSize: 100, total: 2, totalPages: 2 },
+    });
+
+    // A demo userId is accepted for call-site compatibility but never sent.
+    const rows = await notificationsService.list('u1');
+
+    expect(http.request.mock.calls.map(call => call[0])).toEqual([
+      '/notifications?page=1&pageSize=100',
+      '/notifications?page=2&pageSize=100',
+    ]);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      id: NOTIFICATION_ID,
+      userId: apiNotification.recipientId,
+      category: 'incident',
+      priority: 'high',
+      read: false,
+      link: apiNotification.link,
+    });
+    expect(notificationsMock.list).not.toHaveBeenCalled();
+  });
+
+  it('passes server-side filters through the real query DTO only', async () => {
+    http.request.mockResolvedValueOnce({ data: [], meta: { page: 1, pageSize: 100, total: 0, totalPages: 0 } });
+    http.request.mockResolvedValueOnce({ data: [], meta: { page: 1, pageSize: 20, total: 0, totalPages: 0 } });
+
+    await notificationsService.list('u1');
+    // The facade currently loads all rows for local muted-category filtering;
+    // the adapter also exposes the server filters for future callers.
+    const { notificationsApiService } = await import('@/services/api/notifications.api-service');
+    await notificationsApiService.list({ unreadOnly: true, category: 'incident', priority: 'urgent' });
+
+    expect(http.request.mock.calls[1][0]).toBe(
+      '/notifications?unreadOnly=true&category=incident&priority=urgent',
+    );
+  });
+
+  it('reads the unread counter from the real count endpoint', async () => {
+    http.request.mockResolvedValueOnce({ count: 7 });
+
+    expect(await notificationsService.getUnreadCount('u1')).toBe(7);
+
+    expect(http.request).toHaveBeenCalledWith('/notifications/count');
+    expect(notificationsMock.getUnreadCount).not.toHaveBeenCalled();
+  });
+
+  it('marks one notification read with the batch endpoint and an ObjectId', async () => {
+    http.request.mockResolvedValueOnce({ updated: 1 });
+
+    await notificationsService.markAsRead(NOTIFICATION_ID, 'u1');
+
+    expect(http.request).toHaveBeenCalledWith('/notifications/mark-read', {
+      method: 'PATCH',
+      body: { ids: [NOTIFICATION_ID] },
+    });
+    await expect(notificationsService.markAsRead('n1', 'u1')).rejects.toThrow(/invalide/);
+    expect(notificationsMock.markAsRead).not.toHaveBeenCalled();
+  });
+
+  it('uses the real mark-all, mark-unread, delete and delete-all routes', async () => {
+    http.request.mockResolvedValueOnce({ updated: 3 });
+    http.request.mockResolvedValueOnce({ updated: 1 });
+    http.request.mockResolvedValueOnce({ id: NOTIFICATION_ID, deleted: true });
+    http.request.mockResolvedValueOnce({ deleted: 2 });
+
+    await notificationsService.markAllAsRead('u1');
+    await notificationsService.markAsUnread(NOTIFICATION_ID);
+    await notificationsService.delete(NOTIFICATION_ID);
+    await notificationsService.deleteAll('u1');
+
+    expect(http.request.mock.calls.map(call => call[0])).toEqual([
+      '/notifications/mark-all-read',
+      `/notifications/${NOTIFICATION_ID}/mark-unread`,
+      `/notifications/${NOTIFICATION_ID}`,
+      '/notifications/all',
+    ]);
+    expect(http.request.mock.calls.map(call => call[1]?.method)).toEqual([
+      'PATCH', 'PATCH', 'DELETE', 'DELETE',
+    ]);
+    expect(notificationsMock.deleteAll).not.toHaveBeenCalled();
+  });
+
+  it('falls back to in-memory default preferences without touching the demo map', async () => {
+    const prefs = await notificationsService.getPreferences('65f0c3a2b9d4e8f1a2b3c4d7');
+
+    expect(prefs).toMatchObject({
+      userId: '65f0c3a2b9d4e8f1a2b3c4d7',
+      pageSize: 20,
+      quietHours: { enabled: false, start: '22:00', end: '07:00' },
+    });
+    expect(settingsMock.getPreferences).not.toHaveBeenCalled();
+    expect(http.request).not.toHaveBeenCalled();
+  });
+
+  it('returns null for a missing notification and rejects demo ids', async () => {
+    const { ApiError } = await import('@/lib/api');
+    http.request.mockRejectedValueOnce(
+      ApiError.from(404, { code: 'NOT_FOUND', message: 'Introuvable' }),
+    );
+
+    expect(await notificationsService.getPreferences('u1')).toMatchObject({ userId: 'u1' });
+    const { notificationsApiService } = await import('@/services/api/notifications.api-service');
+    expect(await notificationsApiService.getById('n1')).toBeNull();
+    expect(await notificationsApiService.getById(NOTIFICATION_ID)).toBeNull();
+    expect(http.request).toHaveBeenCalledWith(`/notifications/${NOTIFICATION_ID}`);
   });
 });

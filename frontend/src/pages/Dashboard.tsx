@@ -11,7 +11,7 @@ import { useAuthStore } from '@/stores/auth-store';
 import { usePermission } from '@/hooks/usePermission';
 import { reportsMockService } from '@/services/mock/reports.mock-service';
 import { projectsService } from '@/services/projects.service';
-import { notificationsMockService } from '@/services/mock/notifications.mock-service';
+import { notificationsService } from '@/services/notifications.service';
 import { planningService } from '@/services/planning.service';
 import { auditMockService } from '@/services/mock/audit.mock-service';
 import { aiMockService } from '@/services/mock/ai.mock-service';
@@ -80,7 +80,7 @@ export default function Dashboard() {
       reportsMockService.getMonthlyProgressData(),
       reportsMockService.getProjectStatusDistribution(),
       projectsService.getAll(),
-      user ? notificationsMockService.list(user.id) : Promise.resolve([] as Notification[]),
+      user ? notificationsService.list(user.id) : Promise.resolve([] as Notification[]),
       planningService.getStats(),
       auditMockService.list({ from: lastWeek, pageSize: 1 }),
       aiMockService.getPredictions(),

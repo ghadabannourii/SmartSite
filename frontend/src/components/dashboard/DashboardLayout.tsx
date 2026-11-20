@@ -11,7 +11,7 @@ import { useAuthStore, DEMO_PASSWORD } from '@/stores/auth-store';
 import { useUIStore, type Lang } from '@/stores/ui-store';
 import { usePermissionsStore, effectivePermissions } from '@/stores/permissions-store';
 import { filterNavGroups } from '@/utils/nav-access';
-import { notificationsMockService } from '@/services/mock/notifications.mock-service';
+import { notificationsService } from '@/services/notifications.service';
 import { MAIN_NAV_GROUPS, CLIENT_NAV_GROUPS } from '@/constants/navigation';
 import { ROLE_LABELS, ROLE_COLORS } from '@/constants/permissions';
 import type { NavGroup } from '@/constants/navigation';
@@ -35,7 +35,7 @@ function NotificationDropdown({ unreadCount, userId }: { unreadCount: number; us
   useEffect(() => {
     let active = true;
     if (open) {
-      notificationsMockService.list(userId).then(ns => {
+      notificationsService.list(userId).then(ns => {
         if (active) setNotifications(ns.slice(0, 5));
       });
     }
@@ -410,7 +410,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   useEffect(() => {
     let active = true;
     if (user) {
-      notificationsMockService.getUnreadCount(user.id).then(count => {
+      notificationsService.getUnreadCount(user.id).then(count => {
         if (active) setUnreadCount(count);
       });
     } else {

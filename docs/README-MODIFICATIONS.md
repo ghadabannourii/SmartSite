@@ -197,6 +197,19 @@ Les 13 transitions backend font foi ; aucun endpoint de réouverture ni `/tasks/
 
 `taskIds[]` est réduit au premier `taskId` accepté par `CreateProgressUpdateDto` ; les matériels par relevé restent vides en API plutôt que simulés. Aucun endpoint d'historique/matériels n'a été inventé, aucune simulation démo supprimée, aucun secret ni nouveau `VITE_*`.
 
+### 2.13 Étape 3, lot 5 — notifications (2 fichiers créés, 4 modifiés)
+
+| Fichier | Rôle réel |
+| --- | --- |
+| `frontend/src/services/api/notifications.api-service.ts` | **Nouveau** : mapping `recipientId`→`userId`, `GET /notifications` paginé, `/count`, `/:id`, `PATCH /mark-read`/`/mark-all-read`/`/:id/mark-unread`, `DELETE /:id`/`/all`, filtres DTO et validation des IDs. |
+| `frontend/src/services/notifications.service.ts` | **Nouveau** : façade démo/API ; `userId` ignoré en API (scope destinataire côté backend), préférences = valeurs par défaut en mémoire, aucun `localStorage` touché. |
+| `frontend/src/pages/notifications/Notifications.tsx` | Liste, préférences, marquage et suppression via la façade ; catégories mute et heures de silence inchangées. |
+| `frontend/src/components/dashboard/DashboardLayout.tsx` | Liste déroulante et compteur non lus via la façade. |
+| `frontend/src/pages/Dashboard.tsx` | Notifications récentes via la façade. |
+| `frontend/src/test/api-business.test.ts` | Étendu de 36 à 43 tests : pagination, mapping destinataire, filtres, compteur, verbes de mutation, IDs démo refusés, préférences sans stockage local, 404 → `null`. |
+
+Le backend scopant chaque lecture/écriture au destinataire authentifié, aucun `u1` n'est envoyé à l'API. `POST /notifications` reste une action admin non exposée à l'UI ; aucune route de préférences n'est branchée. Aucune simulation démo supprimée, aucun secret ni nouveau `VITE_*`.
+
 ---
 
 ## 3. Utilisateurs, rôles et permissions
