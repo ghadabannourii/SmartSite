@@ -142,7 +142,7 @@ export class TasksController {
   }
 
   @Post(':id/comments')
-  @Permissions('tasks.read')
+  @Permissions('tasks.update')
   addComment(
     @Param('id', ParseObjectIdPipe) id: string,
     @Body() dto: CreateTaskCommentDto,
@@ -152,7 +152,7 @@ export class TasksController {
   }
 
   @Delete(':id/comments/:commentId')
-  @Permissions('tasks.read')
+  @Permissions('tasks.update')
   removeComment(
     @Param('id', ParseObjectIdPipe) id: string,
     @Param('commentId', ParseObjectIdPipe) commentId: string,

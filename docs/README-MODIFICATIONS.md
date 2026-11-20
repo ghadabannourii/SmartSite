@@ -421,3 +421,13 @@ rapport d'implémentation.
 
 Validation : **8 fichiers / 81 tests passés**, lint 0 erreur (warnings préexistants), build OK.
 Détails dans la section 14 du rapport d'implémentation et la section 9 de l'audit d'état courant.
+
+### Lot 5 — #B9 permissions d'écriture des commentaires de tâches
+
+| Fichier | Nature | Contenu |
+| --- | --- | --- |
+| `backend/src/modules/tasks/tasks.controller.ts` | Modifié | `POST` et `DELETE /tasks/:id/comments` passent de `tasks.read` à `tasks.update` ; le `GET` reste en `tasks.read`. |
+| `backend/src/modules/tasks/tasks-comment-permissions.spec.ts` | Nouveau | 6 tests : gardes des 3 routes, aucune capacité perdue pour les 4 rôles ayant `tasks.read`, refus CLIENT, invariant 7 rôles / 54 permissions. |
+
+Validation : **9 fichiers / 87 tests passés**, lint 0 erreur (warnings préexistants), build OK.
+Détails dans la section 15 du rapport d'implémentation et la section 9 de l'audit d'état courant.

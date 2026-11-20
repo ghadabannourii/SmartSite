@@ -435,4 +435,39 @@ La baisse de couverture agrégée est encore un artefact de dénominateur (763 �
 
 ### Reste ouvert
 
-#B9 (commentaires de tâches en `tasks.read`), revue #B6 sur les autres modules, #B15 (limites fichiers), E2E non commités. En Étape 2, le frontend devra générer ses jetons reCAPTCHA v3 avec les actions exactes `register`, `login`, `forgot_password` ; aucun générateur n'existe aujourd'hui, donc rien n'est cassé immédiatement.
+#B9 (commentaires de tâches en `tasks.read`), revue #B6 sur les autres modules, #B15 (limites fichiers), E2E non commités. En Étape 2, le frontend devra générer ses jetons reCAPTCHA v3 avec les actions exactes `register`, `login`, `forgot_password` ; aucun générateur n'existe aujourd'hui, donc rien n'est cassé immédiatement. (Note : #B9 est traité au lot 5 ci-dessous.)
+
+---
+
+## 15. Étape 1, lot 5 — Permissions d'écriture des commentaires de tâches (#B9)
+
+### Modifications réelles
+
+| Fichier | Correctif |
+| --- | --- |
+| `tasks.controller.ts` | `POST /tasks/:id/comments` et `DELETE /tasks/:id/comments/:commentId` passent de `@Permissions('tasks.read')` à `@Permissions('tasks.update')`. `GET /tasks/:id/comments` reste en `tasks.read`. |
+| `tasks-comment-permissions.spec.ts` | **Nouveau** — 6 tests : gardes des 3 routes, conservation de la capacité pour chaque rôle ayant `tasks.read`, refus persistant du CLIENT, invariant 7 rôles / 54 permissions. |
+
+### Contraintes vérifiées
+
+- Décision code-driven : la matrice réelle de `permissions.ts` donne `tasks.read` à SUPER_ADMIN, DIRECTOR, PROJECT_MANAGER et SITE_MANAGER. Les quatre ont aussi `tasks.update` : **aucun rôle ne perd la capacité de commenter**. PROCUREMENT_MANAGER, QHSE_MANAGER et CLIENT n'ont ni l'un ni l'autre.
+- Aucune permission dédiée n'a été créée : le catalogue reste à 54 permissions et aucun identifiant n'a changé. C'est le même raisonnement que pour le lot 2.
+- Le service n'a pas été touché : `addComment` garde `projects.assertProjectAccess`, `removeComment` garde sa règle auteur/modération. Seul le garde déclaratif du contrôleur a changé.
+- Les 11 endpoints tâches et les 189 endpoints au total sont inchangés ; aucune simulation ni aucune donnée frontend n'est modifiée.
+
+### Validation réelle
+
+| Commande | Résultat |
+| --- | --- |
+| `npx vitest run src/modules/tasks/tasks-comment-permissions.spec.ts` | **1 fichier / 6 tests passés**. |
+| `npm test` | **9 fichiers / 87 tests passés** (81 avant le lot). |
+| `npm run test:cov` | 9 fichiers / 87 tests passés ; couverture **27,95 % statements (478/1710)**, **16,46 % branches (202/1227)**, **21,95 % functions (74/337)**, **30,44 % lines (463/1521)**. |
+| `npm run lint` | **0 erreur** ; uniquement des warnings préexistants. |
+| `npm run build` | **`nest build` OK**. |
+| `git diff --check` | **Aucune erreur**. |
+
+Comme pour les lots précédents, la variation de couverture agrégée est un artefact de dénominateur (1482 → 1710 statements) : le nouveau spec importe le contrôleur, la matrice `ROLE_PERMISSIONS` et les métadonnées des décorateurs. Aucun test existant n'a été supprimé ou affaibli.
+
+### Reste ouvert
+
+Revue #B6 sur les modules restants (projects, notifications, documents, progress, milestones), #B15 (limites fichiers 10/20 Mo et driver S3), E2E non commités/non exécutés. Le point d'attention de l'étape 2 reste le câblage des jetons reCAPTCHA v3 (`register`, `login`, `forgot_password`) côté frontend.
