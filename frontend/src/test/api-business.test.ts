@@ -30,6 +30,13 @@ const planningMock = vi.hoisted(() => ({
   reopen: vi.fn(),
   delete: vi.fn(),
   getStats: vi.fn(),
+  listProgress: vi.fn(),
+  getProgressById: vi.fn(),
+  getProgressHistory: vi.fn(),
+  getProgressMaterials: vi.fn(),
+  createProgress: vi.fn(),
+  validateProgress: vi.fn(),
+  deleteProgress: vi.fn(),
 }));
 
 vi.mock('@/lib/auth-config', async (importOriginal) => {
@@ -61,6 +68,7 @@ import { clientsService } from '@/services/clients.service';
 import { usersService } from '@/services/users.service';
 import { employeesService } from '@/services/employees.service';
 import { planningService } from '@/services/planning.service';
+import { progressService } from '@/services/progress.service';
 import { usersMockService } from '@/services/mock/users.mock-service';
 
 const PROJECT_ID = '65f0c3a2b9d4e8f1a2b3c4d5';
@@ -69,6 +77,7 @@ const EMPLOYEE_ID = '65f0c3a2b9d4e8f1a2b3c4dd';
 const TEAM_ID = '65f0c3a2b9d4e8f1a2b3c4de';
 const TASK_ID = '65f0c3a2b9d4e8f1a2b3c4e1';
 const OTHER_TASK_ID = '65f0c3a2b9d4e8f1a2b3c4e2';
+const REPORT_ID = '65f0c3a2b9d4e8f1a2b3c4e4';
 
 const apiProject = {
   id: PROJECT_ID,
@@ -152,6 +161,20 @@ const apiTask = {
   }],
   createdAt: '2027-01-01T00:00:00.000Z',
   updatedAt: '2027-01-05T00:00:00.000Z',
+};
+
+const apiProgress = {
+  id: REPORT_ID,
+  projectId: PROJECT_ID,
+  taskId: TASK_ID,
+  reportedById: '65f0c3a2b9d4e8f1a2b3c4d7',
+  progressPercent: 45,
+  description: 'Fondations coulées sur le lot A',
+  photos: ['lot_a.jpg'],
+  reportDate: '2027-01-14T00:00:00.000Z',
+  validated: false,
+  createdAt: '2027-01-14T10:00:00.000Z',
+  updatedAt: '2027-01-14T10:00:00.000Z',
 };
 
 beforeEach(() => {
@@ -565,5 +588,157 @@ describe('tasks — API mode', () => {
     await planningService.delete(TASK_ID);
 
     expect(http.request).toHaveBeenCalledWith(`/tasks/${TASK_ID}`, { method: 'DELETE' });
+  });
+});
+
+describe('progress reports — API mode', () => {
+  it('pages through GET /progress and keeps demo decorations out of the mapping', async () => {
+    http.request.mockResolvedValueOnce({
+      data: [apiProgress],
+      meta: { page: 1, pageSize: 100, total: 2, totalPages: 2 },
+    });
+    http.request.mockResolvedValueOnce({
+      data: [{ ...apiProgress, id: '65f0c3a2b9d4e8f1a2b3c4e5', validated: true }],
+      meta: { page: 2, pageSize: 100, total: 2, totalPages: 2 },
+    });
+
+    const reports = await progressService.listProgress();
+
+    expect(http.request.mock.calls.map(call => call[0])).toEqual([
+      '/progress?page=1&pageSize=100',
+      '/progress?page=2&pageSize=100',
+    ]);
+    expect(reports).toHaveLength(2);
+    expect(reports[0]).toMatchObject({
+      id: REPORT_ID,
+      projectId: PROJECT_ID,
+      taskId: TASK_ID,
+      // Single backend taskId becomes a one-item demo decoration.
+      taskIds: [TASK_ID],
+      materialIds: [],
+      validated: false,
+    });
+    expect(planningMock.listProgress).not.toHaveBeenCalled();
+  });
+
+  it('posts only the DTO whitelist and maps the first selected task to taskId', async () => {
+    http.request.mockResolvedValueOnce(apiProgress);
+
+    await progressService.createProgress({
+      id: 'pr1',
+      projectId: PROJECT_ID,
+      taskIds: [TASK_ID, OTHER_TASK_ID],
+      reportedById: 'u1',
+      progressPercent: 45,
+      description: '  Fondations coulées sur le lot A  ',
+      photos: ['lot_a.jpg'],
+      reportDate: '2027-01-14',
+      validated: true,
+      materialIds: ['m1'],
+      createdAt: '2027-01-01T00:00:00.000Z',
+    } as unknown as Parameters<typeof progressService.createProgress>[0]);
+
+    const [path, options] = http.request.mock.calls[0] ?? [];
+    expect(path).toBe('/progress');
+    expect(options?.method).toBe('POST');
+    expect(options?.body).toEqual({
+      projectId: PROJECT_ID,
+      taskId: TASK_ID,
+      progressPercent: 45,
+      description: 'Fondations coulées sur le lot A',
+      photos: ['lot_a.jpg'],
+      reportDate: '2027-01-14T00:00:00.000Z',
+    });
+    expect(planningMock.createProgress).not.toHaveBeenCalled();
+  });
+
+  it('refuses demo project ids and out-of-range percentages before HTTP', async () => {
+    await expect(progressService.createProgress({
+      projectId: 'p1', progressPercent: 40, description: 'Relevé valide',
+    } as unknown as Parameters<typeof progressService.createProgress>[0])).rejects.toThrow(/projet/);
+    await expect(progressService.createProgress({
+      projectId: PROJECT_ID, progressPercent: 140, description: 'Relevé valide',
+    } as unknown as Parameters<typeof progressService.createProgress>[0])).rejects.toThrow(/pourcentage/);
+    expect(http.request).not.toHaveBeenCalled();
+  });
+
+  it('validates through POST /:id/validate without sending a demo validator id', async () => {
+    http.request.mockResolvedValueOnce({ ...apiProgress, validated: true });
+
+    const updated = await progressService.validateProgress(REPORT_ID, 'u1');
+
+    expect(http.request).toHaveBeenCalledWith(`/progress/${REPORT_ID}/validate`, {
+      method: 'POST',
+    });
+    expect(updated.validated).toBe(true);
+    expect(planningMock.validateProgress).not.toHaveBeenCalled();
+  });
+
+  it('deletes through DELETE /progress/:id', async () => {
+    http.request.mockResolvedValueOnce({ id: REPORT_ID, deleted: true });
+
+    await progressService.deleteProgress(REPORT_ID);
+
+    expect(http.request).toHaveBeenCalledWith(`/progress/${REPORT_ID}`, { method: 'DELETE' });
+    expect(planningMock.deleteProgress).not.toHaveBeenCalled();
+  });
+
+  it('reads the backend stats endpoint without inventing a mock counter', async () => {
+    http.request.mockResolvedValueOnce({ total: 6, validated: 4, pending: 2, averageProgress: 55 });
+
+    const stats = await progressService.getStats();
+
+    expect(http.request).toHaveBeenCalledWith('/progress/stats');
+    expect(stats).toEqual({ total: 6, validated: 4, pending: 2, averageProgress: 55 });
+  });
+
+  it('derives report history from real audit entries with mapped actions', async () => {
+    http.request.mockResolvedValueOnce({
+      data: [
+        {
+          id: 'log-1', resourceId: REPORT_ID, action: 'CREATE',
+          description: 'Rapport créé', createdAt: '2027-01-14T10:00:00.000Z', userId: '65f0c3a2b9d4e8f1a2b3c4d7',
+        },
+        {
+          id: 'log-2', resourceId: REPORT_ID, action: 'APPROVE',
+          description: 'Rapport validé', createdAt: '2027-01-15T10:00:00.000Z', userId: '65f0c3a2b9d4e8f1a2b3c4d7',
+        },
+        { id: 'log-3', resourceId: '65f0c3a2b9d4e8f1a2b3c4e9', action: 'DELETE', description: 'Autre rapport' },
+      ],
+    });
+
+    const history = await progressService.getProgressHistory(REPORT_ID);
+
+    expect(http.request).toHaveBeenCalledWith(
+      `/audit-logs?module=Progress&search=${REPORT_ID}&pageSize=100`,
+    );
+    expect(history.map(entry => entry.action)).toEqual(['created', 'validated']);
+    expect(history[1]).toMatchObject({
+      id: 'log-2', reportId: REPORT_ID, summary: 'Rapport validé',
+    });
+    expect(planningMock.getProgressHistory).not.toHaveBeenCalled();
+  });
+
+  it('returns empty history for a role without audit.read instead of a 403', async () => {
+    const { ApiError } = await import('@/lib/api');
+    http.request.mockRejectedValueOnce(
+      ApiError.from(403, { code: 'FORBIDDEN', message: 'Accès refusé' }),
+    );
+
+    expect(await progressService.getProgressHistory(REPORT_ID)).toEqual([]);
+  });
+
+  it('never invents a materials-by-report endpoint in API mode', async () => {
+    expect(await progressService.getProgressMaterials(REPORT_ID)).toEqual([]);
+    expect(http.request).not.toHaveBeenCalled();
+    expect(planningMock.getProgressMaterials).not.toHaveBeenCalled();
+  });
+
+  it('rejects demo report ids without calling HTTP or the mock', async () => {
+    expect(await progressService.getProgressById('pr1')).toBeNull();
+    await expect(progressService.validateProgress('pr1')).rejects.toThrow(/invalide/);
+    await expect(progressService.deleteProgress('pr1')).rejects.toThrow(/invalide/);
+    expect(http.request).not.toHaveBeenCalled();
+    expect(planningMock.validateProgress).not.toHaveBeenCalled();
   });
 });

@@ -15,13 +15,15 @@ import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { Can } from '@/components/common/PermissionGate';
 import { Field, FieldGrid, FormActions, SelectInput, TextArea, TextInput } from '@/components/common/FormFields';
 import {
-  planningMockService,
+  progressService,
   type ProgressHistoryEntry,
   type StoredProgressUpdate,
-} from '@/services/mock/planning.mock-service';
-import { projectsMockService } from '@/services/mock/projects.mock-service';
+} from '@/services/progress.service';
+import { planningService } from '@/services/planning.service';
+import { projectsService } from '@/services/projects.service';
 import { materialsMockService } from '@/services/mock/materials.mock-service';
-import { currentUser, currentUserId } from '@/services/mock/current-user';
+import { isApiMode } from '@/lib/auth-config';
+import { useAuthStore } from '@/stores/auth-store';
 import type { Material, Project, StockMovement, Task } from '@/types';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
@@ -210,13 +212,18 @@ function ReportDetailsDialog({ open, report, tasks, materials, movements, histor
 }
 
 export default function Progress() {
-  const actor = currentUser();
-  const userId = currentUserId();
-  const canManageLocked = !!actor && ['SUPER_ADMIN', 'DIRECTOR', 'PROJECT_MANAGER'].includes(actor.role);
+  // API mode: identity comes from the authenticated store, never from the
+  // demo localStorage catalogue (opaque ids must not be mixed with u1/e1/p1).
+  const user = useAuthStore(s => s.user);
+  const canManageLocked = !!user && ['SUPER_ADMIN', 'DIRECTOR', 'PROJECT_MANAGER'].includes(user.role);
+  // Backend progress writes require tasks.update; demo keeps its historical
+  // projects.update gate so no simulated workflow is altered.
+  const managePermission = isApiMode() ? 'tasks.update' : 'projects.update';
   const [projects, setProjects] = useState<Project[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [materials, setMaterials] = useState<Material[]>([]);
   const [reports, setReports] = useState<StoredProgressUpdate[]>([]);
+  const [stats, setStats] = useState<Awaited<ReturnType<typeof progressService.getStats>> | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -230,13 +237,15 @@ export default function Progress() {
     setLoading(true);
     setError(null);
     try {
-      const [projs, tks, reps, mats] = await Promise.all([
-        projectsMockService.getAll(),
-        planningMockService.getAll(),
-        planningMockService.listProgress(),
-        materialsMockService.getAll(),
+      const [projs, tks, reps, mats, progressStats] = await Promise.all([
+        projectsService.getAll(),
+        planningService.getAll(),
+        progressService.listProgress(),
+        // No materials API adapter in this batch: never mix demo ids into API mode.
+        isApiMode() ? Promise.resolve([] as Material[]) : materialsMockService.getAll(),
+        progressService.getStats(),
       ]);
-      setProjects(projs); setTasks(tks); setReports(reps); setMaterials(mats);
+      setProjects(projs); setTasks(tks); setReports(reps); setMaterials(mats); setStats(progressStats);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Chargement des relevés impossible');
     } finally {
@@ -263,9 +272,11 @@ export default function Progress() {
   const trendData = useMemo(() => {
     const byDate = new Map<string, { total: number; n: number }>();
     reports.forEach(r => {
-      const cur = byDate.get(r.reportDate) ?? { total: 0, n: 0 };
+      // API dates are ISO timestamps, demo dates are YYYY-MM-DD: bucket by day.
+      const day = r.reportDate.slice(0, 10);
+      const cur = byDate.get(day) ?? { total: 0, n: 0 };
       cur.total += r.progressPercent; cur.n += 1;
-      byDate.set(r.reportDate, cur);
+      byDate.set(day, cur);
     });
     return [...byDate.entries()]
       .sort(([a], [b]) => new Date(a).getTime() - new Date(b).getTime())
@@ -274,10 +285,10 @@ export default function Progress() {
 
   const saveReport = async (d: ReportDraft) => {
     try {
-      await planningMockService.createProgress({
+      await progressService.createProgress({
         projectId: d.projectId,
         taskIds: d.taskIds,
-        reportedById: userId,
+        reportedById: user?.id ?? 'system',
         progressPercent: d.progressPercent,
         description: d.description,
         photos: d.photos,
@@ -294,7 +305,7 @@ export default function Progress() {
 
   const validate = async (r: StoredProgressUpdate) => {
     try {
-      await planningMockService.validateProgress(r.id, userId);
+      await progressService.validateProgress(r.id);
       toast.success('Relevé validé');
       load();
     } catch (error: unknown) {
@@ -305,7 +316,7 @@ export default function Progress() {
   const handleDelete = async () => {
     if (!deleteTarget) return;
     try {
-      await planningMockService.deleteProgress(deleteTarget.id);
+      await progressService.deleteProgress(deleteTarget.id);
       toast.success('Relevé supprimé');
       setDeleteTarget(null);
       load();
@@ -319,8 +330,8 @@ export default function Progress() {
     setDetailLoading(true);
     try {
       const [movements, history] = await Promise.all([
-        planningMockService.getProgressMaterials(r.id),
-        planningMockService.getProgressHistory(r.id),
+        progressService.getProgressMaterials(r.id),
+        progressService.getProgressHistory(r.id),
       ]);
       setDetailMovements(movements);
       setDetailHistory(history);
@@ -340,7 +351,7 @@ export default function Progress() {
         subtitle="Relevés d'avancement réel, écarts prévu/réel et tendances"
         icon={<TrendingUp className="w-5 h-5" />}
         actions={
-          <Can permission="projects.update" disabledHint="Saisie réservée aux responsables projet">
+          <Can permission={managePermission} disabledHint="Saisie réservée aux responsables projet">
             <button onClick={() => setDialogOpen(true)} className="flex items-center gap-2 px-4 py-2 rounded-xl bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90">
               <Plus className="w-4 h-4" /> Nouveau relevé
             </button>
@@ -351,8 +362,8 @@ export default function Progress() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
         <StatCard title="Avancement moyen" value={`${avgProgress}%`} icon={<TrendingUp className="w-5 h-5" />} color="primary" />
         <StatCard title="Projets en retard" value={delayedProjects} icon={<AlertTriangle className="w-5 h-5" />} color="red" />
-        <StatCard title="Relevés enregistrés" value={reports.length} icon={<Building2 className="w-5 h-5" />} color="blue" />
-        <StatCard title="Relevés validés" value={validatedCount} icon={<CheckCircle className="w-5 h-5" />} color="primary" />
+        <StatCard title="Relevés enregistrés" value={stats?.total ?? reports.length} icon={<Building2 className="w-5 h-5" />} color="blue" />
+        <StatCard title="Relevés validés" value={stats?.validated ?? validatedCount} icon={<CheckCircle className="w-5 h-5" />} color="primary" />
       </div>
 
       <div className="grid lg:grid-cols-2 gap-6 mb-6">
@@ -401,7 +412,7 @@ export default function Progress() {
             {reports.slice(0, 8).map(r => {
               const delay = compareData.find(c => c.name === projName(r.projectId).slice(0, 14));
               const isLate = r.description.toLowerCase().includes('retard') || (delay && delay.planned - delay.real >= 8);
-              const locked = r.validated && !canManageLocked && actor?.id !== r.validatedById;
+              const locked = r.validated && !canManageLocked && user?.id !== r.validatedById;
               return (
                 <div key={r.id} className="flex items-center gap-3 p-3 rounded-xl bg-muted/20 border border-border/50">
                   <div className="min-w-0 flex-1">
@@ -421,12 +432,12 @@ export default function Progress() {
                   </div>
                   <button onClick={() => openDetails(r)} className="p-1.5 rounded hover:bg-muted/50 text-muted-foreground" title="Détail, matériaux et historique"><History className="w-3.5 h-3.5" /></button>
                   {!r.validated && (
-                    <Can permission="projects.update" disabledHint="Validation réservée">
+                    <Can permission={managePermission} disabledHint="Validation réservée">
                       <button onClick={() => validate(r)} className="px-2 py-1 rounded bg-green-500/10 text-green-400 text-xs hover:bg-green-500/20 flex items-center gap-1"><ShieldCheck className="w-3.5 h-3.5" /> Valider</button>
                     </Can>
                   )}
                   {!locked && (
-                    <Can permission="projects.update" fallback={null}>
+                    <Can permission={managePermission} fallback={null}>
                       <button onClick={() => setDeleteTarget(r)} className="p-1.5 rounded hover:bg-destructive/10 text-destructive" title="Supprimer"><Trash2 className="w-3.5 h-3.5" /></button>
                     </Can>
                   )}

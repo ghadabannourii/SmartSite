@@ -811,3 +811,44 @@ Planning, matériaux, achats, incidents, rapports, notifications et IA restent s
 ### Reste ouvert
 
 Relevés d'avancement (`/progress`) et commentaires de tâches, matériaux, achats, incidents, rapports, notifications et IA restent à brancher ; la création d'utilisateur reste bloquée. #F7 et #F4 demeurent ouverts, FastAPI reste non authentifié (étape 4) et l'IA simulée (étape 5).
+
+---
+
+## 24. Étape 3, lot 4 — Relevés d'avancement réels
+
+### Périmètre et écarts relevés dans le code
+
+`ProgressController` expose six routes réelles : `GET /progress`, `/progress/stats`, `/progress/:id`, `POST /progress`, `POST /progress/:id/validate`, `DELETE /progress/:id`. Il n'existe **ni endpoint d'historique ni endpoint de matériels par relevé** ; l'historique est donc dérivé de `GET /audit-logs?module=Progress`, comme pour les projets et employés. `CreateProgressUpdateDto` n'accepte qu'un `taskId` optionnel, alors que la démo stocke `taskIds[]` et `materialIds[]` ; le frontend réduit la sélection au premier taskId et ne prétend pas enregistrer les autres. Le backend exige `tasks.update` (et non `projects.update`) pour écrire un relevé et tire le validateur du jeton : `validatedById` n'est jamais transmis. Aucun endpoint n'a été supposé et le backend n'a pas été modifié.
+
+### Modifications réelles
+
+| Fichier | Contenu |
+| --- | --- |
+| `frontend/src/services/api/progress.api-service.ts` | **Nouveau** — mapping des relevés API, `getAll()` paginé via `GET /progress` (aucune route supposée), `getStats()`, `create/validate/delete`, whitelist `CreateProgressUpdateDto`, filtrage ObjectId, historique d'audit mappé (`CREATE`/`APPROVE`/`VALIDATE`/`DELETE`/`UPDATE`). |
+| `frontend/src/services/progress.service.ts` | **Nouveau** — façade démo/API des relevés ; conserve l'intégralité du workflow localStorage en démo, délègue à l'API sinon. |
+| `frontend/src/pages/progress/Progress.tsx` | Consomme les façades, lit l'identité depuis `useAuthStore` (plus de `currentUser()` de la démo), affiche les stats backend et adopte la garde `tasks.update` en API. |
+| `frontend/src/test/api-business.test.ts` | Étendu de 26 à **36 tests** (pagination sans endpoint inventé, whitelist et premier taskId, refus des IDs démo/pourcentages hors bornes, validation sans `validatedById`, suppression, stats, historique d'audit, 403 → `[]`, absence d'endpoint matériels). |
+
+### Décisions documentées
+
+1. **Pas de faux endpoint** : la liste est parcourue page par page via `GET /progress?page=N&pageSize=100` ; aucune route `/progress/all`, d'historique ou de matériels n'est appelée.
+2. **Un seul taskId** : la sélection démo `taskIds[]` est réduite au premier élément pour correspondre à `CreateProgressUpdateDto` ; les autres IDs ne sont pas envoyés et restent visibles dans le mode démo uniquement.
+3. **Acteur serveur** : `validateProgress(id)` n'envoie aucun `validatedById` ; le backend attribue la validation au utilisateur authentifié via le jeton. Le verrouillage UI utilise l'identité réelle du store auth.
+4. **Matériels vides en API** : faute d'endpoint par relevé, `getProgressMaterials()` renvoie `[]` plutôt que des IDs de la démo ; l'écran n'affiche donc pas de matériels fictifs.
+5. **Historique tolérant** : un 403/404 sur `/audit-logs` (permission `audit.read` absente) donne un historique vide, sans casser l'écran de détail.
+6. **Garde alignée** : en API, saisie et validation exigent `tasks.update`, comme le contrôleur ; la démo garde son garde-fou historique `projects.update`.
+
+### Validation réelle
+
+| Commande | Résultat |
+| --- | --- |
+| `npx tsc --noEmit -p tsconfig.app.json` | OK, aucune erreur. |
+| `npx vitest run src/test/api-business.test.ts` | **36/36**. |
+| `npm test -- --run` | **14 fichiers / 125 tests passés** (115 avant le lot). |
+| `npm run lint` | **0 erreur / 35 warnings**, tous préexistants. |
+| `npm run build` | **OK** — 3677 modules, 14,93 s. |
+| `git diff --check` | Aucune erreur. |
+
+### Reste ouvert
+
+Matériels par relevé et commentaires de tâches, ainsi que matériaux, achats, incidents, rapports, notifications et IA, restent à brancher ; la création d'utilisateur reste bloquée. #F7 et #F4 demeurent ouverts, FastAPI reste non authentifié (étape 4) et l'IA simulée (étape 5).

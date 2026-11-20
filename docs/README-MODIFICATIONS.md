@@ -184,7 +184,18 @@ Aucune route de bascule ni de conflit n'a été supposée : les statuts passent 
 | `frontend/src/pages/Dashboard.tsx` | Statistiques tâches via `planningService.getStats()`. |
 | `frontend/src/test/api-business.test.ts` | Étendu de 19 à 26 tests : pagination, `isLate`, stats `byStatus`, whitelist, transitions, IDs démo refusés. |
 
-Les 13 transitions backend font foi ; aucun endpoint de réouverture ni `/tasks/all` n'a été inventé. `Progress.tsx` reste entièrement démo afin de ne pas mélanger des identifiants. Aucune simulation démo supprimée, aucun secret ni nouveau `VITE_*`.
+Les 13 transitions backend font foi ; aucun endpoint de réouverture ni `/tasks/all` n'a été inventé. Les relevés d'avancement sont passés à la façade au lot 4. Aucune simulation démo supprimée, aucun secret ni nouveau `VITE_*`.
+
+### 2.12 Étape 3, lot 4 — relevés d'avancement (2 fichiers créés, 2 modifiés)
+
+| Fichier | Rôle réel |
+| --- | --- |
+| `frontend/src/services/api/progress.api-service.ts` | **Nouveau** : mapping `/progress`, `getAll()` paginé, `getStats()`, `POST /progress`, `POST /:id/validate`, `DELETE /:id`, historique dérivé de `/audit-logs?module=Progress`, whitelist DTO, filtrage ObjectId. |
+| `frontend/src/services/progress.service.ts` | **Nouveau** : façade démo/API des relevés ; `getMaterials()` renvoie `[]` en API faute d'endpoint dédié, `validateProgress()` ignore l'ID validateur démo. |
+| `frontend/src/pages/progress/Progress.tsx` | Chargement et écritures via les façades, identité depuis `useAuthStore`, stats API, garde `tasks.update` en API (`projects.update` conservé en démo). |
+| `frontend/src/test/api-business.test.ts` | Étendu de 26 à 36 tests : pagination, whitelist et premier `taskId` d'une sélection démo, IDs invalides refusés, validation sans `validatedById`, suppression, stats, historique d'audit et 403 → `[]`. |
+
+`taskIds[]` est réduit au premier `taskId` accepté par `CreateProgressUpdateDto` ; les matériels par relevé restent vides en API plutôt que simulés. Aucun endpoint d'historique/matériels n'a été inventé, aucune simulation démo supprimée, aucun secret ni nouveau `VITE_*`.
 
 ---
 
