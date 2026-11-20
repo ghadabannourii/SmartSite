@@ -656,3 +656,14 @@ Détails dans la section 19 du rapport d'implémentation et la section 9-bis de 
 
 Validation : typecheck OK · **13 fichiers / 89 tests passés** · lint **0 erreur / 35 warnings préexistants** · build OK (13,31 s).
 Détails dans la section 20 du rapport d'implémentation et la section 9-bis de l'audit d'état courant. #F8 résolu ; #F7 reste ouvert côté backend.
+
+### Complément — limite d'upload unique (#B15)
+
+| Fichier | Nature | Contenu |
+| --- | --- | --- |
+| `backend/src/modules/files/file-upload-options.ts` | Nouveau | Conversion de `MAX_UPLOAD_MB` en octets, avec repli à 10 Mo. |
+| `backend/src/modules/files/files.module.ts` | Modifié | `MulterModule.registerAsync()` injecte `ConfigService`. |
+| `backend/src/modules/files/files.controller.ts` | Modifié | Retrait du plafond littéral de 20 Mo. |
+| `backend/src/modules/files/file-upload-options.spec.ts` | Nouveau | 3 tests de la limite et du câblage Multer. |
+
+Validation : **11 fichiers / 101 tests backend passés**, lint 0 erreur, build OK. Le driver S3/minIO reste différé ; `#B15` est clos pour la partie limite.

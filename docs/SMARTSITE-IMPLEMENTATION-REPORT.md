@@ -1141,4 +1141,39 @@ erreur. Aucun endpoint métier n'a été créé ni aucune simulation réécrite.
 
 ### Reste ouvert
 
-La limite brute du corps HTTP, la concurrence `RagEngine`, le RBAC côté FastAPI, l'introspection de session NestJS, le store de rate limit partagé, la vérification Python 3.11 sur le runner CI, #F7, #F4, #B15 et l'IA simulée (étape 5) demeurent ouverts.
+La limite brute du corps HTTP, la concurrence `RagEngine`, le RBAC côté FastAPI, l'introspection de session NestJS, le store de rate limit partagé, la vérification Python 3.11 sur le runner CI, #F7, #F4 et l'IA simulée (étape 5) demeurent ouverts. #B15 (limite d'upload) est traité au lot suivant.
+
+---
+
+## 32. Complément — alignement de la limite d'upload (#B15)
+
+### Écart constaté
+
+`FilesController.upload()` portait un plafond Multer codé en dur à 20 Mo, tandis que
+`FilesService` validait `storage.maxUploadMb` (10 Mo par défaut). Un fichier de 15 Mo était donc
+accepté par le middleware avant d'être rejeté par le service, gaspillant de la mémoire et rendant
+le comportement imprévisible selon la configuration. Le driver S3 reste volontairement non configuré.
+
+### Modifications réelles
+
+| Fichier | Contenu |
+| --- | --- |
+| `backend/src/modules/files/file-upload-options.ts` | **Nouveau** : `fileUploadLimits(maxUploadMb)` convertit `MAX_UPLOAD_MB` en octets avec repli sûr à 10 Mo. |
+| `backend/src/modules/files/files.module.ts` | `MulterModule.registerAsync()` injecte `ConfigService` : la limite Multer suit désormais la même configuration que le service. |
+| `backend/src/modules/files/files.controller.ts` | Suppression du plafond littéral `20 * 1024 * 1024` ; le commentaire renvoie vers la configuration. |
+| `backend/src/modules/files/file-upload-options.spec.ts` | **Nouveau** : 3 tests (valeur configurée, repli invalide, câblage réel `MULTER_MODULE_OPTIONS`). |
+
+### Validation réelle
+
+| Commande | Résultat |
+| --- | --- |
+| `cd backend && npm test -- --run src/modules/files/file-upload-options.spec.ts src/modules/files/files-write-isolation.spec.ts` | **10 passed** (2 fichiers). |
+| `cd backend && npm test` | **11 fichiers / 101 tests passés** (98 avant le lot + 3). |
+| `cd backend && npm run lint` | 0 erreur ; warnings préexistants uniquement. |
+| `cd backend && npm run build` | OK. |
+| `git diff --check` | Aucune erreur. |
+
+### Reste ouvert
+
+Le stockage objet S3/minIO reste différé. La limite d'upload est désormais unique et configurée ;
+le fonctionnement local reste inchangé.

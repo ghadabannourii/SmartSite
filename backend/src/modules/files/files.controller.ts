@@ -64,10 +64,11 @@ export class FilesController {
   // `projects.read` is held by CLIENT: writing must never follow from read access.
   // All internal roles keep their existing upload capability (no permission ID changed).
   @Roles(...INTERNAL_ROLES)
+  // The hard cap comes from ConfigService through MulterModule in FilesModule,
+  // so it can never drift from FilesService's MAX_UPLOAD_MB validation.
   @UseInterceptors(
     FileInterceptor('file', {
       storage: memoryStorage(),   // validated and written to disk by FilesService
-      limits: { fileSize: 20 * 1024 * 1024 }, // hard cap at 20 MB before validation
     }),
   )
   async upload(
