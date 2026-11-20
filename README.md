@@ -9,7 +9,8 @@
 > **Documents de clôture (état final faisant foi)** :
 > [`docs/SMARTSITE-IMPLEMENTATION-REPORT.md`](docs/SMARTSITE-IMPLEMENTATION-REPORT.md) (rapport d'implémentation et validations réelles),
 > [`docs/SMARTSITE-FINAL-AUDIT.md`](docs/SMARTSITE-FINAL-AUDIT.md) (matrice d'audit avant corrections),
-> [`docs/SMARTSITE-PHASE7-INTEGRATION.md`](docs/SMARTSITE-PHASE7-INTEGRATION.md) (préparation HTTP, sans branchement) et
+> [`docs/SMARTSITE-PHASE7-INTEGRATION.md`](docs/SMARTSITE-PHASE7-INTEGRATION.md) (préparation HTTP, sans branchement),
+> [`docs/README-MODIFICATIONS.md`](docs/README-MODIFICATIONS.md) (registre autonome de toutes les modifications) et
 > [`docs/FRONTEND-REMAINING-WORK.md`](docs/FRONTEND-REMAINING-WORK.md) (rapport frontend 16 points + addendum final).
 
 ## Sommaire
@@ -2119,7 +2120,9 @@ PR de création : `https://github.com/ghadabannourii/SmartSite/pull/new/feature/
 ### 6. Conclusion de l'audit de livraison
 
 Chaque fichier généré ou modifié par cette passe est nommé ci-dessus, avec son rôle et sa preuve de
-validation. Aucun fichier hors de ce registre n'a été touché par la mission. Le travail restant est
-exclusivement celui documenté dans `docs/SMARTSITE-IMPLEMENTATION-REPORT.md` §7 et
+validation. Aucun fichier hors de ce registre n'a été touché par la mission. Le registre autonome
+couvrant **toutes les livraisons**, y compris les commits antérieurs, est
+[`docs/README-MODIFICATIONS.md`](docs/README-MODIFICATIONS.md). Le travail restant est exclusivement
+celui documenté dans `docs/SMARTSITE-IMPLEMENTATION-REPORT.md` §7 et
 `docs/SMARTSITE-PHASE7-INTEGRATION.md` §4 : durcissement backend, authentification FastAPI, contrats IA
 communs et intégration HTTP future, tous hors périmètre de cette passe.
