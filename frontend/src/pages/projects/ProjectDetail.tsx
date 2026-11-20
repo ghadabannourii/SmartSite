@@ -9,7 +9,7 @@ import { MapView } from '@/components/common/MapView';
 import { Field, SelectInput, TextInput } from '@/components/common/FormFields';
 import { Can } from '@/components/common/PermissionGate';
 import { projectsService, type ProjectHistoryEntry } from '@/services/projects.service';
-import { planningMockService } from '@/services/mock/planning.mock-service';
+import { planningService } from '@/services/planning.service';
 import { incidentsMockService } from '@/services/mock/incidents.mock-service';
 import { clientsService } from '@/services/clients.service';
 import { employeesService } from '@/services/employees.service';
@@ -61,7 +61,7 @@ export default function ProjectDetail() {
     if (!id) return;
     Promise.all([
       projectsService.getById(id),
-      planningMockService.getAll(id),
+      planningService.getAll(id),
       incidentsMockService.list({ projectId: id }),
       clientsService.getAll(),
       employeesService.getAll(),
@@ -116,7 +116,7 @@ export default function ProjectDetail() {
     }
     setSaving('task');
     try {
-      await planningMockService.create({
+      await planningService.create({
         title: taskForm.title.trim(),
         description: '',
         projectId: id,
@@ -131,7 +131,7 @@ export default function ProjectDetail() {
         comments: [],
       });
       setTaskForm({ title: '', priority: 'MEDIUM', dueDate: '', assigneeId: '' });
-      const fresh = await planningMockService.getAll(id);
+      const fresh = await planningService.getAll(id);
       setTasks(fresh);
       toast.success('Tâche ajoutée');
     } catch (error: unknown) {

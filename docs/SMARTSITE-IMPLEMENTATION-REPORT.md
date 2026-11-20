@@ -769,3 +769,45 @@ Les contrôleurs backend exposent bien `POST/PATCH/DELETE /employees` et `/teams
 ### Reste ouvert
 
 Planning, matériaux, achats, incidents, rapports, notifications et IA restent simulés en mode API ; la création d'utilisateur reste bloquée par le formulaire (mot de passe non collecté). #F7 et #F4 demeurent ouverts, FastAPI reste non authentifié (étape 4) et l'IA simulée (étape 5).
+
+---
+
+## 23. Étape 3, lot 3 — Tâches de planning réelles
+
+### Périmètre et écarts relevés dans le code
+
+`TasksController` expose le CRUD, les stats et une route de transition `PATCH /tasks/:id/status`, mais **pas de `/tasks/all` ni de route de réouverture**. La façade démo charge toutes les tâches en un appel, rouvre une tâche `DONE` en `TODO`, calcule `isLate` et renvoie des stats `todo/inProgress/done/blocked/overdue/late` ; le backend renvoie `{ total, overdue, byStatus }` et n'autorise que `DONE → IN_PROGRESS`. `Progress.tsx` dépend entièrement des mocks : il est laissé en démo pour éviter de mélanger des identifiants. Aucun endpoint n'a été supposé et le backend n'a pas été modifié.
+
+### Modifications réelles
+
+| Fichier | Contenu |
+| --- | --- |
+| `frontend/src/services/api/tasks.api-service.ts` | **Nouveau** — mapping des tâches API, `getAll()` par pagination de `GET /tasks` (100/page), `getStats()` depuis `byStatus`, whitelist DTO, filtrage ObjectId, `isLate` dérivé des dates. |
+| `frontend/src/services/planning.service.ts` | **Nouveau** — façade démo/API des tâches ; les relevés d'avancement ne sont pas exposés comme réels. |
+| `frontend/src/pages/planning/Planning.tsx` | CRUD, déplacements de colonne (`PATCH /:id/status`), réouverture et suppression via la façade ; projets/employés via leurs façades. |
+| `frontend/src/pages/projects/ProjectDetail.tsx` | Tâches du projet chargées et créées via la façade. |
+| `frontend/src/pages/Dashboard.tsx` | Compteurs tâches lus depuis `/tasks/stats` en mode API. |
+| `frontend/src/test/api-business.test.ts` | Étendu de 19 à **26 tests** (pagination sans `/tasks/all`, `isLate`, stats, whitelist, transitions, IDs démo, suppression). |
+
+### Décisions documentées
+
+1. **Pas de faux `/tasks/all`** : `getAll()` parcourt les pages réelles de `GET /tasks` (limite 100, garde de 100 pages) ; aucun endpoint inaugural n'a été ajouté côté backend.
+2. **Transitions authority** : la liste des 13 transitions du service NestJS fait foi ; les déplacements passent par le endpoint dédié et la réouverture API mène à `IN_PROGRESS` (le backend interdit `DONE → TODO`), différence explicitement documentée avec le mode démo.
+3. **Stats mappées, pas inventées** : `byStatus` alimente `todo/inProgress/done/blocked`, `overdue` alimente aussi `late` ; aucun compteur inventé.
+4. **IDs opaques** : seuls des ObjectId sont envoyés pour `projectId`/`assigneeIds`/`teamId`/`parentTaskId`/`dependencies` ; les champs démo (`isLate`, `comments` à l'écriture) sont écartés.
+5. **Périmètre délimité** : les relevés d'avancement, les commentaires de tâches et les modules IA continuent d'utiliser les mocks ; le mode démo et ses tests restent inchangés.
+
+### Validation réelle
+
+| Commande | Résultat |
+| --- | --- |
+| `npx tsc --noEmit -p tsconfig.app.json` | OK, aucune erreur. |
+| `npx vitest run src/test/api-business.test.ts` | **26/26**. |
+| `npm test -- --run` | **14 fichiers / 115 tests passés** (108 avant le lot). |
+| `npm run lint` | **0 erreur / 35 warnings**, tous préexistants. |
+| `npm run build` | **OK** — 3675 modules, 24,38 s. |
+| `git diff --check` | Aucune erreur. |
+
+### Reste ouvert
+
+Relevés d'avancement (`/progress`) et commentaires de tâches, matériaux, achats, incidents, rapports, notifications et IA restent à brancher ; la création d'utilisateur reste bloquée. #F7 et #F4 demeurent ouverts, FastAPI reste non authentifié (étape 4) et l'IA simulée (étape 5).

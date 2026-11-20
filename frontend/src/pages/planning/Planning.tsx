@@ -14,9 +14,9 @@ import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { Can } from '@/components/common/PermissionGate';
 import { usePermission } from '@/hooks/usePermission';
 import { Field, FieldGrid, FormActions, SelectInput, TextArea, TextInput } from '@/components/common/FormFields';
-import { planningMockService, type StoredTask } from '@/services/mock/planning.mock-service';
-import { projectsMockService } from '@/services/mock/projects.mock-service';
-import { employeesMockService } from '@/services/mock/employees.mock-service';
+import { planningService, type StoredTask } from '@/services/planning.service';
+import { projectsService } from '@/services/projects.service';
+import { employeesService } from '@/services/employees.service';
 import type { Task, TaskStatus, TaskPriority, Project, Employee } from '@/types';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
@@ -372,10 +372,10 @@ export default function Planning() {
   const load = async () => {
     setLoading(true);
     const [result, s, projs, emps] = await Promise.all([
-      planningMockService.getAll(),
-      planningMockService.getStats(),
-      projectsMockService.getAll(),
-      employeesMockService.getAll(),
+      planningService.getAll(),
+      planningService.getStats(),
+      projectsService.getAll(),
+      employeesService.getAll(),
     ]);
     setTasks(result); setStats(s); setProjects(projs); setEmployees(emps);
     setLoading(false);
@@ -432,10 +432,10 @@ export default function Planning() {
     };
     try {
       if (d.id) {
-        await planningMockService.update(d.id, payload);
+        await planningService.update(d.id, payload);
         toast.success('Tâche mise à jour');
       } else {
-        await planningMockService.create({
+        await planningService.create({
           ...payload, teamId: undefined, parentTaskId: undefined, tags: [], comments: [],
         });
         toast.success('Tâche créée');
@@ -451,7 +451,7 @@ export default function Planning() {
     if (task.status === to) return;
     if (!canUpdate) { toast.error('Droit insuffisant pour modifier le statut'); return; }
     try {
-      const saved = await planningMockService.update(task.id, { status: to });
+      const saved = await planningService.transition(task.id, to);
       toast.success(`« ${task.title} » → ${STATUS_LABELS[to]}${saved.status === 'DONE' ? ' (100%)' : ''}`);
       load();
     } catch (error) {
@@ -462,7 +462,7 @@ export default function Planning() {
   const reopenTask = async (task: Task) => {
     if (!canUpdate) { toast.error('Droit insuffisant pour rouvrir une tâche'); return; }
     try {
-      await planningMockService.reopen(task.id);
+      await planningService.reopen(task.id);
       toast.success(`Tâche « ${task.title} » rouverte`);
       load();
     } catch (error) {
@@ -489,7 +489,7 @@ export default function Planning() {
     if (!deleteTarget) return;
     if (!canDelete) { toast.error('Suppression de tâche non autorisée'); return; }
     try {
-      await planningMockService.delete(deleteTarget.id);
+      await planningService.delete(deleteTarget.id);
       toast.success('Tâche supprimée');
       setDeleteTarget(null);
       load();

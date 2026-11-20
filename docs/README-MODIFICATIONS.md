@@ -173,6 +173,19 @@ Pages et composants passés aux façades : `src/pages/projects/{Projects,Project
 
 Aucune route de bascule ni de conflit n'a été supposée : les statuts passent par `PATCH /:id` et les conflits sont calculés localement sur des données API. Aucune simulation démo supprimée, aucun secret ni nouveau `VITE_*`.
 
+### 2.11 Étape 3, lot 3 — tâches de planning (2 fichiers créés, 4 modifiés)
+
+| Fichier | Rôle réel |
+| --- | --- |
+| `frontend/src/services/api/tasks.api-service.ts` | **Nouveau** : mapping `/tasks`, pagination de `getAll()` (aucun `/tasks/all` n'existe), `/tasks/stats` → compteurs UI, whitelist DTO, ObjectIds filtrés, `isLate` dérivé des dates API. |
+| `frontend/src/services/planning.service.ts` | **Nouveau** : façade démo/API des tâches ; transition par `PATCH /:id/status`, réouverture `DONE → IN_PROGRESS` ; relevés d'avancement volontairement absents. |
+| `frontend/src/pages/planning/Planning.tsx` | CRUD, déplacements de colonne, réouverture, suppression et chargement des référentiels via les façades. |
+| `frontend/src/pages/projects/ProjectDetail.tsx` | Tâches du projet lues/créées via la façade. |
+| `frontend/src/pages/Dashboard.tsx` | Statistiques tâches via `planningService.getStats()`. |
+| `frontend/src/test/api-business.test.ts` | Étendu de 19 à 26 tests : pagination, `isLate`, stats `byStatus`, whitelist, transitions, IDs démo refusés. |
+
+Les 13 transitions backend font foi ; aucun endpoint de réouverture ni `/tasks/all` n'a été inventé. `Progress.tsx` reste entièrement démo afin de ne pas mélanger des identifiants. Aucune simulation démo supprimée, aucun secret ni nouveau `VITE_*`.
+
 ---
 
 ## 3. Utilisateurs, rôles et permissions

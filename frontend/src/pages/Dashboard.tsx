@@ -12,7 +12,7 @@ import { usePermission } from '@/hooks/usePermission';
 import { reportsMockService } from '@/services/mock/reports.mock-service';
 import { projectsService } from '@/services/projects.service';
 import { notificationsMockService } from '@/services/mock/notifications.mock-service';
-import { planningMockService } from '@/services/mock/planning.mock-service';
+import { planningService } from '@/services/planning.service';
 import { auditMockService } from '@/services/mock/audit.mock-service';
 import { aiMockService } from '@/services/mock/ai.mock-service';
 import type { AIPrediction, Project, Notification } from '@/types';
@@ -54,7 +54,7 @@ export default function Dashboard() {
   const [allProjects, setAllProjects] = useState<Project[]>([]);
   const [recentNotifs, setRecentNotifs] = useState<Notification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
-  const [taskStats, setTaskStats] = useState<Awaited<ReturnType<typeof planningMockService.getStats>> | null>(null);
+  const [taskStats, setTaskStats] = useState<Awaited<ReturnType<typeof planningService.getStats>> | null>(null);
   const [auditEvents, setAuditEvents] = useState(0);
   const [predictions, setPredictions] = useState<AIPrediction[]>([]);
 
@@ -81,7 +81,7 @@ export default function Dashboard() {
       reportsMockService.getProjectStatusDistribution(),
       projectsService.getAll(),
       user ? notificationsMockService.list(user.id) : Promise.resolve([] as Notification[]),
-      planningMockService.getStats(),
+      planningService.getStats(),
       auditMockService.list({ from: lastWeek, pageSize: 1 }),
       aiMockService.getPredictions(),
     ]).then(([s, prog, dist, projects, notifs, tasks, audit, preds]) => {

@@ -21,6 +21,16 @@ const employeeMock = vi.hoisted(() => ({
   toggleTeamStatus: vi.fn(),
   getTeamConflicts: vi.fn(),
 }));
+const planningMock = vi.hoisted(() => ({
+  list: vi.fn(),
+  getAll: vi.fn(),
+  getById: vi.fn(),
+  create: vi.fn(),
+  update: vi.fn(),
+  reopen: vi.fn(),
+  delete: vi.fn(),
+  getStats: vi.fn(),
+}));
 
 vi.mock('@/lib/auth-config', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/auth-config')>();
@@ -41,17 +51,24 @@ vi.mock('@/services/mock/employees.mock-service', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/mock/employees.mock-service')>();
   return { ...actual, ...employeeMock };
 });
+vi.mock('@/services/mock/planning.mock-service', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/services/mock/planning.mock-service')>();
+  return { ...actual, ...planningMock };
+});
 
 import { projectsService, type ProjectCreatePayload } from '@/services/projects.service';
 import { clientsService } from '@/services/clients.service';
 import { usersService } from '@/services/users.service';
 import { employeesService } from '@/services/employees.service';
+import { planningService } from '@/services/planning.service';
 import { usersMockService } from '@/services/mock/users.mock-service';
 
 const PROJECT_ID = '65f0c3a2b9d4e8f1a2b3c4d5';
 const CLIENT_ID = '65f0c3a2b9d4e8f1a2b3c4d6';
 const EMPLOYEE_ID = '65f0c3a2b9d4e8f1a2b3c4dd';
 const TEAM_ID = '65f0c3a2b9d4e8f1a2b3c4de';
+const TASK_ID = '65f0c3a2b9d4e8f1a2b3c4e1';
+const OTHER_TASK_ID = '65f0c3a2b9d4e8f1a2b3c4e2';
 
 const apiProject = {
   id: PROJECT_ID,
@@ -111,9 +128,36 @@ const apiTeam = {
   createdAt: '2026-01-01T00:00:00.000Z',
 };
 
+const apiTask = {
+  id: TASK_ID,
+  title: 'Couler les fondations',
+  description: 'Lot A – dalle basse',
+  projectId: PROJECT_ID,
+  status: 'IN_PROGRESS',
+  priority: 'HIGH',
+  assigneeIds: [EMPLOYEE_ID],
+  teamId: TEAM_ID,
+  startDate: '2027-01-01T00:00:00.000Z',
+  dueDate: '2027-01-31T00:00:00.000Z',
+  completedAt: null,
+  progress: 45,
+  dependencies: [] as string[],
+  tags: ['gros-oeuvre'],
+  comments: [{
+    id: '65f0c3a2b9d4e8f1a2b3c4e3',
+    taskId: TASK_ID,
+    userId: '65f0c3a2b9d4e8f1a2b3c4d7',
+    content: 'Prêt pour coulage',
+    createdAt: '2027-01-10T00:00:00.000Z',
+  }],
+  createdAt: '2027-01-01T00:00:00.000Z',
+  updatedAt: '2027-01-05T00:00:00.000Z',
+};
+
 beforeEach(() => {
   http.request.mockReset();
   Object.values(employeeMock).forEach(mock => mock.mockReset());
+  Object.values(planningMock).forEach(mock => mock.mockReset());
 });
 
 describe('projects — API mode', () => {
@@ -399,5 +443,127 @@ describe('team conflicts — derived from API rows', () => {
     expect(conflicts[0]).toContain('chantier éloigné');
     expect(conflicts[0]).toContain('Résidence Les Pins');
     expect(http.request).not.toHaveBeenCalled();
+  });
+});
+
+describe('tasks — API mode', () => {
+  it('pages through GET /tasks because there is no /tasks/all endpoint', async () => {
+    http.request.mockResolvedValueOnce({
+      data: [apiTask],
+      meta: { page: 1, pageSize: 100, total: 2, totalPages: 2 },
+    });
+    http.request.mockResolvedValueOnce({
+      data: [{ ...apiTask, id: OTHER_TASK_ID, status: 'DONE' }],
+      meta: { page: 2, pageSize: 100, total: 2, totalPages: 2 },
+    });
+
+    const tasks = await planningService.getAll();
+
+    expect(http.request.mock.calls.map(call => call[0])).toEqual([
+      '/tasks?page=1&pageSize=100',
+      '/tasks?page=2&pageSize=100',
+    ]);
+    expect(tasks).toHaveLength(2);
+    expect(tasks[0]).toMatchObject({
+      id: TASK_ID, projectId: PROJECT_ID, progress: 45, isLate: false,
+      comments: [{ id: '65f0c3a2b9d4e8f1a2b3c4e3', taskId: TASK_ID }],
+    });
+    expect(planningMock.getAll).not.toHaveBeenCalled();
+  });
+
+  it('derives isLate from API status and dueDate without localStorage', async () => {
+    http.request.mockResolvedValueOnce({
+      data: [{ ...apiTask, dueDate: '2020-01-31T00:00:00.000Z' }],
+      meta: { page: 1, pageSize: 100, total: 1, totalPages: 1 },
+    });
+
+    const [task] = await planningService.getAll();
+
+    expect(task.isLate).toBe(true);
+  });
+
+  it('maps backend byStatus stats onto the dashboard counters', async () => {
+    http.request.mockResolvedValueOnce({
+      total: 7,
+      overdue: 2,
+      byStatus: { TODO: 3, IN_PROGRESS: 2, DONE: 1, BLOCKED: 1 },
+    });
+
+    const stats = await planningService.getStats();
+
+    expect(http.request).toHaveBeenCalledWith('/tasks/stats');
+    expect(stats).toEqual({
+      total: 7, todo: 3, inProgress: 2, done: 1, blocked: 1, overdue: 2, late: 2,
+    });
+    expect(planningMock.getStats).not.toHaveBeenCalled();
+  });
+
+  it('posts only task DTO fields and filters demo ids from references', async () => {
+    http.request.mockResolvedValueOnce(apiTask);
+
+    await planningService.create({
+      ...apiTask,
+      id: 'tk1',
+      createdAt: '2027-01-01T00:00:00.000Z',
+      updatedAt: '2027-01-02T00:00:00.000Z',
+      isLate: true,
+      teamId: 't1',
+      startDate: '2027-01-01',
+      assigneeIds: ['e1', EMPLOYEE_ID],
+      dependencies: ['tk9', OTHER_TASK_ID],
+    } as unknown as Parameters<typeof planningService.create>[0]);
+
+    const [path, options] = http.request.mock.calls[0] ?? [];
+    expect(path).toBe('/tasks');
+    expect(options?.method).toBe('POST');
+    expect(options?.body).toMatchObject({
+      title: apiTask.title,
+      projectId: PROJECT_ID,
+      startDate: '2027-01-01T00:00:00.000Z',
+      assigneeIds: [EMPLOYEE_ID],
+      dependencies: [OTHER_TASK_ID],
+    });
+    expect(options?.body).not.toHaveProperty('id');
+    expect(options?.body).not.toHaveProperty('createdAt');
+    expect(options?.body).not.toHaveProperty('isLate');
+    expect(options?.body).not.toHaveProperty('comments');
+    expect(options?.body).not.toHaveProperty('teamId');
+    expect(planningMock.create).not.toHaveBeenCalled();
+  });
+
+  it('uses the real transition endpoint for board moves and reopen', async () => {
+    http.request.mockResolvedValueOnce({ ...apiTask, status: 'REVIEW' });
+    http.request.mockResolvedValueOnce({ ...apiTask, status: 'IN_PROGRESS' });
+
+    await planningService.transition(TASK_ID, 'REVIEW');
+    const reopened = await planningService.reopen(TASK_ID);
+
+    expect(http.request.mock.calls[0]).toEqual([
+      `/tasks/${TASK_ID}/status`,
+      { method: 'PATCH', body: { status: 'REVIEW' } },
+    ]);
+    expect(http.request.mock.calls[1]).toEqual([
+      `/tasks/${TASK_ID}/status`,
+      { method: 'PATCH', body: { status: 'IN_PROGRESS' } },
+    ]);
+    expect(reopened.status).toBe('IN_PROGRESS');
+    expect(planningMock.reopen).not.toHaveBeenCalled();
+  });
+
+  it('rejects demo task ids without calling HTTP or the mock', async () => {
+    expect(await planningService.getById('tk1')).toBeNull();
+    await expect(planningService.update('tk1', { title: 'X' })).rejects.toThrow(/invalide/);
+    await expect(planningService.delete('tk1')).rejects.toThrow(/invalide/);
+    expect(http.request).not.toHaveBeenCalled();
+    expect(planningMock.update).not.toHaveBeenCalled();
+    expect(planningMock.delete).not.toHaveBeenCalled();
+  });
+
+  it('deletes through DELETE /tasks/:id', async () => {
+    http.request.mockResolvedValueOnce({ id: TASK_ID, deleted: true });
+
+    await planningService.delete(TASK_ID);
+
+    expect(http.request).toHaveBeenCalledWith(`/tasks/${TASK_ID}`, { method: 'DELETE' });
   });
 });
