@@ -76,11 +76,15 @@ def test_rag_adds_indexes_searches_and_cites(
     assert found.status_code == 200
     body = found.json()
     assert body["mode"] == "simulation-lexicale"
+    assert body["simulated"] is True
     assert any(r["documentId"] == "doc_test_chantier" for r in body["results"])
     assert all("citation" in r and r["excerpt"] for r in body["results"])
 
     history = client.get("/api/v1/rag/history", headers=auth_headers)
     assert any(entry["query"] == "béton fibré dalle" for entry in history.json())
+
+    stats = client.get("/api/v1/rag/stats", headers=auth_headers)
+    assert stats.json()["simulated"] is True
 
     deleted = client.delete("/api/v1/rag/documents/doc_test_chantier", headers=auth_headers)
     assert deleted.status_code == 204

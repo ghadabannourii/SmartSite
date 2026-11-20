@@ -10,7 +10,7 @@
 > **Mises à jour post-audit (source de vérité)** : les lots suivants ont refermé des écarts listés
 > plus bas dans les tableaux historiques. Le rapport d'implémentation sections 32 et suivantes fait
 > foi pour ces lots. À ce jour : **#B15 est clos** (limite Multer alignée sur `MAX_UPLOAD_MB` ; S3
-> reste différé), **Python 3.11 vérifié localement** (96 tests FastAPI), **#F1/#F2/#F4/#F5/#F6 clos**
+> reste différé), **Python 3.11 vérifié localement** (206 tests FastAPI), **#F1/#F2/#F4/#F5/#F6 clos**
 > (parité nav↔routes, `/unauthorized` sans boucle, wording démo, palette isolée pour CLIENT — rapport
 > section 33), **#F7 clos** (référence de reset transmise par email uniquement — rapport section 34),
 > **H1 clos** (limite brute du corps HTTP — section 35), **H2 clos** (introspection `sid` — section 36)
@@ -651,3 +651,12 @@ Règle de séquencement : une étape bloquante est documentée ; seuls les trava
 | Non-régression | Aucune route/permission modifiée ; le mode démo garde son localStorage d'origine. |
 | Tests | Frontend **16 fichiers / 154 tests**, typecheck OK, lint 0 erreur, build OK. Détails dans le rapport section 41. |
 | Reste ouvert | Matériaux, achats, incidents, portail client et audit restent pilotés par le mock en mode API. |
+
+### Addendum — marqueurs de simulation (étape 5)
+
+| Élément | Détail |
+| --- | --- |
+| Écart résolu | Les réponses RAG n'exposaient que `mode` ; `simulated: true` ajouté à `RagSearchResponse` et `RagStats` comme pour les prédictions et la vision. |
+| Documentation | README FastAPI aligné sur 206 tests, H2 (introspection) et H4 (store SQLite) livrés, et avertissement explicite : aucun modèle/provider réel prouvé. |
+| Tests | FastAPI **206 passed**. Détails dans le rapport section 42. |
+| Reste ouvert | IA simulée non branchée au frontend ; aucun embedding/LLM/vision/vector DB versionné. |

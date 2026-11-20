@@ -109,6 +109,7 @@ class RagResult(StrictModel):
 
 class RagSearchResponse(StrictModel):
     mode: Literal["simulation-lexicale"] = "simulation-lexicale"
+    simulated: bool = True
     query: str
     results: list[RagResult]
     answer: str
@@ -126,6 +127,7 @@ class RagStats(StrictModel):
     chunks: int
     searches: int
     mode: Literal["simulation-lexicale"] = "simulation-lexicale"
+    simulated: bool = True
 
 
 AnalysisType = Literal[

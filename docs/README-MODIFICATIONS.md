@@ -771,3 +771,13 @@ Validation backend : build OK · unitaires **12 fichiers / 120 tests** · E2E **
 | `frontend/src/test/api-business.test.ts` | Étendu | 4 tests HTTP (liste, corps strict, validations avant appel, suppression). |
 
 Validation frontend : **16 fichiers / 154 tests**, typecheck OK, lint 0 erreur, build OK. Détails dans la section 41 du rapport.
+
+### Étape 5 — marqueurs de simulation et README FastAPI
+
+| Fichier | Nature | Contenu |
+| --- | --- | --- |
+| `backend-fastapi/app/schemas.py` | Modifié | `simulated: true` ajouté à `RagSearchResponse` et `RagStats`. |
+| `backend-fastapi/tests/test_api.py`, `test_services.py` | Modifiés | Assertions sur le marqueur (206 tests inchangés). |
+| `backend-fastapi/README.md` | Mis à jour | 206 tests, H2/H4 livrés, variables complètes, avertissement « pas d'IA réelle prouvée ». |
+
+Validation FastAPI : **206 passed**. Détails dans la section 42 du rapport.

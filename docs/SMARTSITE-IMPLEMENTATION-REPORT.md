@@ -1534,3 +1534,39 @@ comportement localStorage d'origine.
 
 Les autres domaines métier restent pilotés par le mock en mode API (matériaux, achats, incidents,
 portail client, audit). L'IA reste simulée et non branchée au frontend.
+
+---
+
+## 42. Étape 5 — marqueurs de simulation explicites et documentation à jour
+
+### Écart constaté
+
+`PredictionBatch` et la réponse vision portaient `simulated: true`, mais `RagSearchResponse` et
+`RagStats` n'exposaient que `mode: "simulation-lexicale"`. Un consommateur pouvait donc manquer le
+caractère simulé de la recherche RAG. Par ailleurs, `backend-fastapi/README.md` annonçait encore
+**96 tests**, décrivait le limiteur comme uniquement en mémoire et présentait l'introspection de
+session comme à faire, alors que H2 et H4 sont livrés.
+
+### Modifications réelles
+
+| Fichier | Contenu |
+| --- | --- |
+| `backend-fastapi/app/schemas.py` | `simulated: bool = True` ajouté à `RagSearchResponse` et `RagStats`, au même titre que `PredictionBatch`. |
+| `backend-fastapi/tests/test_api.py`, `tests/test_services.py` | Assertions sur le nouveau marqueur dans les tests RAG existants (HTTP et service), sans changer le nombre de tests. |
+| `backend-fastapi/README.md` | **206 tests** annoncés, nouvelles variables documentées (corps HTTP, store SQLite, introspection), RBAC serveur et révocation décrits comme livrés, limite multi-hôtes explicite, et avertissement final « aucun modèle réel prouvé ». |
+| `docs/SMARTSITE-CURRENT-STATE-AUDIT.md` | Compteurs d'en-tête alignés sur 206 tests FastAPI. |
+
+Aucun comportement de simulation n'a changé : seuls les marqueurs et la documentation ont été
+alignés. Aucun provider, modèle ou version n'a été introduit.
+
+### Validation réelle
+
+| Commande | Résultat |
+| --- | --- |
+| `cd backend-fastapi && py -3.11 -m pytest -q` | **206 passed**, 1 warning `StarletteDeprecationWarning` non bloquant. |
+| `git diff --check` | Aucune erreur. |
+
+### Reste ouvert
+
+L'IA reste **explicitement simulée** : aucun LLM, embedding, moteur de vision, base vectorielle ou
+provider versionné n'est prouvé localement, et les routes FastAPI ne sont pas branchées au frontend.

@@ -218,6 +218,7 @@ def test_rag_engine_indexes_ranks_cites_and_deletes() -> None:
 
     response = engine.search(RagQuery(query="polarimétrique orbilathe", topK=5))
     assert response.mode == "simulation-lexicale"
+    assert response.simulated is True
     assert response.results
     top = response.results[0]
     assert top.documentId == "doc_unit_orbilathe"
@@ -226,6 +227,7 @@ def test_rag_engine_indexes_ranks_cites_and_deletes() -> None:
     assert 0 < top.score <= 1
 
     after_add = engine.stats()
+    assert after_add.simulated is True
     assert after_add.documents == before.documents + 1
     assert after_add.chunks == before.chunks + created.chunks
 
