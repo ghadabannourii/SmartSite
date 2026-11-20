@@ -490,3 +490,16 @@ Détails dans la section 18 du rapport d'implémentation et la section 9-bis de 
 
 Validation : typecheck OK · **12 fichiers / 79 tests passés** · lint **0 erreur / 35 warnings préexistants** · build OK (3663 modules).
 Détails dans la section 19 du rapport d'implémentation et la section 9-bis de l'audit d'état courant. Écarts #F7 (référence de challenge reset absente côté backend) et #F8 (écrans non câblés) documentés avant le lot 3.
+
+### Lot 3 — Écrans auth, bootstrap et paramètres API
+
+| Fichier | Nature | Contenu |
+| --- | --- | --- |
+| `frontend/src/pages/Login.tsx` | Modifié | Écran OTP (email masqué, compte à rebours, renvoi, annulation), raccourcis démo masqués en API, reset générique sans `challengeId`. |
+| `frontend/src/pages/Register.tsx` | Modifié | Validation alignée sur `RegisterDto`, redirection `/login` sans session ; démo inchangée. |
+| `frontend/src/App.tsx` | Modifié | `SessionBootstrap` + `isRestoring`, gardes utilisant `permissionsFor()`. |
+| `frontend/src/pages/settings/Settings.tsx` | Modifié | Profil verrouillé en API, mot de passe via API, textes conformes au mode. |
+| `frontend/src/test/api-auth-screens.test.tsx` | Nouveau | 10 tests UI des parcours API avec contrôles de non-régression démo. |
+
+Validation : typecheck OK · **13 fichiers / 89 tests passés** · lint **0 erreur / 35 warnings préexistants** · build OK (13,31 s).
+Détails dans la section 20 du rapport d'implémentation et la section 9-bis de l'audit d'état courant. #F8 résolu ; #F7 reste ouvert côté backend.

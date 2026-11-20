@@ -11,21 +11,35 @@ import { toast } from 'sonner';
 import { z } from 'zod';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { isApiMode } from '@/lib/auth-config';
 import { useAuthStore } from '@/stores/auth-store';
 
-const schema = z.object({
-  firstName: z.string().min(2, 'Prénom trop court.'),
-  lastName: z.string().min(2, 'Nom trop court.'),
-  email: z.string().email('Adresse email invalide.'),
-  phone: z.string().regex(/^[0-9+\s]{8,15}$/, 'Téléphone invalide (8 à 15 caractères).'),
-  password: z.string().min(8, '8 caractères minimum.'),
+// Constraints mirror the real RegisterDto in API mode. Demo mode keeps its
+// original looser rules so the existing local-only flow is unchanged.
+const API_PHONE = /^\+?[0-9\s().-]{8,25}$/;
+const DEMO_PHONE = /^[0-9+\s]{8,15}$/;
+
+const schemaFor = (apiMode: boolean) => z.object({
+  firstName: z.string().min(2, 'Prénom trop court.').max(apiMode ? 80 : Number.MAX_SAFE_INTEGER, 'Prénom trop long.'),
+  lastName: z.string().min(2, 'Nom trop court.').max(apiMode ? 80 : Number.MAX_SAFE_INTEGER, 'Nom trop long.'),
+  email: z.string().email('Adresse email invalide.').max(apiMode ? 160 : Number.MAX_SAFE_INTEGER, 'Adresse email trop longue.'),
+  phone: z.string().regex(
+    apiMode ? API_PHONE : DEMO_PHONE,
+    apiMode
+      ? 'Téléphone invalide (8 à 25 caractères, chiffres, espaces, +, (), . ou -).'
+      : 'Téléphone invalide (8 à 15 caractères).',
+  ),
+  password: z.string().min(
+    apiMode ? 10 : 8,
+    apiMode ? '10 caractères minimum (politique du serveur).' : '8 caractères minimum.',
+  ).max(apiMode ? 128 : Number.MAX_SAFE_INTEGER, '128 caractères maximum.'),
   confirm: z.string(),
 }).refine(v => v.password === v.confirm, {
   message: 'Les mots de passe ne correspondent pas.',
   path: ['confirm'],
 });
 
-type Errors = Partial<Record<keyof z.infer<typeof schema>, string>>;
+type Errors = Partial<Record<keyof z.infer<ReturnType<typeof schemaFor>>, string>>;
 
 export default function RegisterPage() {
   const [form, setForm] = useState({ firstName: '', lastName: '', email: '', phone: '', password: '', confirm: '' });
@@ -33,6 +47,7 @@ export default function RegisterPage() {
   const [loading, setLoading] = useState(false);
   const { register } = useAuthStore();
   const navigate = useNavigate();
+  const apiMode = isApiMode();
 
   const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => {
     setForm(prev => ({ ...prev, [key]: e.target.value }));
@@ -41,7 +56,7 @@ export default function RegisterPage() {
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
-    const parsed = schema.safeParse(form);
+    const parsed = schemaFor(apiMode).safeParse(form);
     if (!parsed.success) {
       const next: Errors = {};
       parsed.error.issues.forEach(issue => { next[issue.path[0] as keyof Errors] = issue.message; });
@@ -52,6 +67,15 @@ export default function RegisterPage() {
     const result = await register(form);
     setLoading(false);
     if (result.success) {
+      if (apiMode) {
+        // The backend returns { registered, message, email } only: no session,
+        // no user. Never navigate to the portal as if registration had logged in.
+        toast.success('Compte créé', {
+          description: result.message ?? 'Vérifiez votre email avant de vous connecter.',
+        });
+        navigate('/login');
+        return;
+      }
       toast.success('Compte créé', { description: 'Votre portail client est prêt.' });
       navigate('/client/overview');
     } else {
@@ -108,7 +132,9 @@ export default function RegisterPage() {
 
           <p className="text-[11px] text-muted-foreground/70 mt-4 flex items-start gap-1.5">
             <AlertCircle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
-            Démonstration sans backend : le compte est enregistré dans le stockage local de ce navigateur.
+            {apiMode
+              ? 'Compte créé via l’API NestJS. Un email de vérification est envoyé ; aucune session n’est ouverte automatiquement.'
+              : 'Démonstration sans backend : le compte est enregistré dans le stockage local de ce navigateur.'}
           </p>
 
           <p className="text-center text-sm text-muted-foreground mt-4">

@@ -942,7 +942,7 @@ aux rôles internes ; il ne dispense jamais un CLIENT de la possession du projet
 
 ### 8. Intégration avec le frontend
 
-Le backend n'est pas encore consommé par les écrans : le client HTTP (lot 1) et le fournisseur d'authentification API avec état OTP (lot 2, `src/services/api/auth.api-service.ts`) existent, mais `VITE_AUTH_MODE=demo` reste le défaut et aucun composant n'utilise encore ces services. Restent : écran de vérification OTP, appel de `restoreSession()` au montage, arbitrage de la référence de challenge reset (#F7), mapping `meta.limit`/`meta.pageSize` ↔ `pageSize`, puis remplacement progressif des services mock (étape 3). Voir les limites dans **Partie I — Vue d'ensemble**.
+L'authentification peut désormais pointer vers le backend : avec `VITE_AUTH_MODE=api`, `Login.tsx` affiche l'écran OTP, `Register.tsx` redirige vers la connexion sans ouvrir de session, `App.tsx` restaure la session via `/auth/me` avant les gardes et `Settings.tsx` n'envoie aucun identifiant au catalogue démo. `VITE_AUTH_MODE=demo` reste le défaut et tous les parcours simulés sont inchangés. Restent : arbitrage de la référence de challenge reset (#F7 — seule la confirmation générique est exposée), mapping `meta.limit`/`meta.pageSize` ↔ `pageSize`, puis remplacement progressif des services métier mock (étape 3). Voir les limites dans **Partie I — Vue d'ensemble**.
 
 ---
 

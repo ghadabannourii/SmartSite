@@ -2,13 +2,14 @@
 // SmartSite AI – Login page
 // Three.js animated 3D scene · Dark / Light mode · FR / EN / AR
 // ============================================================
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Eye, EyeOff, Building2, ArrowRight, Loader2, AlertCircle,
-  Sun, Moon, Globe, ChevronDown,
+  Sun, Moon, Globe, ChevronDown, ArrowLeft, RefreshCw,
 } from 'lucide-react';
+import { isApiMode } from '@/lib/auth-config';
 import { useAuthStore } from '@/stores/auth-store';
 import { useUIStore, useTranslation, type Lang, type Theme } from '@/stores/ui-store';
 import type { UserRole } from '@/types';
@@ -127,10 +128,15 @@ function StatCard({ value, label }: { value: string; label: string }) {
 // ── Main Login page ──────────────────────────────────────────
 export default function Login() {
   const navigate = useNavigate();
-  const { login, loginAsRole } = useAuthStore();
+  const {
+    login, loginAsRole,
+    loginChallenge, verifyLoginOtp, resendLoginOtp, cancelLoginOtp,
+    requestPasswordReset,
+  } = useAuthStore();
   const { theme } = useUIStore();
   const { t, lang } = useTranslation();
   const isAr = lang === 'ar';
+  const apiMode = isApiMode();
 
   const [email, setEmail]       = useState('');
   const [password, setPassword] = useState('');
@@ -138,18 +144,106 @@ export default function Login() {
   const [loading, setLoading]   = useState(false);
   const [error, setError]       = useState('');
 
+  const [otpCode, setOtpCode]         = useState('');
+  const [otpError, setOtpError]       = useState('');
+  const [otpLoading, setOtpLoading]   = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [resendsRemaining, setResendsRemaining] = useState<number | undefined>();
+
+  // #F7: the backend cannot yet give the client a safe challenge reference for
+  // the reset code. API mode therefore offers only the generic request.
+  const [showReset, setShowReset]           = useState(false);
+  const [resetEmail, setResetEmail]         = useState('');
+  const [resetMessage, setResetMessage]     = useState('');
+  const [resetLoading, setResetLoading]     = useState(false);
+
+  // The backend returns a cooldown in seconds. Keep the UI countdown in sync
+  // with the active challenge (including after a successful resend).
+  const challengeId = loginChallenge?.challengeId;
+  const countdownActive = resendCooldown > 0;
+
+  useEffect(() => {
+    const challenge = useAuthStore.getState().loginChallenge;
+    setResendCooldown(challenge?.resendCooldown ?? 0);
+    setResendsRemaining(undefined);
+  }, [challengeId]);
+
+  useEffect(() => {
+    if (!countdownActive) return;
+    const timer = window.setInterval(() => {
+      setResendCooldown(value => Math.max(0, value - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [countdownActive]);
+
+  const finishLogin = () => {
+    const user = useAuthStore.getState().user;
+    if (user) navigate(ROLE_DASHBOARD_REDIRECT[user.role] ?? '/dashboard');
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setLoading(true);
     const result = await login(email, password);
     setLoading(false);
-    if (result.success) {
-      const { user } = useAuthStore.getState();
-      if (user) navigate(ROLE_DASHBOARD_REDIRECT[user.role] ?? '/dashboard');
-    } else {
+    if (!result.success) {
       setError(result.error ?? 'Connexion échouée');
+      return;
     }
+    if (result.otpRequired) {
+      // API mode: no session exists yet. The OTP panel replaces the form.
+      setOtpCode('');
+      setOtpError('');
+      return;
+    }
+    finishLogin();
+  };
+
+  const handleVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setOtpError('');
+    setOtpLoading(true);
+    const result = await verifyLoginOtp(otpCode.trim());
+    setOtpLoading(false);
+    if (!result.success) {
+      setOtpError(result.error ?? 'Code de connexion invalide.');
+      return;
+    }
+    finishLogin();
+  };
+
+  const handleResendOtp = async () => {
+    setOtpError('');
+    const result = await resendLoginOtp();
+    if (!result.success) {
+      setOtpError(result.error ?? 'Impossible de renvoyer le code.');
+      return;
+    }
+    setOtpCode('');
+    setResendCooldown(result.resendCooldown ?? loginChallenge?.resendCooldown ?? 0);
+    setResendsRemaining(result.resendsRemaining);
+  };
+
+  const handleCancelOtp = () => {
+    cancelLoginOtp();
+    setOtpCode('');
+    setOtpError('');
+    setResendCooldown(0);
+    setResendsRemaining(undefined);
+    setError('');
+  };
+
+  const handleResetRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setResetLoading(true);
+    const result = await requestPasswordReset(resetEmail.trim());
+    setResetLoading(false);
+    setResetMessage(
+      result.success
+        ? (result.message ?? 'Si un compte existe avec cet email, un code a été envoyé.')
+        : (result.error ?? 'Envoi impossible.'),
+    );
   };
 
   const handleDemoLogin = async (acc: typeof DEMO_ACCOUNTS[0]) => {
@@ -163,6 +257,8 @@ export default function Login() {
     }
     navigate(ROLE_DASHBOARD_REDIRECT[acc.role] ?? '/dashboard');
   };
+
+  const showOtp = apiMode && loginChallenge !== null;
 
   return (
     <div
@@ -273,7 +369,90 @@ export default function Login() {
             <h1 className="text-2xl font-bold mb-1">{t('login.title')}</h1>
             <p className="text-sm text-muted-foreground mb-7">{t('login.subtitle')}</p>
 
+            {/* ── Two-step verification (API mode only) ── */}
+            {showOtp && loginChallenge && (
+              <form onSubmit={handleVerifyOtp} className="space-y-4 mb-6">
+                <div className="p-3 rounded-xl bg-primary/5 border border-primary/20 text-sm">
+                  <p className="font-semibold">Vérification en deux étapes</p>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Code envoyé à <span dir="ltr" className="font-medium text-foreground">{loginChallenge.email}</span>
+                  </p>
+                </div>
+
+                <AnimatePresence mode="wait">
+                  {otpError && (
+                    <motion.div
+                      initial={{ opacity: 0, height: 0 }}
+                      animate={{ opacity: 1, height: 'auto' }}
+                      exit={{ opacity: 0, height: 0 }}
+                      className="flex items-center gap-2 p-3 rounded-xl bg-destructive/10 border border-destructive/20 text-destructive text-sm overflow-hidden"
+                    >
+                      <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                      {otpError}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="login-otp" className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                    Code de connexion
+                  </label>
+                  <input
+                    id="login-otp"
+                    data-testid="otp-code"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    value={otpCode}
+                    onChange={e => setOtpCode(e.target.value)}
+                    placeholder="123456"
+                    required
+                    dir="ltr"
+                    className="w-full h-11 px-3 rounded-xl bg-muted/40 border border-border text-sm tracking-[0.3em] text-center placeholder:tracking-normal focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary/50 transition-all duration-200"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={otpLoading}
+                  className="w-full h-11 rounded-xl bg-primary text-primary-foreground font-semibold flex items-center justify-center gap-2 hover:bg-primary/90 transition-all duration-200 disabled:opacity-60"
+                >
+                  {otpLoading
+                    ? <Loader2 className="w-4 h-4 animate-spin" />
+                    : 'Vérifier le code'}
+                </button>
+
+                <div className="flex items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    onClick={handleCancelOtp}
+                    className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    Annuler
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleResendOtp}
+                    disabled={resendCooldown > 0}
+                    className="flex items-center gap-1.5 text-xs font-medium text-primary hover:underline disabled:text-muted-foreground disabled:no-underline disabled:cursor-not-allowed"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    {resendCooldown > 0
+                      ? `Renvoyer dans ${resendCooldown} s`
+                      : 'Renvoyer le code'}
+                  </button>
+                </div>
+                {resendsRemaining !== undefined && (
+                  <p className="text-[11px] text-muted-foreground text-center">
+                    {resendsRemaining} renvoi{resendsRemaining > 1 ? 's' : ''} restant{resendsRemaining > 1 ? 's' : ''}
+                  </p>
+                )}
+              </form>
+            )}
+
             {/* ── Login form ── */}
+            {!showOtp && (
             <form onSubmit={handleSubmit} className="space-y-4 mb-6">
               <AnimatePresence mode="wait">
                 {error && (
@@ -359,6 +538,7 @@ export default function Login() {
                 }
               </button>
             </form>
+            )}
 
             <p className="text-center text-xs text-muted-foreground mb-6">
               {t('login.register')}{' '}
@@ -367,7 +547,46 @@ export default function Login() {
               </Link>
             </p>
 
-            {/* ── Demo accounts ── */}
+            {/* ── Reset request: generic confirmation only (#F7) ── */}
+            {apiMode && !showOtp && (
+              <div className="mb-6 p-3 rounded-xl border border-border">
+                <button
+                  type="button"
+                  onClick={() => { setShowReset(value => !value); setResetMessage(''); }}
+                  className="text-xs text-primary hover:underline"
+                >
+                  Mot de passe oublié ?
+                </button>
+                {showReset && (
+                  <form onSubmit={handleResetRequest} className="mt-3 space-y-2">
+                    <input
+                      type="email"
+                      value={resetEmail}
+                      onChange={e => setResetEmail(e.target.value)}
+                      placeholder="email@exemple.tn"
+                      required
+                      dir="ltr"
+                      className="w-full h-10 px-3 rounded-xl bg-muted/40 border border-border text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
+                    />
+                    <button
+                      type="submit"
+                      disabled={resetLoading}
+                      className="w-full h-9 rounded-xl border border-primary/40 text-primary text-xs font-semibold hover:bg-primary/5 disabled:opacity-60"
+                    >
+                      {resetLoading ? 'Envoi…' : 'Envoyer le code'}
+                    </button>
+                    {resetMessage && (
+                      <p role="status" className="text-[11px] text-muted-foreground">
+                        {resetMessage} La saisie du code sera disponible dans une prochaine version.
+                      </p>
+                    )}
+                  </form>
+                )}
+              </div>
+            )}
+
+            {/* ── Demo accounts (never shown against the real API) ── */}
+            {!apiMode && (
             <div>
               <div className="flex items-center gap-3 mb-3">
                 <div className="flex-1 h-px bg-border" />
@@ -417,6 +636,7 @@ export default function Login() {
                 ))}
               </div>
             </div>
+            )}
 
           </motion.div>
         </div>

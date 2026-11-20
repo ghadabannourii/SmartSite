@@ -1,11 +1,11 @@
-import { Suspense, lazy } from 'react';
+import { Suspense, lazy, useEffect } from 'react';
 import { Toaster } from '@/components/ui/toaster';
 import { Toaster as Sonner } from '@/components/ui/sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
-import { useAuthStore } from '@/stores/auth-store';
-import { usePermissionsStore, effectivePermissions } from '@/stores/permissions-store';
+import { isApiMode } from '@/lib/auth-config';
+import { permissionsFor, useAuthStore } from '@/stores/auth-store';
 import type { Permission, UserRole } from '@/types';
 import { PageSkeleton } from '@/components/common/LoadingSkeleton';
 
@@ -78,8 +78,6 @@ function ProtectedRoute({
   allowedRoles?: UserRole[];
 }) {
   const { isAuthenticated, user } = useAuthStore();
-  const matrix = usePermissionsStore(s => s.matrix);
-  const overrides = usePermissionsStore(s => s.overrides);
   const location = useLocation();
 
   if (!isAuthenticated || !user) return <Navigate to="/login" replace />;
@@ -93,7 +91,9 @@ function ProtectedRoute({
   }
 
   if (permission) {
-    const held = effectivePermissions({ matrix, overrides }, user.role, user.id);
+    // API mode: permissions come from the backend profile. Demo mode: the
+    // locally editable matrix, exactly as before.
+    const held = permissionsFor(user);
     const required = Array.isArray(permission) ? permission : [permission];
     const granted = mode === 'any'
       ? required.some(p => held.includes(p))
@@ -121,6 +121,31 @@ function PublicRoute({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+/**
+ * API-mode bootstrap: the access token is memory-only, so a reload must
+ * verify the refresh cookie through /auth/me before any guard can redirect an
+ * authenticated user to /login. Demo mode renders children immediately.
+ */
+export function SessionBootstrap({ children }: { children: React.ReactNode }) {
+  const isRestoring = useAuthStore(s => s.isRestoring);
+  const restoreSession = useAuthStore(s => s.restoreSession);
+  const apiMode = isApiMode();
+
+  useEffect(() => {
+    if (apiMode && isRestoring) void restoreSession();
+  }, [apiMode, isRestoring, restoreSession]);
+
+  if (apiMode && isRestoring) {
+    return (
+      <div className="min-h-screen bg-background p-6" role="status" aria-label="Restauration de la session">
+        <PageSkeleton />
+      </div>
+    );
+  }
+
+  return <>{children}</>;
+}
+
 // ─── Fallback ──────────────────────────────────────────────────
 function SuspenseFallback() {
   return (
@@ -139,6 +164,7 @@ const App = () => (
       <Toaster />
       <Sonner position="top-right" />
       <BrowserRouter>
+        <SessionBootstrap>
         <Suspense fallback={<SuspenseFallback />}>
           <Routes>
             {/* ─── Public ─────────────────────────────────────── */}
@@ -200,6 +226,7 @@ const App = () => (
             <Route path="*" element={<NotFound />} />
           </Routes>
         </Suspense>
+        </SessionBootstrap>
       </BrowserRouter>
     </TooltipProvider>
   </QueryClientProvider>

@@ -645,3 +645,39 @@ Le client HTTP n'est pas encore utilisé par l'UI : le fournisseur `AuthProvider
 ### Reste ouvert
 
 Les écrans ne consomment pas encore ce fournisseur (#F8) : `Login.tsx` traite `otpRequired` comme une réussite, `Register.tsx` attend un auto-login supprimé côté API, et `App.tsx` n'appelle pas `restoreSession()`. Le lot 3 corrige ces points et arbitre #F7. Aucune donnée métier n'est chargée depuis le backend (étape 3).
+
+---
+
+## 20. Étape 2, lot 3 — Écrans auth, bootstrap et paramètres
+
+### Modifications réelles
+
+| Fichier | Contenu |
+| --- | --- |
+| `frontend/src/pages/Login.tsx` | Écran OTP complet (email masqué, code, compte à rebours, renvoi, annulation), masquage des 7 raccourcis démo en API, demande de reset générique sans `challengeId`. |
+| `frontend/src/pages/Register.tsx` | Validation alignée sur `RegisterDto` en API, succès → message backend + `/login` sans session ; parcours démo préservé. |
+| `frontend/src/App.tsx` | `SessionBootstrap` exporté : `restoreSession()` au montage en API, garde `isRestoring` avant les routes, `ProtectedRoute` utilise `permissionsFor(user)`. |
+| `frontend/src/pages/settings/Settings.tsx` | Profil verrouillé en API (aucun ObjectId envoyé au mock), changement de mot de passe via API avec politique 10–128, textes système conformes au mode réel. |
+| `frontend/src/test/api-auth-screens.test.tsx` | **Nouveau** — 10 tests jsdom : OTP, renvoi/annulation, raccourcis démo, register API/démo, bootstrap, reset générique, paramètres. |
+
+### Décisions documentées
+
+1. **Aucun faux succès** : `otpRequired` n'authentifie jamais ; seule la vérification du code crée la session. `register()` en API redirige vers `/login` et n'ouvre aucune session.
+2. **Aucun identifiant croisé** : les raccourcis démo et `updateUser()` restent inactifs en API ; aucun ObjectId n'atteint `usersMockService` ni `loginAsRole`.
+3. **Permissions** : les gardes lisent `permissionsFor(user)` — backend en API, matrice locale en démo. Les 7 rôles et 54 permissions n'ont pas changé.
+4. **Reset** : #F7 reste ouvert. L'UI API se limite à la confirmation générique ; aucun champ de code n'est activé tant que le backend ne fournit pas de référence sûre.
+5. **Précision documentaire** : les mentions « backend absent » et « toutes les données en localStorage » présentes dans les paramètres sont désormais conditionnées au mode démo.
+
+### Validation réelle
+
+| Commande | Résultat |
+| --- | --- |
+| `npx tsc --noEmit -p tsconfig.app.json` | OK, aucune erreur. |
+| `npm test` | **13 fichiers / 89 tests passés** (79 avant le lot). |
+| `npm run lint` | **0 erreur / 35 warnings**, tous préexistants. |
+| `npm run build` | **OK** — 13,31 s. |
+| `git diff --check` | Aucune erreur. |
+
+### Reste ouvert
+
+Le challenge de reset n'a toujours pas de référence exploitable côté backend (#F7). Les données métier restent mockées (étape 3), FastAPI reste non authentifié (étape 4) et les simulations IA restent étiquetées comme telles (étape 5).

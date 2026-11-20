@@ -17,6 +17,7 @@ import { PageHeader } from '@/components/common/PageHeader';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { Field, SelectInput, TextInput } from '@/components/common/FormFields';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { isApiMode } from '@/lib/auth-config';
 import { DEMO_PASSWORD, useAuthStore } from '@/stores/auth-store';
 import { ROLE_LABELS, ROLE_COLORS } from '@/constants/permissions';
 import {
@@ -43,15 +44,21 @@ const profileSchema = z.object({
 type ProfileValues = z.infer<typeof profileSchema>;
 type ProfileErrors = Partial<Record<keyof ProfileValues, string>>;
 
-const passwordSchema = z.object({
+/** The backend password policy is stricter than the demo one. */
+const passwordSchemaFor = (apiMode: boolean) => z.object({
   current: z.string().min(1, 'Saisissez votre mot de passe actuel'),
-  next: z.string().min(8, 'Le nouveau mot de passe doit contenir au moins 8 caractères'),
+  next: z.string().min(
+    apiMode ? 10 : 8,
+    apiMode
+      ? 'Le nouveau mot de passe doit contenir au moins 10 caractères (politique du serveur).'
+      : 'Le nouveau mot de passe doit contenir au moins 8 caractères',
+  ).max(apiMode ? 128 : Number.MAX_SAFE_INTEGER, '128 caractères maximum.'),
   confirm: z.string().min(1, 'Confirmez le nouveau mot de passe'),
 }).refine(values => values.next === values.confirm, {
   message: 'Les mots de passe ne correspondent pas',
   path: ['confirm'],
 });
-type PasswordValues = z.infer<typeof passwordSchema>;
+type PasswordValues = z.infer<ReturnType<typeof passwordSchemaFor>>;
 type PasswordErrors = Partial<Record<keyof PasswordValues, string>>;
 
 const LANGUAGES: Array<{ value: UserPreferences['language']; label: string; available: boolean; reason?: string }> = [
@@ -67,12 +74,15 @@ const THEMES: Array<{ value: UserPreferences['theme']; label: string; icon: type
 
 // Le tsconfig de la maquette n'autorise pas l'import du package.json : ces valeurs
 // sont des constantes figées déclarées ici, sauf le mode d'exécution relevé au runtime.
-const SYSTEM_ROWS: Array<{ label: string; value: string }> = [
-  { label: 'Application', value: 'SmartSite AI – maquette front-end' },
+const systemRows = (apiMode: boolean): Array<{ label: string; value: string }> => [
+  { label: 'Application', value: 'SmartSite AI' },
   { label: 'Version', value: 'Non versionnée (constante figée, package.json : 0.0.0)' },
-  { label: 'Build', value: 'Vite + TypeScript (aucun pipeline exposé)' },
+  { label: 'Build', value: 'Vite + TypeScript (pipeline CI dans .github/workflows/ci.yml)' },
   { label: 'Stack', value: 'React 18 + Vite + Tailwind + shadcn/ui' },
-  { label: 'Backend', value: 'Aucun : services simulés côté navigateur' },
+  { label: 'Mode', value: apiMode ? 'API (NestJS)' : 'Démo (stockage local)' },
+  { label: 'Backend', value: apiMode
+    ? 'NestJS /api/v1 : authentification réelle, données métier à l’étape 3'
+    : 'Aucun : services simulés côté navigateur' },
 ];
 
 /** Comparaison des préférences hors horodatage pour détecter les modifications. */
@@ -103,6 +113,7 @@ export default function Settings() {
   const { user, updateUser, changePassword, hasPermission } = useAuthStore();
   const navigate = useNavigate();
   const userId = user?.id;
+  const apiMode = isApiMode();
 
   // ── Profil ─────────────────────────────────────────────────
   const [profile, setProfile] = useState<ProfileValues>({
@@ -207,7 +218,7 @@ export default function Settings() {
 
   const handleChangePassword = async (event: React.FormEvent) => {
     event.preventDefault();
-    const parsed = passwordSchema.safeParse(passwords);
+    const parsed = passwordSchemaFor(apiMode).safeParse(passwords);
     if (!parsed.success) {
       const mapped: PasswordErrors = {};
       parsed.error.issues.forEach(issue => { mapped[issue.path[0] as keyof PasswordValues] = issue.message; });
@@ -311,12 +322,16 @@ export default function Settings() {
                 <div className="flex items-center gap-3">
                   <button
                     type="submit"
-                    disabled={saving}
+                    disabled={saving || apiMode}
                     className="flex items-center gap-2 px-4 py-2 rounded-xl bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 disabled:opacity-60"
                   >
                     {saved ? <><CheckCircle2 className="w-4 h-4" />Enregistré</> : saving ? 'Enregistrement…' : <><Save className="w-4 h-4" />Enregistrer</>}
                   </button>
-                  <p className="text-[11px] text-muted-foreground">Enregistré dans le compte stocké de ce navigateur.</p>
+                  <p className="text-[11px] text-muted-foreground">
+                    {apiMode
+                      ? 'Mise à jour du profil disponible avec l’intégration métier (étape 3). Aucun identifiant backend n’est envoyé au catalogue démo.'
+                      : 'Enregistré dans le compte stocké de ce navigateur.'}
+                  </p>
                 </div>
               </form>
             </TabsContent>
@@ -325,9 +340,13 @@ export default function Settings() {
               <div className="glass-card p-5">
                 <h3 className="font-semibold mb-1">Changer le mot de passe</h3>
                 <p className="text-xs text-muted-foreground mb-4">
-                  La maquette ne conserve qu'une empreinte (SHA-256 avec sel) du mot de passe des comptes inscrits dans ce navigateur.
-                  Le sésame de démonstration <span className="text-foreground font-medium">{DEMO_PASSWORD}</span> n'est accepté
-                  que pour les comptes pré-alimentés ; il n'est pas valable pour un compte inscrit.
+                  {apiMode ? (
+                    <>Le mot de passe est modifié via l’API NestJS. Le serveur applique sa politique (10 à 128 caractères) et l’identité est déduite du jeton d’accès. Le sésame de démonstration n’est pas utilisé.</>
+                  ) : (
+                    <>La maquette ne conserve qu'une empreinte (SHA-256 avec sel) du mot de passe des comptes inscrits dans ce navigateur.
+                    Le sésame de démonstration <span className="text-foreground font-medium">{DEMO_PASSWORD}</span> n'est accepté
+                    que pour les comptes pré-alimentés ; il n'est pas valable pour un compte inscrit.</>
+                  )}
                 </p>
                 <form onSubmit={handleChangePassword} className="space-y-3 max-w-sm">
                   <Field label="Mot de passe actuel" required error={passwordErrors.current}>
@@ -345,7 +364,7 @@ export default function Settings() {
                       </button>
                     </div>
                   </Field>
-                  <Field label="Nouveau mot de passe" required error={passwordErrors.next} hint="8 caractères minimum">
+                  <Field label="Nouveau mot de passe" required error={passwordErrors.next} hint={apiMode ? '10 caractères minimum (serveur)' : '8 caractères minimum'}>
                     <TextInput
                       type={showPw ? 'text' : 'password'}
                       value={passwords.next}
@@ -563,15 +582,17 @@ export default function Settings() {
                 <div className="pt-4 border-t border-border">
                   <h3 className="font-semibold text-sm mb-1 flex items-center gap-2"><Info className="w-4 h-4 text-primary" />Informations système</h3>
                   <div className="grid sm:grid-cols-2 gap-2 text-xs text-muted-foreground">
-                    {SYSTEM_ROWS.map(row => (
+                    {systemRows(apiMode).map(row => (
                       <p key={row.label}>{row.label} : <span className="text-foreground">{row.value}</span></p>
                     ))}
                     <p>Mode d'exécution : <span className="text-foreground">{import.meta.env.MODE}</span> (seule valeur relevée à l'exécution)</p>
                   </div>
                   <p className="text-[11px] text-muted-foreground/70 mt-3">
-                    Les valeurs ci-dessus sont des constantes figées du code de la maquette, à l'exception du mode d'exécution.
-                    Toutes les données du site (profil, préférences, entités) vivent uniquement dans le localStorage de ce navigateur
-                    et ne quittent jamais votre poste.
+                    {apiMode
+                      ? 'L’identité et les permissions proviennent de l’API NestJS. Seules les préférences d’affichage restent locales ; les données métier seront branchées à l’étape 3.'
+                      : <>Les valeurs ci-dessus sont des constantes figées du code de la maquette, à l'exception du mode d'exécution.
+                      Toutes les données du site (profil, préférences, entités) vivent uniquement dans le localStorage de ce navigateur
+                      et ne quittent jamais votre poste.</>}
                   </p>
                   <p className="text-[11px] text-muted-foreground/70 mt-1">
                     Jeu par défaut des préférences : {DEFAULT_PREFERENCES.pageSize} notifications par page, silence {DEFAULT_PREFERENCES.quietHours.start}–{DEFAULT_PREFERENCES.quietHours.end}.
