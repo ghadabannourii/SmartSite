@@ -51,6 +51,7 @@ export class FilesService {
     query: FileUploadQueryDto,
     actor: AuthenticatedUser,
   ) {
+    this.assertWritableActor(actor);
     this.validateFile(file);
 
     if (query.projectId) {
@@ -161,6 +162,7 @@ export class FilesService {
   // ─── Delete (logical) ────────────────────────────────────────────────────────
 
   async remove(id: string, actor: AuthenticatedUser) {
+    this.assertWritableActor(actor);
     const doc = await this.fileModel.findOne({ _id: id, deletedAt: null }).lean();
     if (!doc) throw new NotFoundException('Fichier introuvable.');
     await this.assertAccess(actor, doc);
@@ -173,6 +175,17 @@ export class FilesService {
   }
 
   // ─── Private ─────────────────────────────────────────────────────────────────
+
+  /**
+   * Defense in depth: `projects.read` is deliberately kept on read routes for
+   * the client portal, so write routes must reject CLIENT independently of the
+   * permission resolver (including permission overrides stored in MongoDB).
+   */
+  private assertWritableActor(actor: AuthenticatedUser): void {
+    if (actor.role === 'CLIENT') {
+      throw new ForbiddenException("Vous n'avez pas le droit de modifier des fichiers.");
+    }
+  }
 
   private validateFile(file: Express.Multer.File): void {
     if (file.size > this.maxSizeBytes) {

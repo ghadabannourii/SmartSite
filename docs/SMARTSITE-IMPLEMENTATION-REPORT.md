@@ -342,3 +342,39 @@ ajoutée dans un lot ultérieur si elle est jugée nécessaire.
 ### Prochain lot
 
 #B7 — permissions d'upload, de métadonnées, de téléchargement et de suppression de fichiers.
+
+---
+
+## 12. Étape 1, lot 2 — Permissions d'écriture des fichiers (#B7)
+
+### Écart détecté avant correction
+
+L'option initialement recommandée (« passer upload/delete en `projects.update` ») a été écartée après
+relecture de `backend/src/common/constants/permissions.ts:211-265` : `SITE_MANAGER`,
+`PROCUREMENT_MANAGER` et `QHSE_MANAGER` ne détiennent pas `projects.update`. L'appliquer aurait
+supprimé des capacités existantes (photos de chantier, pièces QHSE, documents d'achat), en violation
+de la règle « ne jamais remplacer une implémentation fonctionnelle par une version simplifiée ».
+
+### Modifications
+
+| Fichier | Changement |
+| --- | --- |
+| `backend/src/modules/files/files.controller.ts` | `@Roles(...INTERNAL_ROLES)` sur `POST /upload` et `DELETE /:id`, en plus de `@Permissions('projects.read')` conservé. Les routes de lecture restent inchangées. |
+| `backend/src/modules/files/files.service.ts` | `assertWritableActor()` rejette `CLIENT` avant toute validation, écriture disque ou accès DB dans `upload()` et `remove()` — défense en profondeur, y compris contre un override de permissions en base. |
+| `backend/src/modules/files/files-write-isolation.spec.ts` | **Nouveau** — 7 tests : métadonnées des guards sur 5 routes, refus CLIENT avant effets de bord, conservation des capacités des rôles internes. |
+
+### Résultat
+
+- Catalogue des 54 permissions et 7 rôles **inchangé** ; 189 endpoints conservés.
+- Lecture des fichiers toujours disponible pour `CLIENT` (portail client).
+- Tous les rôles internes gardent exactement leurs droits d'upload/delete d'origine.
+- Spec dédié **7/7** ; suite backend **6 fichiers / 56 tests passés** ; lint **0 erreur**, aucun nouveau
+  warning ; `nest build` OK ; `git diff --check` propre.
+- Couverture agrégée 34,08 % stmts / 19,43 % branches / 26,53 % funcs / 37,87 % lines : même artefact
+  de dénominateur qu'au lot 1 (751 statements, contrôleur + service + audit désormais chargés).
+
+### Reste ouvert
+
+#B15 (limite Multer 20 Mo contre 10 Mo validés, driver S3 non configuré), #B6 sur les autres modules,
+#B8 (13 DTO), #B1-#B5 (auth), #B9 (commentaires), E2E non commités. Si le portail client doit
+permettre l'ajout de documents, une permission dédiée sera nécessaire avec migration documentée.

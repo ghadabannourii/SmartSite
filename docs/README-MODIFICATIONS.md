@@ -384,3 +384,16 @@ Validation du lot 1 : backend **5 fichiers / 49 tests passés**, lint **0 erreur
 un artefact de mesure lié à l'import de `reports.service.ts` dans le nouveau spec, pas une régression
 fonctionnelle. Détails complets dans la section 11 de
 [`SMARTSITE-IMPLEMENTATION-REPORT.md`](SMARTSITE-IMPLEMENTATION-REPORT.md).
+
+### Lot 2 — #B7 permissions d'écriture des fichiers
+
+| Fichier | Nature | Contenu |
+| --- | --- | --- |
+| `backend/src/modules/files/files.controller.ts` | Modifié | `@Roles(...INTERNAL_ROLES)` sur upload et delete ; lecture inchangée pour `CLIENT`. |
+| `backend/src/modules/files/files.service.ts` | Modifié | Refus serveur de `CLIENT` sur upload/delete avant tout effet de bord. |
+| `backend/src/modules/files/files-write-isolation.spec.ts` | Nouveau | 7 tests de guards, refus CLIENT et non-régression des rôles internes. |
+
+L'option `projects.update` initialement envisagée a été écartée après lecture de la matrice : les rôles
+`SITE_MANAGER`, `PROCUREMENT_MANAGER` et `QHSE_MANAGER` ne la détiennent pas. Solution retenue sans
+modifier les 54 permissions. Validation : **6 fichiers / 56 tests passés**, lint 0 erreur, build OK.
+Détails dans la section 12 du rapport d'implémentation.

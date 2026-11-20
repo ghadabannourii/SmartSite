@@ -19,7 +19,8 @@ import {
 } from '@nestjs/swagger';
 import { type Response } from 'express';
 import { memoryStorage } from 'multer';
-import { CurrentUser, Permissions } from '../../common/decorators/index.js';
+import { CurrentUser, Permissions, Roles } from '../../common/decorators/index.js';
+import { INTERNAL_ROLES } from '../../common/constants/permissions.js';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface.js';
 import { ParseObjectIdPipe } from '../../common/pipes/parse-object-id.pipe.js';
 import { AuditService } from '../audit/audit.service.js';
@@ -60,6 +61,9 @@ export class FilesController {
     },
   })
   @Permissions('projects.read')
+  // `projects.read` is held by CLIENT: writing must never follow from read access.
+  // All internal roles keep their existing upload capability (no permission ID changed).
+  @Roles(...INTERNAL_ROLES)
   @UseInterceptors(
     FileInterceptor('file', {
       storage: memoryStorage(),   // validated and written to disk by FilesService
@@ -115,6 +119,7 @@ export class FilesController {
   @Delete(':id')
   @ApiOperation({ summary: "Suppression logique d'un fichier" })
   @Permissions('projects.read')
+  @Roles(...INTERNAL_ROLES)
   async remove(
     @Param('id', ParseObjectIdPipe) id: string,
     @CurrentUser() actor: AuthenticatedUser,
