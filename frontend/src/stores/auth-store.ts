@@ -17,8 +17,7 @@ import { usePermissionsStore, effectivePermissions } from '@/stores/permissions-
 export { DEMO_PASSWORD };
 
 export interface ResetChallengeState {
-  /** Never returned by /auth/forgot-password (anti-enumeration); see docs. */
-  challengeId?: string;
+  /** #F7: the reference is typed by the user from the emailed message only. */
   email?: string;
   resetTicket?: string;
   expiresIn?: number;
@@ -63,7 +62,7 @@ interface AuthState {
   restoreSession: () => Promise<boolean>;
   register: (input: { firstName: string; lastName: string; email: string; password: string; phone?: string }) => Promise<AuthActionResult>;
   requestPasswordReset: (email: string) => Promise<AuthActionResult>;
-  verifyResetOtp: (code: string) => Promise<AuthActionResult>;
+  verifyResetOtp: (code: string, reference: string) => Promise<AuthActionResult>;
   resetPassword: (password: string) => Promise<AuthActionResult>;
   cancelPasswordReset: () => void;
   changePassword: (input: { current: string; next: string }) => Promise<AuthActionResult>;
@@ -179,27 +178,26 @@ export const useAuthStore = create<AuthState>()(
       requestPasswordReset: async (email) => {
         const result = await authApiService.requestPasswordReset(email);
         if (!result.success) return { success: false, error: result.error };
-        // The backend returns a generic message without a challengeId so that
-        // an attacker cannot enumerate accounts. See the audit for the gap.
+        // #F7: the API response stays generic (anti-enumeration). The challenge
+        // reference is read by the user in the email and entered explicitly.
         set({ resetChallenge: { email } });
         return { success: true, message: result.message };
       },
 
-      verifyResetOtp: async (code) => {
-        const reset = get().resetChallenge;
-        if (!reset?.challengeId) {
-          return {
-            success: false,
-            error: 'Référence de réinitialisation indisponible pour le moment.',
-          };
+      verifyResetOtp: async (code, reference) => {
+        // #F7: the reference comes exclusively from the email the user reads.
+        // Validate its shape locally, but never fabricate or persist one.
+        const challengeId = reference.trim();
+        if (!/^[a-fA-F0-9]{24}$/.test(challengeId)) {
+          return { success: false, error: 'Référence de réinitialisation invalide.' };
         }
-        const result = await authApiService.verifyResetOtp(reset.challengeId, code);
+        const result = await authApiService.verifyResetOtp(challengeId, code.trim());
         if (!result.success || !result.resetTicket) {
-          return { success: false, error: result.error };
+          return { success: false, error: result.error ?? 'Code invalide ou expiré.' };
         }
         set({
           resetChallenge: {
-            ...reset,
+            ...get().resetChallenge,
             resetTicket: result.resetTicket,
             expiresIn: result.expiresIn,
           },

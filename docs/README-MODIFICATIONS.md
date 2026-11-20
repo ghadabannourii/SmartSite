@@ -681,4 +681,20 @@ Validation : **11 fichiers / 101 tests backend passés**, lint 0 erreur, build O
 | `frontend/src/pages/users/Users.tsx` | Modifié | Réinitialisation clairement étiquetée « simulation » en démo. |
 | `frontend/src/test/route-access.test.ts`, `nav-rbac.test.tsx`, `command-palette.test.tsx` | Nouveaux | 10 tests de parité, RBAC et isolation. |
 
-Validation : typecheck OK · **16 fichiers / 149 tests frontend passés** · lint 0 erreur / 35 warnings préexistants · build OK. Détails dans la section 33 du rapport d'implémentation. `#F7` reste ouvert.
+Validation : typecheck OK · **16 fichiers / 149 tests frontend passés** · lint 0 erreur / warnings préexistants · build OK. Détails dans la section 33 du rapport d'implémentation.
+
+### Étape 2, lot `#F7` — référence de reset par email uniquement
+
+| Fichier | Nature | Contenu |
+| --- | --- | --- |
+| `backend/src/modules/auth/auth.service.ts` | Modifié | La vraie `challengeId` part dans l'email de reset (et sur le resend `password_reset`), jamais dans la réponse API. |
+| `backend/src/modules/mail/mail.templates.ts` | Modifié | Référence + code dans le template `reset-password`, avec échappement HTML via `infoRow()`. |
+| `backend/src/modules/mail/mail.templates.spec.ts` | Nouveau | 2 tests du contenu et de l'échappement. |
+| `backend/src/modules/auth/auth-security-regression.spec.ts` | Modifié | 3 tests du canal de confiance et de l'anti-énumération. |
+| `backend/test/auth.e2e-spec.ts` | Modifié | Parcours réel register → forgot → outbox mail → verify → rejet du rejeu. |
+| `frontend/src/stores/auth-store.ts` | Modifié | Plus de `challengeId` stockée ; `verifyResetOtp(code, reference)` valide le format 24 hex. |
+| `frontend/src/pages/Login.tsx` | Modifié | Trois étapes : demande, référence + code, nouveau mot de passe. |
+| `frontend/src/stores/auth-store.api.test.ts`, `frontend/src/test/api-auth-screens.test.tsx` | Modifiés | Parcours explicite et référence invalide couverts. |
+
+Validation backend : **12 fichiers / 106 tests**, E2E **4 fichiers / 58 tests**, lint 0 erreur, build OK.
+Validation frontend : typecheck OK · **16 fichiers / 150 tests** · lint 0 erreur · build OK. Détails dans la section 34 du rapport. `#F7` est clos.

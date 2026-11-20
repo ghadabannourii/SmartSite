@@ -131,7 +131,7 @@ export default function Login() {
   const {
     login, loginAsRole,
     loginChallenge, verifyLoginOtp, resendLoginOtp, cancelLoginOtp,
-    requestPasswordReset,
+    requestPasswordReset, verifyResetOtp, resetPassword, cancelPasswordReset,
   } = useAuthStore();
   const { theme } = useUIStore();
   const { t, lang } = useTranslation();
@@ -150,11 +150,17 @@ export default function Login() {
   const [resendCooldown, setResendCooldown] = useState(0);
   const [resendsRemaining, setResendsRemaining] = useState<number | undefined>();
 
-  // #F7: the backend cannot yet give the client a safe challenge reference for
-  // the reset code. API mode therefore offers only the generic request.
+  // #F7: three explicit steps — request, reference + code from the email,
+  // then the new password. No challenge reference is ever invented here.
   const [showReset, setShowReset]           = useState(false);
+  const [resetStep, setResetStep]           = useState<'request' | 'verify' | 'password' | 'done'>('request');
   const [resetEmail, setResetEmail]         = useState('');
+  const [resetReference, setResetReference] = useState('');
+  const [resetCode, setResetCode]           = useState('');
+  const [resetNewPassword, setResetNewPassword] = useState('');
+  const [resetConfirmPassword, setResetConfirmPassword] = useState('');
   const [resetMessage, setResetMessage]     = useState('');
+  const [resetError, setResetError]         = useState('');
   const [resetLoading, setResetLoading]     = useState(false);
 
   // The backend returns a cooldown in seconds. Keep the UI countdown in sync
@@ -234,8 +240,30 @@ export default function Login() {
     setError('');
   };
 
+  const openReset = () => {
+    cancelPasswordReset();
+    setResetStep('request');
+    setResetEmail('');
+    setResetReference('');
+    setResetCode('');
+    setResetNewPassword('');
+    setResetConfirmPassword('');
+    setResetMessage('');
+    setResetError('');
+    setShowReset(true);
+  };
+
+  const closeReset = () => {
+    cancelPasswordReset();
+    setShowReset(false);
+    setResetStep('request');
+    setResetMessage('');
+    setResetError('');
+  };
+
   const handleResetRequest = async (e: React.FormEvent) => {
     e.preventDefault();
+    setResetError('');
     setResetLoading(true);
     const result = await requestPasswordReset(resetEmail.trim());
     setResetLoading(false);
@@ -244,6 +272,38 @@ export default function Login() {
         ? (result.message ?? 'Si un compte existe avec cet email, un code a été envoyé.')
         : (result.error ?? 'Envoi impossible.'),
     );
+    if (result.success) setResetStep('verify');
+  };
+
+  const handleResetVerify = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setResetError('');
+    setResetLoading(true);
+    const result = await verifyResetOtp(resetCode.trim(), resetReference.trim());
+    setResetLoading(false);
+    if (!result.success) {
+      setResetError(result.error ?? 'Référence ou code invalide.');
+      return;
+    }
+    setResetStep('password');
+  };
+
+  const handleResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setResetError('');
+    if (resetNewPassword !== resetConfirmPassword) {
+      setResetError('Les mots de passe ne correspondent pas.');
+      return;
+    }
+    setResetLoading(true);
+    const result = await resetPassword(resetNewPassword);
+    setResetLoading(false);
+    if (!result.success) {
+      setResetError(result.error ?? 'Mise à jour impossible.');
+      return;
+    }
+    setResetStep('done');
+    setResetMessage('Mot de passe mis à jour. Vous pouvez désormais vous connecter.');
   };
 
   const handleDemoLogin = async (acc: typeof DEMO_ACCOUNTS[0]) => {
@@ -547,40 +607,125 @@ export default function Login() {
               </Link>
             </p>
 
-            {/* ── Reset request: generic confirmation only (#F7) ── */}
+            {/* ── Password reset: reference + code come from the email (#F7) ── */}
             {apiMode && !showOtp && (
               <div className="mb-6 p-3 rounded-xl border border-border">
                 <button
                   type="button"
-                  onClick={() => { setShowReset(value => !value); setResetMessage(''); }}
+                  onClick={() => (showReset ? closeReset() : openReset())}
                   className="text-xs text-primary hover:underline"
                 >
                   Mot de passe oublié ?
                 </button>
                 {showReset && (
-                  <form onSubmit={handleResetRequest} className="mt-3 space-y-2">
-                    <input
-                      type="email"
-                      value={resetEmail}
-                      onChange={e => setResetEmail(e.target.value)}
-                      placeholder="email@exemple.tn"
-                      required
-                      dir="ltr"
-                      className="w-full h-10 px-3 rounded-xl bg-muted/40 border border-border text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
-                    />
-                    <button
-                      type="submit"
-                      disabled={resetLoading}
-                      className="w-full h-9 rounded-xl border border-primary/40 text-primary text-xs font-semibold hover:bg-primary/5 disabled:opacity-60"
-                    >
-                      {resetLoading ? 'Envoi…' : 'Envoyer le code'}
-                    </button>
+                  <div className="mt-3 space-y-2">
+                    {resetStep === 'request' && (
+                      <form onSubmit={handleResetRequest} className="space-y-2">
+                        <input
+                          type="email"
+                          value={resetEmail}
+                          onChange={e => setResetEmail(e.target.value)}
+                          placeholder="email@exemple.tn"
+                          required
+                          dir="ltr"
+                          className="w-full h-10 px-3 rounded-xl bg-muted/40 border border-border text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
+                        />
+                        <button
+                          type="submit"
+                          disabled={resetLoading}
+                          className="w-full h-9 rounded-xl border border-primary/40 text-primary text-xs font-semibold hover:bg-primary/5 disabled:opacity-60"
+                        >
+                          {resetLoading ? 'Envoi…' : 'Envoyer le code'}
+                        </button>
+                      </form>
+                    )}
+
+                    {resetStep === 'verify' && (
+                      <form onSubmit={handleResetVerify} className="space-y-2">
+                        <p className="text-[11px] text-muted-foreground">
+                          Saisissez la référence et le code reçus par email. La réponse à la demande
+                          reste volontairement générique : aucun identifiant n'est renvoyé par l'API.
+                        </p>
+                        <input
+                          type="text"
+                          value={resetReference}
+                          onChange={e => setResetReference(e.target.value)}
+                          placeholder="référence (24 caractères)"
+                          required
+                          dir="ltr"
+                          className="w-full h-10 px-3 rounded-xl bg-muted/40 border border-border text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
+                        />
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={resetCode}
+                          onChange={e => setResetCode(e.target.value)}
+                          placeholder="code reçu par email"
+                          required
+                          dir="ltr"
+                          className="w-full h-10 px-3 rounded-xl bg-muted/40 border border-border text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
+                        />
+                        <button
+                          type="submit"
+                          disabled={resetLoading}
+                          className="w-full h-9 rounded-xl border border-primary/40 text-primary text-xs font-semibold hover:bg-primary/5 disabled:opacity-60"
+                        >
+                          {resetLoading ? 'Vérification…' : 'Vérifier le code'}
+                        </button>
+                      </form>
+                    )}
+
+                    {resetStep === 'password' && (
+                      <form onSubmit={handleResetPassword} className="space-y-2">
+                        <input
+                          type="password"
+                          value={resetNewPassword}
+                          onChange={e => setResetNewPassword(e.target.value)}
+                          placeholder="nouveau mot de passe"
+                          minLength={10}
+                          required
+                          className="w-full h-10 px-3 rounded-xl bg-muted/40 border border-border text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
+                        />
+                        <input
+                          type="password"
+                          value={resetConfirmPassword}
+                          onChange={e => setResetConfirmPassword(e.target.value)}
+                          placeholder="confirmer le mot de passe"
+                          minLength={10}
+                          required
+                          className="w-full h-10 px-3 rounded-xl bg-muted/40 border border-border text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
+                        />
+                        <button
+                          type="submit"
+                          disabled={resetLoading}
+                          className="w-full h-9 rounded-xl border border-primary/40 text-primary text-xs font-semibold hover:bg-primary/5 disabled:opacity-60"
+                        >
+                          {resetLoading ? 'Enregistrement…' : 'Enregistrer le nouveau mot de passe'}
+                        </button>
+                      </form>
+                    )}
+
+                    {resetStep === 'done' && (
+                      <button
+                        type="button"
+                        onClick={closeReset}
+                        className="w-full h-9 rounded-xl border border-primary/40 text-primary text-xs font-semibold hover:bg-primary/5"
+                      >
+                        Fermer
+                      </button>
+                    )}
+
                     {resetMessage && (
                       <p role="status" className="text-[11px] text-muted-foreground">
-                        {resetMessage} La saisie du code sera disponible dans une prochaine version.
+                        {resetMessage}
                       </p>
                     )}
-                  </form>
+                    {resetError && (
+                      <p role="alert" className="text-[11px] text-destructive">
+                        {resetError}
+                      </p>
+                    )}
+                  </div>
                 )}
               </div>
             )}

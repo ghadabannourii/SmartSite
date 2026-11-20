@@ -1,6 +1,7 @@
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { MailService } from '../src/modules/mail/mail.service.js';
 import { createTestApp, setTestEnv } from './helpers/test-app.helper.js';
 
 setTestEnv();
@@ -162,6 +163,61 @@ describe('Auth — forgot / reset password flow', () => {
     expect(res2.body.data.sent).toBe(true);
     // Responses must be identical to prevent account enumeration
     expect(res1.body.data.sent).toBe(res2.body.data.sent);
+    expect(res1.body.data).toEqual(res2.body.data);
+    // #F7: the challenge reference belongs to the email channel only.
+    expect(res1.body.data).not.toHaveProperty('challengeId');
+    expect(res2.body.data).not.toHaveProperty('challengeId');
+  });
+
+  it('POST /auth/verify-reset-otp — uses the real reference delivered by email (#F7)', async () => {
+    const mail = app.get(MailService);
+    mail.clearMemoryOutbox();
+    const email = `reset.f7.${Date.now()}@example.com`;
+
+    await request(app.getHttpServer())
+      .post('/api/v1/auth/register')
+      .send({
+        firstName: 'F7',
+        lastName: 'Test',
+        email,
+        phone: '0612345678',
+        password: 'StrongPass@2026!',
+        captchaToken: 'test-bypass',
+      })
+      .expect(201);
+
+    const forgot = await request(app.getHttpServer())
+      .post('/api/v1/auth/forgot-password')
+      .send({ email, captchaToken: 'test-bypass' })
+      .expect(200);
+    expect(forgot.body.data).not.toHaveProperty('challengeId');
+
+    const message = mail
+      .getMemoryOutbox()
+      .find((item) => item.to === email && item.text.includes('Référence de réinitialisation'));
+    expect(message).toBeDefined();
+
+    const text = message?.text ?? '';
+    const reference = text.match(/Référence de réinitialisation : ([a-f0-9]{24})/)?.[1];
+    const code = text.match(/Code : (\d{4,8})/)?.[1];
+    expect(reference).toBeTruthy();
+    expect(code).toBeTruthy();
+
+    const verified = await request(app.getHttpServer())
+      .post('/api/v1/auth/verify-reset-otp')
+      .send({ challengeId: reference, code })
+      .expect(200);
+    expect(verified.body.data.resetTicket).toBeTruthy();
+
+    // The same challenge cannot be replayed, and a malformed reference is rejected.
+    await request(app.getHttpServer())
+      .post('/api/v1/auth/verify-reset-otp')
+      .send({ challengeId: reference, code })
+      .expect(400);
+    await request(app.getHttpServer())
+      .post('/api/v1/auth/verify-reset-otp')
+      .send({ challengeId: 'not-an-object-id', code })
+      .expect(400);
   });
 
   it('POST /auth/reset-password — rejects invalid/expired reset ticket', async () => {

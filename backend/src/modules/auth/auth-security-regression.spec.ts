@@ -72,6 +72,16 @@ function makeAuthService(overrides: AuthOverrides = {}) {
   const otp = {
     create: vi.fn().mockResolvedValue({ challenge: { id: CHALLENGE_ID }, code: '123456' }),
     verify: vi.fn().mockResolvedValue({ userId: new Types.ObjectId(USER_ID) }),
+    findById: vi.fn().mockResolvedValue({
+      userId: new Types.ObjectId(USER_ID),
+      purpose: 'password_reset',
+      resends: 0,
+    }),
+    resend: vi.fn().mockResolvedValue({
+      challenge: { id: CHALLENGE_ID, purpose: 'password_reset', resends: 1 },
+      code: '654321',
+    }),
+    maxResends: vi.fn().mockReturnValue(3),
     expiresInSeconds: vi.fn().mockReturnValue(300),
     resendCooldownSeconds: vi.fn().mockReturnValue(60),
   };
@@ -438,6 +448,82 @@ describe('#B4 — rotation refuses inactive accounts before writing', () => {
     expect(h.jwt.signAsync).toHaveBeenCalledWith(
       expect.objectContaining({ role: 'PROJECT_MANAGER', sub: USER_ID }),
       expect.anything(),
+    );
+  });
+});
+
+// ─── #F7 — reset challenge reference reaches only the mailbox ────────────────
+
+describe('#F7 — reset challenge reference delivery', () => {
+  it('puts the real challenge id in the email but never in the HTTP response', async () => {
+    const h = makeAuthService({
+      existingUser: {
+        id: USER_ID,
+        _id: new Types.ObjectId(USER_ID),
+        email: EMAIL,
+        firstName: 'Alice',
+        status: 'active',
+      },
+    });
+
+    const result = await h.service.forgotPassword({ email: EMAIL } as never, CTX);
+
+    expect(result).toEqual({
+      sent: true,
+      message: 'Si un compte existe avec cet email, un code de réinitialisation a été envoyé.',
+    });
+    expect(JSON.stringify(result)).not.toContain(CHALLENGE_ID);
+    expect(h.mail.send).toHaveBeenCalledWith(
+      'reset-password',
+      EMAIL,
+      expect.objectContaining({ code: '123456', challengeId: CHALLENGE_ID }),
+    );
+  });
+
+  it('keeps the exact generic response and sends no mail for an unknown account', async () => {
+    const known = makeAuthService({
+      existingUser: {
+        id: USER_ID,
+        _id: new Types.ObjectId(USER_ID),
+        email: EMAIL,
+        firstName: 'Alice',
+        status: 'active',
+      },
+    });
+    const unknown = makeAuthService();
+
+    const knownResult = await known.service.forgotPassword({ email: EMAIL } as never, CTX);
+    const unknownResult = await unknown.service.forgotPassword({ email: EMAIL } as never, CTX);
+
+    expect(unknownResult).toEqual(knownResult);
+    expect(unknown.mail.send).not.toHaveBeenCalled();
+    expect(unknown.otp.create).not.toHaveBeenCalled();
+  });
+
+  it('sends the reference on a password_reset resend, but not on a login resend', async () => {
+    const h = makeAuthService();
+
+    await h.service.resendOtp({ challengeId: CHALLENGE_ID } as never, CTX);
+    expect(h.mail.send).toHaveBeenLastCalledWith(
+      'reset-password',
+      EMAIL,
+      expect.objectContaining({ code: '654321', challengeId: CHALLENGE_ID }),
+    );
+
+    h.otp.findById.mockResolvedValue({
+      userId: new Types.ObjectId(USER_ID),
+      purpose: 'login',
+      resends: 0,
+    });
+    h.otp.resend.mockResolvedValue({
+      challenge: { id: CHALLENGE_ID, purpose: 'login', resends: 1 },
+      code: '111111',
+    });
+    await h.service.resendOtp({ challengeId: CHALLENGE_ID } as never, CTX);
+    expect(h.mail.send).toHaveBeenLastCalledWith(
+      'login-otp',
+      EMAIL,
+      expect.not.objectContaining({ challengeId: expect.anything() }),
     );
   });
 });

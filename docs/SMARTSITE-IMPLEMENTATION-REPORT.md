@@ -1216,6 +1216,49 @@ ce qui bouclait pour un `CLIENT` et pour un utilisateur non connecté. Enfin, la
 
 ### Reste ouvert
 
-`#F7` (référence de reset transmise par canal de confiance) reste ouvert : la réponse API doit
-rester générique, la `challengeId` ne doit apparaître que dans l'email. La production hardening
-FastAPI et les adaptateurs métier restent à traiter.")
+La production hardening FastAPI et les adaptateurs métier restent à traiter ; `#F7` est clos ci-dessous.
+
+---
+
+## 34. Étape 2, lot `#F7` — référence de reset transmise uniquement par email
+
+### Écarts constatés
+
+`POST /auth/forgot-password` renvoyait une réponse générique (anti-énumération) mais n'exposait
+aucune référence exploitable. Le frontend affichait donc « la saisie du code sera disponible dans
+une prochaine version » : la réinitialisation par API n'était pas utilisable de bout en bout.
+La `challengeId` est un `ObjectId` généré côté serveur ; elle ne doit ni être devinée par le client,
+ni apparaître dans une réponse HTTP, ni être journalisée.
+
+### Modifications réelles
+
+| Fichier | Contenu |
+| --- | --- |
+| `backend/src/modules/auth/auth.service.ts` | `forgotPassword()` et `resendOtp()` transmettent la vraie `challengeId` à `sendOtpMail()` uniquement pour `reset-password` ; la réponse HTTP reste `{ sent, message }`. |
+| `backend/src/modules/mail/mail.templates.ts` | Le template `reset-password` affiche « Référence de réinitialisation » + code en HTML (échappement via `infoRow()`) et en texte brut. |
+| `backend/src/modules/mail/mail.templates.spec.ts` | **Nouveau** : 2 tests (présence référence/code, échappement HTML). |
+| `backend/src/modules/auth/auth-security-regression.spec.ts` | **Nouveau lot** : 3 tests (référence dans l'email mais pas dans la réponse, réponse identique pour compte inconnu, référence seulement sur un resend `password_reset`). |
+| `backend/test/auth.e2e-spec.ts` | La réponse générique est comparée entre deux emails inconnus ; nouveau parcours réel : register → forgot → lecture de l'outbox mail → verify-reset-otp → rejet de la réutilisation et d'une référence mal formée. |
+| `frontend/src/stores/auth-store.ts` | `ResetChallengeState` ne contient plus `challengeId` ; `verifyResetOtp(code, reference)` valide le format 24 hex, puis délègue à l'API. |
+| `frontend/src/pages/Login.tsx` | Trois étapes explicites : demande générique → saisie « référence + code » reçus par email → nouveau mot de passe. Aucun identifiant n'est fabriqué côté client. |
+| `frontend/src/stores/auth-store.api.test.ts`, `frontend/src/test/api-auth-screens.test.tsx` | Tests adaptés au parcours explicite et ajout d'un test de référence mal formée. |
+
+### Validation réelle
+
+| Commande | Résultat |
+| --- | --- |
+| `cd backend && npm test` | **12 fichiers / 106 tests passés** (101 avant le lot + 5). |
+| `cd backend && npm run test:e2e` | **4 fichiers / 58 tests passés** (57 avant le lot + 1). |
+| `cd backend && npm run lint` | 0 erreur ; warnings préexistants (dont un nouveau `no-base-to-string` sur le champ optionnel, cohérent avec les autres champs du template). |
+| `cd backend && npm run build` | OK. |
+| `cd frontend && npx tsc --noEmit` | OK. |
+| `cd frontend && npm test -- --reporter=dot` | **16 fichiers / 150 tests passés** (149 avant le lot + 1). |
+| `cd frontend && npm run lint` | 0 erreur, warnings préexistants. |
+| `cd frontend && npm run build` | OK (13,63 s). |
+| `git diff --check` | Aucune erreur. |
+
+### Reste ouvert
+
+La production hardening FastAPI, les adaptateurs métier et l'IA réelle restent à traiter. Les
+émails restent simulés en transport `console`/`memory` hors SMTP configuré : `#F7` garantit le
+canal de confiance, pas la délivrance effective.

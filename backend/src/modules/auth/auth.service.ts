@@ -338,7 +338,9 @@ export class AuthService {
         { $set: { usedAt: new Date() } },
       );
       const challenge = await this.otp.create(user.id, 'password_reset', ctx);
-      await this.sendOtpMail('reset-password', user, challenge.code, ctx);
+      // #F7: the challenge reference travels only through the trusted email
+      // channel. The HTTP response below stays identical for every address.
+      await this.sendOtpMail('reset-password', user, challenge.code, ctx, challenge.challenge.id);
       void this.audit.record(
         {
           action: 'UPDATE',
@@ -508,7 +510,13 @@ export class AuthService {
         : resent.challenge.purpose === 'password_reset'
           ? 'reset-password'
           : 'verify-email';
-    await this.sendOtpMail(template, user, resent.code, ctx);
+    await this.sendOtpMail(
+      template,
+      user,
+      resent.code,
+      ctx,
+      resent.challenge.purpose === 'password_reset' ? resent.challenge.id : undefined,
+    );
 
     return {
       sent: true,
@@ -536,12 +544,14 @@ export class AuthService {
     user: { email: string; firstName: string },
     code: string,
     ctx: RequestContext,
+    challengeId?: string,
   ): Promise<void> {
     try {
       await this.mail.send(template, user.email, {
         firstName: user.firstName,
         code,
         expiresMinutes: Math.max(1, Math.ceil(this.otp.expiresInSeconds() / 60)),
+        ...(challengeId ? { challengeId } : {}),
         ip: ctx.ip,
         userAgent: ctx.userAgent,
       });

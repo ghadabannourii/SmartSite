@@ -26,6 +26,8 @@ const api = vi.hoisted(() => ({
   resendLoginOtp: vi.fn(),
   register: vi.fn(),
   requestPasswordReset: vi.fn(),
+  verifyResetOtp: vi.fn(),
+  resetPassword: vi.fn(),
   changePassword: vi.fn(),
   me: vi.fn(),
   logoutAsync: vi.fn(),
@@ -181,11 +183,17 @@ describe('Login — parcours OTP réel', () => {
     expect(screen.queryByText('Mot de passe oublié ?')).toBeNull();
   });
 
-  it('ne demande qu’une confirmation générique de reset (#F7)', async () => {
+  it('demande la référence et le code reçus par email après une confirmation générique (#F7)', async () => {
     api.requestPasswordReset.mockResolvedValue({
       success: true,
       message: 'Si un compte existe avec cet email, un code a été envoyé.',
     });
+    api.verifyResetOtp.mockResolvedValue({
+      success: true,
+      resetTicket: 'reset-ticket-123',
+      expiresIn: 600,
+    });
+    api.resetPassword.mockResolvedValue({ success: true });
     render(<MemoryRouter><Login /></MemoryRouter>);
 
     fireEvent.click(screen.getByRole('button', { name: 'Mot de passe oublié ?' }));
@@ -196,9 +204,33 @@ describe('Login — parcours OTP réel', () => {
 
     expect(await screen.findByRole('status')).toHaveTextContent('Si un compte existe avec cet email');
     expect(api.requestPasswordReset).toHaveBeenCalledWith('sara@smartsite.tn');
-    // No challengeId, no code field: the backend cannot safely provide one yet.
-    expect(screen.queryByTestId('otp-code')).toBeNull();
+    // The HTTP response stays generic; the reference is never printed here.
     expect(document.body.textContent).not.toContain('challengeId');
+
+    fireEvent.change(await screen.findByPlaceholderText('référence (24 caractères)'), {
+      target: { value: '65f0c3a2b9d4e8f1a2b3c4d5' },
+    });
+    fireEvent.change(screen.getByPlaceholderText('code reçu par email'), {
+      target: { value: '123456' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Vérifier le code' }));
+
+    await waitFor(() =>
+      expect(api.verifyResetOtp).toHaveBeenCalledWith('65f0c3a2b9d4e8f1a2b3c4d5', '123456'),
+    );
+
+    fireEvent.change(await screen.findByPlaceholderText('nouveau mot de passe'), {
+      target: { value: 'NewStrong@2026!' },
+    });
+    fireEvent.change(screen.getByPlaceholderText('confirmer le mot de passe'), {
+      target: { value: 'NewStrong@2026!' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer le nouveau mot de passe' }));
+
+    await waitFor(() =>
+      expect(api.resetPassword).toHaveBeenCalledWith('reset-ticket-123', 'NewStrong@2026!'),
+    );
+    expect(await screen.findByRole('status')).toHaveTextContent('Mot de passe mis à jour');
   });
 });
 

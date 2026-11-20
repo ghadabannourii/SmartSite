@@ -102,6 +102,8 @@ export function renderMail(
   const greeting = firstName ? `Bonjour ${escapeHtml(firstName)},` : 'Bonjour,';
   const expires = String(data.expiresMinutes ?? 5);
   const code = String(data.code ?? '');
+  /** #F7: reset reference delivered only to the mailbox owner. */
+  const challengeId = String(data.challengeId ?? '');
   const appUrl = String(data.appUrl ?? 'http://localhost:5173');
 
   switch (template) {
@@ -160,14 +162,15 @@ export function renderMail(
         subject: `Réinitialisation de votre mot de passe — ${BRAND}`,
         html: layout(
           'Réinitialiser votre mot de passe',
-          'Code de réinitialisation à usage unique.',
+          'Référence et code de réinitialisation à usage unique.',
           `${paragraph(greeting)}
-           ${paragraph("Vous avez demandé la réinitialisation de votre mot de passe. Saisissez le code ci-dessous pour continuer.")}
+           ${paragraph("Vous avez demandé la réinitialisation de votre mot de passe. Saisissez la référence et le code ci-dessous dans l'application pour continuer.")}
+           ${challengeId ? `<table role="presentation" cellspacing="0" cellpadding="0" style="margin:18px 0;width:100%;">${infoRow('Référence de réinitialisation', challengeId)}</table>` : ''}
            ${codeBlock(code)}
            ${paragraph(`Ce code expire dans <strong>${escapeHtml(expires)} minutes</strong>.`)}
            ${paragraph("Si vous n'êtes pas à l'origine de cette demande, ignorez cet email : votre mot de passe reste inchangé.")}`,
         ),
-        text: `${greeting}\n\nCode de réinitialisation ${BRAND} : ${code}\nIl expire dans ${expires} minutes.\n\nSi vous n'êtes pas à l'origine de cette demande, ignorez cet email.`,
+        text: `${greeting}\n\nRéinitialisation de votre mot de passe ${BRAND}.\nRéférence de réinitialisation : ${challengeId}\nCode : ${code}\nLe code expire dans ${expires} minutes et ne peut être utilisé qu'une seule fois.\n\nSi vous n'êtes pas à l'origine de cette demande, ignorez cet email.`,
       };
 
     case 'password-changed':

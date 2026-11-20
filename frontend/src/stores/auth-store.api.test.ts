@@ -202,7 +202,7 @@ describe('auth store — API mode session lifecycle', () => {
 });
 
 describe('auth store — password reset', () => {
-  it('records the generic reset request without inventing a challengeId', async () => {
+  it('records the generic request and never invents a challengeId', async () => {
     api.requestPasswordReset.mockResolvedValue({
       success: true,
       message: 'Si un compte existe avec cet email, un code a été envoyé.',
@@ -212,18 +212,17 @@ describe('auth store — password reset', () => {
 
     expect(result.success).toBe(true);
     expect(useAuthStore.getState().resetChallenge).toEqual({ email: 'sara@smartsite.tn' });
-    // Documents the real backend gap: no challenge reference is returned.
-    expect(useAuthStore.getState().resetChallenge?.challengeId).toBeUndefined();
+    // #F7: no reference in the API response and none stored by the client.
+    expect(useAuthStore.getState().resetChallenge).not.toHaveProperty('challengeId');
     expect(
-      (await useAuthStore.getState().verifyResetOtp('123456')).success,
+      (await useAuthStore.getState().verifyResetOtp('123456', '')).success,
     ).toBe(false);
     expect(api.verifyResetOtp).not.toHaveBeenCalled();
   });
 
-  it('exchanges a known challenge then submits the ticket', async () => {
-    useAuthStore.setState({
-      resetChallenge: { email: 'sara@smartsite.tn', challengeId: '65f0c3a2b9d4e8f1a2b3c4d5' },
-    });
+  it('exchanges the reference typed from the email, then submits the ticket', async () => {
+    const reference = '65f0c3a2b9d4e8f1a2b3c4d5';
+    useAuthStore.setState({ resetChallenge: { email: 'sara@smartsite.tn' } });
     api.verifyResetOtp.mockResolvedValue({
       success: true,
       resetTicket: 'reset-ticket-123',
@@ -231,10 +230,18 @@ describe('auth store — password reset', () => {
     });
     api.resetPassword.mockResolvedValue({ success: true });
 
-    expect((await useAuthStore.getState().verifyResetOtp('654321')).success).toBe(true);
+    expect((await useAuthStore.getState().verifyResetOtp('654321', reference)).success).toBe(true);
+    expect(api.verifyResetOtp).toHaveBeenCalledWith(reference, '654321');
     expect(useAuthStore.getState().resetChallenge?.resetTicket).toBe('reset-ticket-123');
     expect((await useAuthStore.getState().resetPassword('NewStrong@2026!')).success).toBe(true);
     expect(api.resetPassword).toHaveBeenCalledWith('reset-ticket-123', 'NewStrong@2026!');
     expect(useAuthStore.getState().resetChallenge).toBeNull();
+  });
+
+  it('rejects a malformed reference without calling the API', async () => {
+    expect(
+      (await useAuthStore.getState().verifyResetOtp('654321', 'not-an-object-id')).success,
+    ).toBe(false);
+    expect(api.verifyResetOtp).not.toHaveBeenCalled();
   });
 });
