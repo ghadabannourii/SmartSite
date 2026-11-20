@@ -1,0 +1,223 @@
+name: Backend + FastAPI CI
+
+on:
+  push:
+    branches: ["main", "backend", "develop", "feature/**", "fix/**"]
+    paths:
+      - "backend/**"
+      - "backend-fastapi/**"
+      - ".github/workflows/ci.yml"
+  pull_request:
+    branches: ["main", "backend"]
+    paths:
+      - "backend/**"
+      - "backend-fastapi/**"
+      - ".github/workflows/ci.yml"
+
+defaults:
+  run:
+    working-directory: backend
+
+env:
+  NODE_VERSION: "22"
+  PYTHON_VERSION: "3.11"
+  # Minimal environment for the test suite (no real secrets needed)
+  NODE_ENV: test
+  MONGODB_URI: "mongodb://localhost:27017/smartsite_ci"
+  JWT_ACCESS_SECRET: "ci-access-secret-at-least-32-chars-long!!"
+  JWT_REFRESH_SECRET: "ci-refresh-secret-at-least-32-chars-long!"
+  OTP_HASH_SECRET: "ci-otp-hash-secret-at-least-32-chars-long!"
+  MAIL_TRANSPORT: memory
+  RECAPTCHA_ENABLED: "false"
+  AUTH_MAX_FAILED_ATTEMPTS: "5"
+  AUTH_LOCK_SECONDS: "30"
+  MONGODB_TRANSACTIONS: "false"
+
+jobs:
+  # ── 1. Lint ─────────────────────────────────────────────────────────────────
+  lint:
+    name: Lint (oxlint)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run oxlint
+        run: npm run lint
+
+  # ── 2. Type-check + Build ────────────────────────────────────────────────────
+  build:
+    name: TypeScript build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build (nest build)
+        run: npm run build
+
+      - name: Upload dist artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-dist
+          path: backend/dist
+          retention-days: 1
+
+  # ── 3. Unit tests ────────────────────────────────────────────────────────────
+  unit-tests:
+    name: Unit tests (vitest)
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run unit tests with coverage
+        run: npm run test:cov
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-unit
+          path: backend/coverage
+          retention-days: 7
+
+  # ── 4. E2E tests ─────────────────────────────────────────────────────────────
+  e2e-tests:
+    name: E2E tests (vitest + mongodb-memory-server)
+    runs-on: ubuntu-latest
+    needs: build
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      # mongodb-memory-server downloads a MongoDB binary on first run; cache it.
+      - name: Cache mongodb-memory-server binary
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/mongodb-binaries
+          key: mms-${{ runner.os }}-${{ hashFiles('backend/package-lock.json') }}
+          restore-keys: mms-${{ runner.os }}-
+
+      - name: Run E2E tests
+        run: npm run test:e2e
+        env:
+          # mongodb-memory-server uses a temp URI; this value is overridden in test setup
+          MONGODB_URI: "mongodb://localhost:27017/smartsite_e2e_ci"
+          MMS_DOWNLOAD_DIR: ~/.cache/mongodb-binaries
+
+      - name: Upload E2E test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-results
+          path: backend/test-results
+          retention-days: 7
+
+  # ── 5. Security audit ────────────────────────────────────────────────────────
+  security:
+    name: Dependency security audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: npm audit (high severity)
+        run: npm audit --audit-level=high --omit=dev
+        continue-on-error: false
+
+  # ── 6. Docker build check ─────────────────────────────────────────────────────
+  docker:
+    name: Docker build smoke test
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Docker image (no push)
+        uses: docker/build-push-action@v5
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile
+          push: false
+          tags: smartsite-backend:ci-${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # ── 7. FastAPI tests (pytest) ─────────────────────────────────────────────────
+  fastapi-tests:
+    name: FastAPI unit + API tests (pytest)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend-fastapi
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: backend-fastapi/requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Run pytest
+        run: python -m pytest -q
+
+  # ── 8. Deploy gate (main/backend branch only) ─────────────────────────────────
+  deploy-gate:
+    name: Deploy readiness gate
+    runs-on: ubuntu-latest
+    needs: [lint, build, unit-tests, e2e-tests, security, docker, fastapi-tests]
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/backend'
+    steps:
+      - name: All checks passed
+        run: echo "All CI checks passed. Backend is ready to deploy."

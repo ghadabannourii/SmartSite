@@ -40,6 +40,10 @@ cd backend-fastapi
 python -m pytest -q
 ```
 
+29 tests are executed locally: 25 service unit tests (`tests/test_services.py`) and 4 HTTP
+tests (`tests/test_api.py`). The same command runs in `.github/workflows/ci.yml` via the
+`fastapi-tests` job (Python 3.11).
+
 ## Raccordement futur
 
 1. Le frontend continue d'utiliser ses services mock ; ce service reste optionnel.
