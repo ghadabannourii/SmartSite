@@ -9,11 +9,12 @@ import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { EmptyState } from '@/components/common/EmptyState';
 import { MapView, type MapPoint } from '@/components/common/MapView';
 import { Can } from '@/components/common/PermissionGate';
-import { projectsMockService, type StoredProject } from '@/services/mock/projects.mock-service';
-import { clientsMockService } from '@/services/mock/clients.mock-service';
+import { projectsService, type StoredProject } from '@/services/projects.service';
+import { clientsService } from '@/services/clients.service';
 import type { Client, Project, ProjectStatus } from '@/types';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
+import { isApiMode } from '@/lib/auth-config';
 
 const STATUS_OPTIONS = [
   { value: 'active', label: 'Actif' },
@@ -54,9 +55,9 @@ export default function Projects() {
   const load = () => {
     setLoading(true);
     Promise.all([
-      projectsMockService.list({ page, pageSize: 12, search, status: statusFilter || undefined }),
-      clientsMockService.getAll(),
-      projectsMockService.getDeleted(),
+      projectsService.list({ page, pageSize: 12, search, status: statusFilter || undefined }),
+      clientsService.getAll(),
+      projectsService.getDeleted(),
     ]).then(([result, clientList, deleted]) => {
       setProjects(result.data);
       setTotal(result.total);
@@ -72,7 +73,7 @@ export default function Projects() {
   const handleDelete = async () => {
     if (!deleteTarget) return;
     try {
-      await projectsMockService.delete(deleteTarget.id, 'Suppression demandée depuis la liste des projets');
+      await projectsService.delete(deleteTarget.id, 'Suppression demandée depuis la liste des projets');
       toast.success('Projet masqué. Il peut être restauré depuis la corbeille.');
       setDeleteTarget(null);
       load();
@@ -83,7 +84,7 @@ export default function Projects() {
 
   const handleRestore = async (project: Project) => {
     try {
-      await projectsMockService.restore(project.id);
+      await projectsService.restore(project.id);
       toast.success(`Projet ${project.code} restauré`);
       load();
     } catch (error) {
@@ -152,12 +153,14 @@ export default function Projects() {
         />
 
         <div className="flex items-center gap-2">
-          <button
-            onClick={() => setShowDeleted(v => !v)}
-            className="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-border text-sm text-muted-foreground hover:bg-muted/50"
-          >
-            <History className="w-4 h-4" /> Corbeille ({deletedProjects.length})
-          </button>
+          {!isApiMode() && (
+            <button
+              onClick={() => setShowDeleted(v => !v)}
+              className="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-border text-sm text-muted-foreground hover:bg-muted/50"
+            >
+              <History className="w-4 h-4" /> Corbeille ({deletedProjects.length})
+            </button>
+          )}
           <div className="flex items-center gap-1 p-1 rounded-xl bg-muted/40 border border-border">
           {VIEW_OPTIONS.map(([key, label, Icon]) => (
             <button

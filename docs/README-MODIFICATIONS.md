@@ -142,6 +142,24 @@ aucun identifiant de permission modifié, IA toujours étiquetée « simulation 
 | `rag.mock.ts` | `normalizeText`, `tokenize`, `queryTerms`, `filterPassages`, `ragSearch`, `synthesizeAnswer`, `formatDate`, `ragCorpusStats` | Comparateur `(-a.score) || ...` corrigé en comparateur parenthesé score puis date. |
 | `reports.mock-service.ts` | `getDashboardStats`, `getMonthlyProgressData`, `getMonthlyCostData`, `getProjectStatusDistribution`, `getIncidentTrend`, `getMaterialConsumptionByProject`, `getProcurementByMonth`, `getReportDataset`, `getIncidentsByCategorySeries`, `getProcurementSeries`, `listClientReports`, `registerReportDownload`, `reportCsv`, `listPortalDocuments`, `documentCsv`, `listSavedReports`, `saveReport`, `deleteSavedReport`, `toCsv`, `datasetJson` | KPI et séries recalculés depuis projets/tâches/incidents/commandes ; `projectIds` filtre chaque série ; aucun fallback statique. |
 
+### 2.9 Étape 3, lot 1 — adapters métier et façades (11 fichiers créés)
+
+| Fichier | Rôle réel |
+| --- | --- |
+| `frontend/src/services/api/pagination.ts` | `toPaginated()` : `meta.limit`/`meta.pageSize` → `PaginatedResult.pageSize`, `total`, `page`, `totalPages`. |
+| `frontend/src/services/api/projects.api-service.ts` | CRUD projets, `/projects/stats`, historique via `/audit-logs?module=Projects` ; champs DTO whitelistés ; corbeille vide et restauration refusée. |
+| `frontend/src/services/api/clients.api-service.ts` | CRUD `/clients`, mapping sans repli vers `MOCK_CLIENTS`. |
+| `frontend/src/services/api/users.api-service.ts` | `/users`, ids opaques, `peekAll`/`peekByEmail` inertes, création avec mot de passe obligatoire. |
+| `frontend/src/services/api/employees.api-service.ts` | Lecture seule `/employees/all`, `/employees` et `/teams/all`. |
+| `frontend/src/services/projects.service.ts` | Façade projets démo/API ; réexporte les types mock. |
+| `frontend/src/services/clients.service.ts` | Façade clients démo/API. |
+| `frontend/src/services/users.service.ts` | Façade utilisateurs démo/API ; aucun croisement avec l'annuaire `u1`. |
+| `frontend/src/services/employees.service.ts` | Façade employés/équipes : lecture API, écritures démo uniquement (erreur explicite en API). |
+| `frontend/src/test/api-business.test.ts` | 9 tests de l'API boundary : whitelist DTO, pagination, IDs démo non transmis, corbeille absente, stats, référentiels, refus d'écriture. |
+| `frontend/src/stores/auth-store.api.test.ts` | Modifié : vérifie `PATCH /users/:id` via `usersApiService.update` et l'absence d'écriture mock. |
+
+Pages et composants passés aux façades : `src/pages/projects/{Projects,ProjectForm,ProjectDetail}.tsx`, `src/pages/Dashboard.tsx`, `src/components/dashboard/CommandPalette.tsx`, `src/stores/auth-store.ts`. Aucun nouveau `VITE_*`, aucun secret, aucune simulation supprimée.
+
 ---
 
 ## 3. Utilisateurs, rôles et permissions

@@ -8,13 +8,13 @@ import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { MapView } from '@/components/common/MapView';
 import { Field, SelectInput, TextInput } from '@/components/common/FormFields';
 import { Can } from '@/components/common/PermissionGate';
-import { projectsMockService, type ProjectHistoryEntry } from '@/services/mock/projects.mock-service';
+import { projectsService, type ProjectHistoryEntry } from '@/services/projects.service';
 import { planningMockService } from '@/services/mock/planning.mock-service';
 import { incidentsMockService } from '@/services/mock/incidents.mock-service';
-import { clientsMockService } from '@/services/mock/clients.mock-service';
-import { employeesMockService } from '@/services/mock/employees.mock-service';
-import { usersMockService } from '@/services/mock/users.mock-service';
-import type { Client, Employee, Project, ProjectStatus, Task, TaskPriority, Incident } from '@/types';
+import { clientsService } from '@/services/clients.service';
+import { employeesService } from '@/services/employees.service';
+import { usersService } from '@/services/users.service';
+import type { Client, Employee, Project, ProjectStatus, Task, TaskPriority, Incident, User } from '@/types';
 import { toast } from 'sonner';
 
 const STATUS_OPTIONS: Array<{ value: ProjectStatus; label: string }> = [
@@ -41,6 +41,7 @@ export default function ProjectDetail() {
   const [project, setProject] = useState<Project | null>(null);
   const [clients, setClients] = useState<Client[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
+  const [users, setUsers] = useState<User[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [history, setHistory] = useState<ProjectHistoryEntry[]>([]);
@@ -59,19 +60,21 @@ export default function ProjectDetail() {
   const load = () => {
     if (!id) return;
     Promise.all([
-      projectsMockService.getById(id),
+      projectsService.getById(id),
       planningMockService.getAll(id),
       incidentsMockService.list({ projectId: id }),
-      clientsMockService.getAll(),
-      employeesMockService.getAll(),
-      projectsMockService.getHistory(id),
-    ]).then(([p, t, i, clientList, employeeList, projectHistory]) => {
+      clientsService.getAll(),
+      employeesService.getAll(),
+      projectsService.getHistory(id),
+      usersService.list({ pageSize: 100 }),
+    ]).then(([p, t, i, clientList, employeeList, projectHistory, userList]) => {
       setProject(p);
       setTasks(t);
       setIncidents(i.data);
       setClients(clientList);
       setEmployees(employeeList);
       setHistory(projectHistory);
+      setUsers(userList.data);
       if (p) {
         setStatusValue(p.status);
         setProgressValue(p.progress);
@@ -87,7 +90,6 @@ export default function ProjectDetail() {
 
   useEffect(() => { load(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const users = useMemo(() => usersMockService.peekAll(), []);
   const managers = useMemo(() => users.filter(u => ['PROJECT_MANAGER', 'DIRECTOR', 'SUPER_ADMIN'].includes(u.role)), [users]);
   const siteBosses = useMemo(() => users.filter(u => u.role === 'SITE_MANAGER'), [users]);
 
@@ -95,7 +97,7 @@ export default function ProjectDetail() {
     if (!id) return;
     setSaving(key);
     try {
-      const updated = await projectsMockService.update(id, updates);
+      const updated = await projectsService.update(id, updates);
       setProject(updated);
       toast.success('Modifications enregistrées');
     } catch (error: unknown) {
@@ -142,7 +144,7 @@ export default function ProjectDetail() {
   const handleDelete = async () => {
     if (!id) return;
     try {
-      await projectsMockService.delete(id, 'Suppression demandée depuis la fiche projet');
+      await projectsService.delete(id, 'Suppression demandée depuis la fiche projet');
       toast.success('Projet masqué et conservé dans l\'historique');
       navigate('/projects');
     } catch (error) {

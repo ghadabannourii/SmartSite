@@ -10,10 +10,10 @@ import DashboardLayout from '@/components/dashboard/DashboardLayout';
 import { PageHeader } from '@/components/common/PageHeader';
 import { Field, FieldGrid, FormActions, SelectInput, TextArea, TextInput } from '@/components/common/FormFields';
 import { MapView } from '@/components/common/MapView';
-import { projectsMockService, type ProjectPriority } from '@/services/mock/projects.mock-service';
-import { clientsMockService } from '@/services/mock/clients.mock-service';
-import { employeesMockService } from '@/services/mock/employees.mock-service';
-import { usersMockService } from '@/services/mock/users.mock-service';
+import { projectsService, type ProjectPriority } from '@/services/projects.service';
+import { clientsService } from '@/services/clients.service';
+import { employeesService } from '@/services/employees.service';
+import { usersService } from '@/services/users.service';
 import type { Client, Employee, Project, ProjectStatus, Team, User } from '@/types';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
@@ -92,18 +92,22 @@ export default function ProjectForm() {
 
   useEffect(() => {
     Promise.all([
-      clientsMockService.getAll(),
-      employeesMockService.getAll(),
-      employeesMockService.listTeams(),
-    ]).then(([cList, eList, tList]) => {
+      clientsService.getAll(),
+      employeesService.getAll(),
+      employeesService.listTeams(),
+      usersService.list({ pageSize: 100 }),
+    ]).then(([cList, eList, tList, uList]) => {
       setClients(cList);
       setEmployees(eList);
       setTeams(tList);
-      setUsers(usersMockService.peekAll().filter(u => ['PROJECT_MANAGER', 'SITE_MANAGER', 'DIRECTOR', 'SUPER_ADMIN'].includes(u.role)));
+      setUsers(uList.data.filter(u => ['PROJECT_MANAGER', 'SITE_MANAGER', 'DIRECTOR', 'SUPER_ADMIN'].includes(u.role)));
+      setLoading(false);
+    }).catch(() => {
+      toast.error('Chargement du formulaire impossible');
       setLoading(false);
     });
     if (!id) return;
-    projectsMockService.getById(id).then(project => {
+    projectsService.getById(id).then(project => {
       if (!project) {
         toast.error('Projet introuvable');
         navigate('/projects', { replace: true });
@@ -173,11 +177,11 @@ export default function ProjectForm() {
         employeeIds,
       };
       if (isEdit && id) {
-        await projectsMockService.update(id, payload);
+        await projectsService.update(id, payload);
         toast.success('Projet mis à jour');
         navigate(`/projects/${id}`);
       } else {
-        const created = await projectsMockService.create({
+        const created = await projectsService.create({
           ...payload,
           documents: [],
           aiRiskScore: 30,

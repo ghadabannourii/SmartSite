@@ -11,7 +11,7 @@ import type { User, UserRole, Permission } from '@/types';
 import { isApiMode } from '@/lib/auth-config';
 import { authApiService, type LoginChallenge } from '@/services/api/auth.api-service';
 import { authMockService, DEMO_PASSWORD } from '@/services/mock/auth.mock-service';
-import { usersMockService } from '@/services/mock/users.mock-service';
+import { usersService } from '@/services/users.service';
 import { usePermissionsStore, effectivePermissions } from '@/stores/permissions-store';
 
 export { DEMO_PASSWORD };
@@ -257,11 +257,9 @@ export const useAuthStore = create<AuthState>()(
         if (current.role === 'SUPER_ADMIN' && updates.role && updates.role !== 'SUPER_ADMIN') {
           throw new Error('Le rôle SUPER_ADMIN ne peut pas être modifié.');
         }
-        if (isApiMode()) {
-          // Never feed an ObjectId into the mock user directory (u1/u2/...).
-          throw new Error('La mise à jour du profil sera disponible avec l\'intégration métier (étape 3).');
-        }
-        const saved = await usersMockService.update(current.id, updates);
+        // The facade keeps demo ids in MOCK_USERS and sends opaque ObjectIds to
+        // PATCH /users in API mode; the two namespaces are never mixed.
+        const saved = await usersService.update(current.id, updates);
         set({ user: hydrate(saved) });
       },
 

@@ -13,6 +13,7 @@ const api = vi.hoisted(() => ({
   me: vi.fn(),
   logoutAsync: vi.fn(),
   loginAsRole: vi.fn(),
+  usersUpdate: vi.fn(),
 }));
 
 vi.mock('@/lib/auth-config', async (importOriginal) => {
@@ -20,6 +21,18 @@ vi.mock('@/lib/auth-config', async (importOriginal) => {
   return { ...actual, authMode: () => 'api' as const, isApiMode: () => true };
 });
 vi.mock('@/services/api/auth.api-service', () => ({ authApiService: api }));
+vi.mock('@/services/api/users.api-service', () => ({
+  usersApiService: {
+    update: api.usersUpdate,
+    list: vi.fn(),
+    getById: vi.fn(),
+    create: vi.fn(),
+    toggleStatus: vi.fn(),
+    delete: vi.fn(),
+    peekAll: () => [],
+    peekByEmail: () => null,
+  },
+}));
 
 import { useAuthStore } from '@/stores/auth-store';
 import { usersMockService } from '@/services/mock/users.mock-service';
@@ -155,17 +168,20 @@ describe('auth store — API mode session lifecycle', () => {
     expect(useAuthStore.getState().user).toBeNull();
   });
 
-  it('disables demo role shortcuts and never writes an ObjectId into mock users', async () => {
+  it('disables demo role shortcuts and updates the profile through /users only', async () => {
     expect(await useAuthStore.getState().loginAsRole('SUPER_ADMIN')).toBe(false);
     expect(api.loginAsRole).not.toHaveBeenCalled();
     expect(useAuthStore.getState().isAuthenticated).toBe(false);
 
     useAuthStore.setState({ user: backendUser, isAuthenticated: true });
     const updateSpy = vi.spyOn(usersMockService, 'update');
-    await expect(useAuthStore.getState().updateUser({ firstName: 'Autre' })).rejects.toThrow(
-      'étape 3',
-    );
+    api.usersUpdate.mockResolvedValueOnce({ ...backendUser, firstName: 'Autre' });
+
+    await useAuthStore.getState().updateUser({ firstName: 'Autre' });
+
+    expect(api.usersUpdate).toHaveBeenCalledWith(backendUser.id, { firstName: 'Autre' });
     expect(updateSpy).not.toHaveBeenCalled();
+    expect(useAuthStore.getState().user?.firstName).toBe('Autre');
     updateSpy.mockRestore();
   });
 

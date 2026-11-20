@@ -10,7 +10,7 @@ import { PageSkeleton } from '@/components/common/LoadingSkeleton';
 import { useAuthStore } from '@/stores/auth-store';
 import { usePermission } from '@/hooks/usePermission';
 import { reportsMockService } from '@/services/mock/reports.mock-service';
-import { projectsMockService } from '@/services/mock/projects.mock-service';
+import { projectsService } from '@/services/projects.service';
 import { notificationsMockService } from '@/services/mock/notifications.mock-service';
 import { planningMockService } from '@/services/mock/planning.mock-service';
 import { auditMockService } from '@/services/mock/audit.mock-service';
@@ -79,7 +79,7 @@ export default function Dashboard() {
       reportsMockService.getDashboardStats(),
       reportsMockService.getMonthlyProgressData(),
       reportsMockService.getProjectStatusDistribution(),
-      projectsMockService.getAll(),
+      projectsService.getAll(),
       user ? notificationsMockService.list(user.id) : Promise.resolve([] as Notification[]),
       planningMockService.getStats(),
       auditMockService.list({ from: lastWeek, pageSize: 1 }),

@@ -13,11 +13,11 @@ import { MAIN_NAV_GROUPS, CLIENT_NAV_GROUPS, type NavGroup } from '@/constants/n
 import { filterNavGroups } from '@/utils/nav-access';
 import { useAuthStore } from '@/stores/auth-store';
 import { usePermissionsStore, effectivePermissions } from '@/stores/permissions-store';
-import { projectsMockService } from '@/services/mock/projects.mock-service';
+import { projectsService } from '@/services/projects.service';
 import { materialsMockService } from '@/services/mock/materials.mock-service';
-import { clientsMockService } from '@/services/mock/clients.mock-service';
+import { clientsService } from '@/services/clients.service';
 import { suppliersMockService } from '@/services/mock/suppliers.mock-service';
-import { employeesMockService } from '@/services/mock/employees.mock-service';
+import { employeesService } from '@/services/employees.service';
 import { incidentsMockService } from '@/services/mock/incidents.mock-service';
 
 interface Hit {
@@ -64,11 +64,11 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
     const timer = window.setTimeout(async () => {
       const pageSize = 4;
       const [projects, materials, clients, suppliers, employees, incidents] = await Promise.all([
-        projectsMockService.list({ search: term, pageSize }),
+        projectsService.list({ search: term, pageSize }),
         materialsMockService.list({ search: term, pageSize }),
-        clientsMockService.list({ search: term, pageSize }),
+        clientsService.list({ search: term, pageSize }),
         suppliersMockService.list({ search: term, pageSize }),
-        employeesMockService.list({ search: term, pageSize }),
+        employeesService.list({ search: term, pageSize }),
         incidentsMockService.list({ search: term, pageSize }),
       ]);
       if (cancelled) return;

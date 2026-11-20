@@ -681,3 +681,50 @@ Les écrans ne consomment pas encore ce fournisseur (#F8) : `Login.tsx` traite `
 ### Reste ouvert
 
 Le challenge de reset n'a toujours pas de référence exploitable côté backend (#F7). Les données métier restent mockées (étape 3), FastAPI reste non authentifié (étape 4) et les simulations IA restent étiquetées comme telles (étape 5).
+
+---
+
+## 21. Étape 3, lot 1 — Projets et référentiels réels
+
+### Périmètre et écarts relevés dans le code
+
+Le backend expose réellement `GET /projects`, `/projects/all`, `/projects/:id`, `/projects/stats`, `POST /projects`, `PATCH /projects/:id`, `DELETE /projects/:id`, ainsi que les routes `/clients`, `/users`, `/employees`, `/teams` et `/audit-logs`. Il n'existe **aucune** route de corbeille/restauration projet, aucune route d'historique projet dédiée et aucun champ `password` collecté par `Users.tsx` alors que `CreateUserDto` l'exige. Ces différences sont documentées dans la matrice d'état avant intégration ; aucun endpoint n'a été supposé ni le backend modifié.
+
+### Modifications réelles
+
+| Fichier | Contenu |
+| --- | --- |
+| `frontend/src/services/api/pagination.ts` | Normalisation commune `meta.limit`/`meta.pageSize` → `PaginatedResult.pageSize`. |
+| `frontend/src/services/api/projects.api-service.ts` | Mapping `toApi()` backend vers `Project`, whitelist des champs DTO, stats réelles, histoire dérivée d'`audit-logs`, `getDeleted()` → `[]` et `restore()` → erreur explicite. |
+| `frontend/src/services/api/clients.api-service.ts` | CRUD `/clients` et mapping sans repli vers `MOCK_CLIENTS`. |
+| `frontend/src/services/api/users.api-service.ts` | `/users` via `mapPublicUser()`, `peekAll`/`peekByEmail` inertes, création refusée sans mot de passe. |
+| `frontend/src/services/api/employees.api-service.ts` | Lecture `/employees/all`, `/employees`, `/teams/all` ; aucune écriture simulée. |
+| `frontend/src/services/{projects,clients,users,employees}.service.ts` | Façades `isApiMode() ? adapter : mock` ; le mode démo garde toutes ses opérations. |
+| `frontend/src/pages/projects/{Projects,ProjectForm,ProjectDetail}.tsx` | Passage aux façades ; bouton « Corbeille » masqué en API ; managers et référentiels chargés par ID opaque. |
+| `frontend/src/pages/Dashboard.tsx`, `src/components/dashboard/CommandPalette.tsx` | Liste projets et recherche cross-entity via les façades. |
+| `frontend/src/stores/auth-store.ts` | `updateUser()` appelle `usersService.update()` → `PATCH /users/:id` en API, plus d'erreur « étape 3 » pour ce parcours. |
+| `frontend/src/stores/auth-store.api.test.ts` | Test adapté : `/users` est appelé et `usersMockService.update` reste intact. |
+| `frontend/src/test/api-business.test.ts` | **Nouveau** — 9 tests de l'API boundary (whitelist, pagination, IDs, corbeille, stats, référentiels, refus d'écriture). |
+
+### Décisions documentées
+
+1. **Aucune écriture simulée en API** : les opérations sans endpoint réel échouent avec un message explicite plutôt que d'écrire `localStorage` ou de renvoyer un faux succès.
+2. **IDs opaques** : aucun ObjectId n'est converti en `u1`/`p1`/`cl1`/`e1` et aucun ID démo n'est envoyé à un `@IsMongoId()`. Un projet API référence des employés et équipes lus depuis la même base.
+3. **Stats et historique** : les compteurs indisponibles côté backend sont à zéro (jamais inventés) et l'historique projet est dérivé des vraies entrées d'audit ; un 403/404 renvoie une liste vide pour ne pas casser la fiche projet.
+4. **Profil** : `updateUser()` utilise désormais la façade utilisateur ; la création d'utilisateur reste bloquée tant que le formulaire ne collecte pas le mot de passe requis par `POST /users`.
+5. **Aucune dégradation démo** : aucune simulation, route, permission ni donnée `u1`/`p1` n'a été supprimée ; 7 rôles / 54 permissions inchangés.
+
+### Validation réelle
+
+| Commande | Résultat |
+| --- | --- |
+| `npx tsc --noEmit -p tsconfig.app.json` | OK, aucune erreur. |
+| `npx vitest run src/test/api-business.test.ts` | **9/9** (après correction de `apiUnsupported<T>()` en promesse rejetée). |
+| `npm test -- --run` | **14 fichiers / 98 tests passés** (89 avant le lot). |
+| `npm run lint` | **0 erreur / 35 warnings**, tous préexistants. |
+| `npm run build` | **OK** — 3672 modules, 28,28 s. |
+| `git diff --check` | Aucune erreur. |
+
+### Reste ouvert
+
+Les écritures employés/équipes, la création d'utilisateur (mot de passe manquant), puis planning, matériaux, achats, incidents, rapports, notifications et IA restent à brancher. #F7 et #F4 demeurent ouverts, FastAPI reste non authentifié (étape 4) et toute l'IA reste simulée et étiquetée (étape 5).

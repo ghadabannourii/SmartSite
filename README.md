@@ -47,14 +47,16 @@ Le dépôt contient **trois composants indépendants** :
 
 | Composant | Dossier | Rôle | État de branchement |
 | --- | --- | --- | --- |
-| Frontend | `frontend/` | SPA React/TypeScript, interface complète, données simulées dans le navigateur | **Autonome** : aucun appel HTTP/API. Tout passe par `localStorage`. |
-| Backend NestJS | `backend/` | API REST + MongoDB, sécurité réelle (JWT/OTP/RBAC) | **Implémenté mais non consommé** par le frontend actuel. |
+| Frontend | `frontend/` | SPA React/TypeScript, interface complète, données simulées ou API selon le mode | **Mode `demo` par défaut** (tout en `localStorage`) ; `VITE_AUTH_MODE=api` active l'HTTP réel. |
+| Backend NestJS | `backend/` | API REST + MongoDB, sécurité réelle (JWT/OTP/RBAC) | **Auth et projets/référentiels consommés** ; les autres domaines restent à brancher. |
 | Service FastAPI | `backend-fastapi/` | Service IA autonome (prédictions, RAG lexical, vision simulée), ajouté sur cette branche | **Livré et testé**, mais **non appelé** par le frontend. |
 
-Point important : le frontend n'envoie **aucune requête** à NestJS ni à FastAPI (`fetch`, `axios`,
-`XMLHttpRequest` ou URL `api/v1` absents de `frontend/src`). Les deux backend sont prêts à être
-branchés, mais aucune couche n'est déjà intégrée. Les trois couches partagent le même vocabulaire
-métier (entités, rôles, permissions, statuts) pour faciliter ce branchement futur.
+Point important : le frontend dispose d'un client HTTP centralisé et d'un mode API explicite, mais
+**rien n'est branché par défaut**. En `demo`, aucune requête n'est envoyée et les identifiants
+`u1`/`p1`/`cl1` restent seuls en jeu. En `api`, l'authentification (OTP inclus) et les projets +
+référentiels (clients, utilisateurs, employés/équipes en lecture) passent par NestJS ; planning,
+matériaux, achats, incidents, rapports, notifications et IA restent simulés côté navigateur.
+FastAPI n'est pas appelé et les trois couches partagent le même vocabulaire métier.
 
 La partie **IA reste explicitement simulée** : aucun LLM, aucun embedding, aucun modèle de vision,
 aucune inférence réelle, aucun appel à un service d'IA externe. Les résultats sont produits par des
@@ -682,7 +684,7 @@ Il affiche :
 
 ### 9. Limites du frontend
 
-- Aucun appel réseau : brancher NestJS/FastAPI implique de remplacer les services mock par un client HTTP.
+- Mode `demo` sans réseau ; en mode `api`, seuls auth, projets et référentiels sont branchés (voir partie IV §8). FastAPI et les autres domaines restent simulés.
 - RBAC contournable, raccourcis « devenir un autre rôle », reset global : fonctionnalités de démonstration.
   Les mots de passe inscrits sont hachés (sel + SHA-256), mais cela ne remplace pas une vraie sécurité serveur.
 - Persistance par navigateur : pas de synchronisation multi-utilisateurs.
@@ -942,7 +944,11 @@ aux rôles internes ; il ne dispense jamais un CLIENT de la possession du projet
 
 ### 8. Intégration avec le frontend
 
-L'authentification peut désormais pointer vers le backend : avec `VITE_AUTH_MODE=api`, `Login.tsx` affiche l'écran OTP, `Register.tsx` redirige vers la connexion sans ouvrir de session, `App.tsx` restaure la session via `/auth/me` avant les gardes et `Settings.tsx` n'envoie aucun identifiant au catalogue démo. `VITE_AUTH_MODE=demo` reste le défaut et tous les parcours simulés sont inchangés. Restent : arbitrage de la référence de challenge reset (#F7 — seule la confirmation générique est exposée), mapping `meta.limit`/`meta.pageSize` ↔ `pageSize`, puis remplacement progressif des services métier mock (étape 3). Voir les limites dans **Partie I — Vue d'ensemble**.
+L'authentification peut désormais pointer vers le backend : avec `VITE_AUTH_MODE=api`, `Login.tsx` affiche l'écran OTP, `Register.tsx` redirige vers la connexion sans ouvrir de session, `App.tsx` restaure la session via `/auth/me` avant les gardes et `Settings.tsx` n'envoie aucun identifiant au catalogue démo. `VITE_AUTH_MODE=demo` reste le défaut et tous les parcours simulés sont inchangés.
+
+L'étape 3 (lot 1) branche les **projets** et les référentiels nécessaires à leurs écrans : façades démo/API pour projets, clients, utilisateurs, employés/équipes ; CRUD réel, stats et historique d'audit pour les projets ; `meta.limit`/`meta.pageSize` normalisés vers `pageSize`. Les IDs MongoDB restent opaques et ne sont jamais résolus dans les catalogues `u1`/`p1`/`cl1`/`e1`. Le backend n'a pas de corbeille ni de restauration : le bouton est masqué en API et l'appel échoue explicitement ; les écritures employés/équipes et la création d'utilisateur (mot de passe non collecté par le formulaire) restent également indisponibles en API. Planning, incidents, matériaux, achats, rapports, notifications et IA restent simulés ; FastAPI n'est pas appelé.
+
+Restent : arbitrage de la référence de challenge reset (#F7 — seule la confirmation générique est exposée), écriture employés/équipes, puis remplacement progressif des autres domaines (étapes 3 à 5). Voir les limites dans **Partie I — Vue d'ensemble**.
 
 ---
 
@@ -1857,7 +1863,8 @@ Aucune nouvelle bibliothèque frontend n'a été ajoutée.
 | Audit responsive/accessibilité exhaustif | PARTIELLE | identité visuelle conservée |
 | Tests unitaires stocks / workflows / IA ciblés | TERMINÉE | 16 nouveaux tests frontend + 21 specs backend pures |
 | Durcissement backend (RBAC, client scope, upload) | PARTIELLE | écarts documentés dans le rapport d'implémentation et le plan Phase 7 |
-| Branchement HTTP vers NestJS/FastAPI | NON IMPLÉMENTÉE | interdit par la mission ; matrice et plan livrés séparément |
+| Branchement HTTP vers NestJS | PARTIELLE | auth + projets/référentiels intégrés (étapes 2-3) ; autres domaines à brancher |
+| Branchement HTTP vers FastAPI | NON IMPLÉMENTÉE | simulation locale conservée ; étapes 4-5 |
 | Campagne CI distante complète | BLOQUÉE | dépend du runner GitHub ; résultat distant non lu ici |
 
 ### 9. Périmètre des commits poussés
@@ -1930,8 +1937,8 @@ Exemple minimal de vérification du service :
 curl http://localhost:8001/api/v1/health
 ```
 
-> Le frontend n'appelle ni NestJS ni FastAPI : ces deux services servent à préparer le branchement
-> futur et à démontrer que les mêmes règles existent côté serveur.
+> Le frontend n'appelle FastAPI dans aucun mode. Il n'appelle NestJS que si `VITE_AUTH_MODE=api`
+> est défini explicitement ; la démo reste autonome.
 
 ### 4. Comptes de démonstration
 
