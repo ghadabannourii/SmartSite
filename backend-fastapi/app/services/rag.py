@@ -12,7 +12,7 @@ import uuid
 from collections import Counter
 from datetime import datetime, timezone
 
-from app.config import settings
+from app.config import Settings, settings
 from app.schemas import (
     RagDocument,
     RagDocumentIn,
@@ -101,20 +101,31 @@ SEED_DOCUMENTS: tuple[RagDocumentIn, ...] = (
 class RagEngine:
     """Moteur en mémoire, remplaçable par un service d'embedding plus tard."""
 
-    def __init__(self) -> None:
+    def __init__(self, settings_override: Settings | None = None, *, seed: bool = True) -> None:
+        self._settings = settings_override or settings
         self.documents: dict[str, RagDocument] = {}
         self._chunks: list[dict[str, object]] = []
         self.history: list[RagHistoryEntry] = []
-        for document in SEED_DOCUMENTS:
-            self.add(document)
+        self._search_count = 0
+        if seed:
+            for document in SEED_DOCUMENTS:
+                self.add(document)
 
     def add(self, payload: RagDocumentIn) -> RagDocument:
         doc_id = payload.id or f"doc_{uuid.uuid4().hex[:10]}"
         if doc_id in self.documents:
             raise ValueError(f"Le document {doc_id} existe déjà.")
-        parts = chunk_text(payload.content)
+        if len(self.documents) >= self._settings.rag_max_documents:
+            raise ValueError("Le corpus RAG est plein.")
+        parts = chunk_text(
+            payload.content,
+            size=self._settings.rag_chunk_size,
+            overlap=self._settings.rag_chunk_overlap,
+        )
         if not parts:
             raise ValueError("Le document ne contient pas de texte exploitable.")
+        if len(parts) > self._settings.rag_max_chunks_per_document:
+            raise ValueError("Le document dépasse la limite de chunks indexables.")
         now = datetime.now(timezone.utc)
         document = RagDocument(
             **payload.model_dump(exclude={"id"}),
@@ -199,6 +210,9 @@ class RagEngine:
             resultIds=[f"{r.documentId}#{r.chunkIndex}" for r in results],
             at=datetime.now(timezone.utc),
         ))
+        if len(self.history) > self._settings.rag_max_history:
+            del self.history[:-self._settings.rag_max_history]
+        self._search_count += 1
         return RagSearchResponse(
             query=query.query,
             results=results,
@@ -210,7 +224,7 @@ class RagEngine:
         return RagStats(
             documents=len(self.documents),
             chunks=len(self._chunks),
-            searches=len(self.history),
+            searches=self._search_count,
         )
 
 

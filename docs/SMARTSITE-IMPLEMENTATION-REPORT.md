@@ -1034,7 +1034,7 @@ Le lot 1 avait protégé les routes mais laissé `/docs`, `/redoc` et `/openapi.
 | --- | --- |
 | `backend-fastapi/app/config.py` | `allowed_hosts` et `enable_docs` ajoutés au `Settings` ; listes CSV validées ; documentation forcément désactivée en production même si `SMARTSITE_ENABLE_DOCS=true`. |
 | `backend-fastapi/app/main.py` | `docs_url`/`redoc_url`/`openapi_url` conditionnels ; `TrustedHostMiddleware` ajouté après CORS pour filtrer le `Host` en premier ; en-têtes CORS réduits à `Authorization` et `Content-Type`. |
-| `backend-fastapi/.env.example`, `backend-fastapi/README.md` | Nouvelles variables documentées, `/docs` présenté comme opt-in développement, 68 tests annoncés. |
+| `backend-fastapi/.env.example`, `backend-fastapi/README.md` | Nouvelles variables documentées, `/docs` présenté comme opt-in développement, 68 tests annoncés (85 après le lot 3). |
 | `backend-fastapi/tests/test_security.py` | Six cas : docs 404 par défaut, opt-in développement, hôte inconnu 400, preflight CORS strict (en-têtes requis, refus d'un en-tête arbitraire et d'une origine inconnue), docs interdits en production, hôtes configurables. |
 
 ### Décisions documentées
@@ -1054,4 +1054,44 @@ Le lot 1 avait protégé les routes mais laissé `/docs`, `/redoc` et `/openapi.
 
 ### Reste ouvert
 
-Le rate limit, les bornes Pydantic sur les listes `projects`/`materials`/`content`, la limite de taille des documents RAG, l'enveloppe d'erreurs commune, l'introspection de session NestJS, #F7, #F4, #B15 et l'IA simulée (étape 5) demeurent ouverts.
+À l'issue du lot 2, restaient ouverts : les bornes Pydantic et la limite de taille des documents RAG (traitées au lot 3), le rate limit, l'enveloppe d'erreurs commune, l'introspection de session NestJS, #F7, #F4, #B15 et l'IA simulée (étape 5).
+
+---
+
+## 30. Étape 4, lot 3 — Entrées Pydantic strictes et bornées
+
+### Périmètre et écarts relevés dans le code
+
+Les modèles de `app/schemas.py` laissaient passer des champs inconnus et n'imposaient aucune limite au nombre de projets/matériaux envoyés à `POST /predictions/recompute`, à la taille de `content` d'un document RAG ou à `sizeBytes` au-delà de la vérification métier de `vision.py`. `RagEngine` conservait tous les documents, tous les chunks et tout l'historique en mémoire sans plafond. La route de prédictions recevait deux paramètres de liste séparés, ce qui empêchait d'exprimer un `extra="forbid"` global sur le corps. Aucun endpoint n'a été inventé et aucun service de simulation n'a été réécrit.
+
+### Modifications réelles
+
+| Fichier | Contenu |
+| --- | --- |
+| `backend-fastapi/app/schemas.py` | `StrictModel` (`extra="forbid"`) dont héritent les 15 modèles ; `PredictionInput` regroupe `projects` et `materials` ; bornes sur IDs (128), noms (200), listes de prédictions (200 each), contenu RAG (20 000), `topK` (1–20), `sizeBytes` (≤ upload max), `contentType` (100), `projectId` (128). |
+| `backend-fastapi/app/config.py` | `max_prediction_projects`, `max_prediction_materials`, `rag_max_documents`, `rag_max_content_chars`, `rag_max_chunks_per_document`, `rag_max_history`, tous validés par `_positive_int()` et exposés dans `.env.example`. |
+| `backend-fastapi/app/routers/predictions.py` | Un unique corps `PredictionInput`; la JSON valide reste `{"projects":[…],"materials":[…]}`. |
+| `backend-fastapi/app/services/rag.py` | `RagEngine(settings_override, seed=True)` refuse un corpus plein ou un document dépassant le nombre de chunks autorisé, tronque l'historique à `rag_max_history` et comptabilise toutes les recherches dans `_search_count` (utilisé par `stats().searches`). |
+| `backend-fastapi/tests/test_services.py`, `tests/test_security.py`, `tests/test_api.py` | 17 nouveaux cas : champs inconnus, listes trop longues, contenu RAG trop long, valeurs malformées, limite de config invalide, plafonds RAG ; la borne `sizeBytes` déplace le rejet HTTP de 400 vers 422 tout en gardant un test unitaire de la garde métier via `model_construct`. |
+| `backend-fastapi/README.md`, `.env.example` | Nouvelles variables, comportement 422, plafonds RAG et passage de 68 à 85 tests documentés. |
+
+### Décisions documentées
+
+1. **Refus des champs inconnus** : tout modèle qui reçoit des données externes hérite de `StrictModel` ; une clé superflue dans un corps JSON donne 422. Les query params ne sont pas concernés (aucun champ métier ajouté).
+2. **Bornes au démarrage** : les limites sont lues depuis l'environnement au chargement de `app.config`. Un changement à chaud nécessite un redémarrage ; c'est cohérent avec le reste de la configuration.
+3. **JSON inchangé** : `PredictionInput` n'est qu'une factorisation du corps existant. Aucun champ requis supplémentaire, aucun renommage, aucune réponse modifiée.
+4. **RAG borné sans perte de mesure** : l'historique affiché est tronqué mais `stats().searches` compte toujours toutes les recherches. Le comptage total est explicitement testé.
+5. **Simulation intacte** : mêmes règles de score, même découpage 420/60 par défaut, mêmes citations, mêmes `simulated: true` / `mode: simulation-lexicale`. FastAPI reste non appelé par le frontend.
+6. **Étapes suivantes préservées** : le rate limit, le corps HTTP brut et l'enveloppe d'erreurs commune ne sont pas traités ici pour garder un lot cohérent et vérifiable.
+
+### Validation réelle
+
+| Commande | Résultat |
+| --- | --- |
+| `cd backend-fastapi && python -m pytest -q` | **85 passed** (68 avant le lot + 17 nouveaux cas), 1 warning `pytest-asyncio` non bloquant, 0,78 s. |
+| `JWT_ACCESS_SECRET=<valeur CI> python -m pytest -q` | **85 passed**, 0,84 s. |
+| `git diff --check` | Aucune erreur. |
+
+### Reste ouvert
+
+Le rate limiting, une limite brute de taille du corps HTTP, l'enveloppe d'erreurs commune, l'introspection de session NestJS, #F7, #F4, #B15 et l'IA simulée (étape 5) demeurent ouverts.

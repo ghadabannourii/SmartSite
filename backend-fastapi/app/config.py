@@ -34,8 +34,14 @@ class Settings:
     allowed_hosts: tuple[str, ...] = ("localhost", "127.0.0.1", "testserver")
     enable_docs: bool = False
     max_upload_bytes: int = 5 * 1024 * 1024
+    max_prediction_projects: int = 200
+    max_prediction_materials: int = 200
     rag_chunk_size: int = 420
     rag_chunk_overlap: int = 60
+    rag_max_documents: int = 200
+    rag_max_content_chars: int = 20_000
+    rag_max_chunks_per_document: int = 64
+    rag_max_history: int = 100
     api_prefix: str = "/api/v1"
     version: str = "0.1.0"
     mode: str = "simulation-locale"
@@ -80,10 +86,26 @@ def get_settings() -> Settings:
         allowed_hosts=hosts,
         enable_docs=enable_docs,
         max_upload_bytes=_positive_int("SMARTSITE_MAX_UPLOAD_BYTES", defaults.max_upload_bytes),
+        max_prediction_projects=_positive_int(
+            "SMARTSITE_MAX_PREDICTION_PROJECTS", defaults.max_prediction_projects
+        ),
+        max_prediction_materials=_positive_int(
+            "SMARTSITE_MAX_PREDICTION_MATERIALS", defaults.max_prediction_materials
+        ),
         rag_chunk_size=_positive_int("SMARTSITE_RAG_CHUNK_SIZE", defaults.rag_chunk_size),
         rag_chunk_overlap=_positive_int(
             "SMARTSITE_RAG_CHUNK_OVERLAP", defaults.rag_chunk_overlap, minimum=0
         ),
+        rag_max_documents=_positive_int(
+            "SMARTSITE_RAG_MAX_DOCUMENTS", defaults.rag_max_documents
+        ),
+        rag_max_content_chars=_positive_int(
+            "SMARTSITE_RAG_MAX_CONTENT_CHARS", defaults.rag_max_content_chars
+        ),
+        rag_max_chunks_per_document=_positive_int(
+            "SMARTSITE_RAG_MAX_CHUNKS_PER_DOCUMENT", defaults.rag_max_chunks_per_document
+        ),
+        rag_max_history=_positive_int("SMARTSITE_RAG_MAX_HISTORY", defaults.rag_max_history),
         environment=environment,
         jwt_access_secret=secret,
         jwt_issuer=os.getenv("JWT_ISSUER", defaults.jwt_issuer).strip() or defaults.jwt_issuer,

@@ -1,6 +1,8 @@
 """Tests unitaires des services de simulation (sans couche HTTP)."""
 from __future__ import annotations
 
+from dataclasses import replace
+
 from pydantic import ValidationError
 import pytest
 
@@ -247,6 +249,41 @@ def test_rag_project_filter_hides_other_projects_and_empty_answer() -> None:
     assert engine.history[-1].resultIds == []
 
 
+def test_rag_engine_enforces_corpus_chunk_and_history_caps() -> None:
+    capped = replace(
+        settings,
+        rag_chunk_size=3,
+        rag_chunk_overlap=0,
+        rag_max_documents=2,
+        rag_max_chunks_per_document=3,
+        rag_max_history=2,
+    )
+    engine = RagEngine(settings_override=capped, seed=False)
+    content = "alpha beta gamma delta epsilon zeta eta"  # 7 mots → 3 chunks
+
+    first = engine.add(RagDocumentIn(id="doc_cap_1", title="Cap un", content=content))
+    assert first.chunks == 3
+
+    with pytest.raises(ValueError, match="chunks indexables"):
+        engine.add(RagDocumentIn(
+            id="doc_cap_trop_long",
+            title="Trop long",
+            content=" ".join(f"mot{index}" for index in range(12)),  # 4 chunks
+        ))
+
+    engine.add(RagDocumentIn(id="doc_cap_2", title="Cap deux", content=content))
+    with pytest.raises(ValueError, match="corpus RAG est plein"):
+        engine.add(RagDocumentIn(id="doc_cap_3", title="Cap trois", content=content))
+
+    for _ in range(5):
+        engine.search(RagQuery(query="alpha beta", topK=1))
+
+    assert len(engine.history) == capped.rag_max_history
+    assert engine.history[-1].query == "alpha beta"
+    assert engine.stats().documents == 2
+    assert engine.stats().searches == 5  # total conservé malgré l'historique tronqué
+
+
 # ── Vision simulée ─────────────────────────────────────────────────────────────
 
 def test_vision_is_simulated_deterministic_and_bounded() -> None:
@@ -281,8 +318,18 @@ def test_vision_rejects_unsupported_mime(content_type: str) -> None:
 
 
 def test_vision_rejects_oversized_file() -> None:
+    # La garde métier reste active si un appel interne contourne Pydantic.
+    request = _vision()
+    oversized = VisionRequest.model_construct(
+        **{**request.model_dump(), "sizeBytes": settings.max_upload_bytes + 1}
+    )
     with pytest.raises(ValueError, match="Fichier trop volumineux"):
-        analyze(_vision(sizeBytes=settings.max_upload_bytes + 1))
+        analyze(oversized)
+
+
+def test_vision_schema_rejects_oversized_file() -> None:
+    with pytest.raises(ValidationError):
+        _vision(sizeBytes=settings.max_upload_bytes + 1)
 
 
 def test_vision_schema_rejects_unknown_analysis_type() -> None:

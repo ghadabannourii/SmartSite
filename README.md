@@ -143,7 +143,7 @@ flowchart LR
 | API docs | @nestjs/swagger | `/api/docs` (hors production par défaut) |
 | Emails | Nodemailer | transports `console`, `memory`, `smtp` |
 | Tests backend | Vitest 4 + mongodb-memory-server | Unitaires (**42 tests**, couverture), e2e, lint, build |
-| Service IA | Python 3.11, FastAPI ≥0.115, Pydantic 2, Uvicorn | `backend-fastapi/`, simulation déterministe, JWT NestJS vérifié, surface HTTP durcie, 68 tests pytest |
+| Service IA | Python 3.11, FastAPI ≥0.115, Pydantic 2, Uvicorn | `backend-fastapi/`, simulation déterministe, JWT NestJS vérifié, surface HTTP durcie, entrées bornées, 85 tests pytest |
 | Déploiement | Docker multi-stage + docker-compose | API + MongoDB + volumes persistants |
 | CI | GitHub Actions Node 22 + Python 3.11 | **12 jobs** : frontend (type-check, tests, lint, build), backend (lint, build, unit, e2e, security, docker), tests FastAPI, gate de déploiement |
 
@@ -187,7 +187,7 @@ python -m venv .venv
 pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8001
 # Documentation interactive : http://localhost:8001/docs
-python -m pytest -q   # 68 passed, 1 warning pytest-asyncio non bloquant
+python -m pytest -q   # 85 passed, 1 warning pytest-asyncio non bloquant
 ```
 
 Variables optionnelles : `SMARTSITE_CORS_ORIGINS` (CSV), `SMARTSITE_MAX_UPLOAD_BYTES`
@@ -342,7 +342,7 @@ suppression logique sur les ressources métier, journal d'audit et mouvements de
 | --- | --- | --- |
 | Frontend | `npx tsc --noEmit -p tsconfig.app.json`, `npm test`, `npm run lint`, `npm run build` | Type-check OK ; **8 fichiers / 44 tests** ; 0 erreur / 35 warnings ; build 3 658 modules |
 | Backend NestJS | `npm test`, `npm run test:cov`, `npm run test:e2e`, `npm run lint`, `npm run build` | **42 tests unitaires**, couverture 100 % statements / 94,93 % branches ; lint 0 erreur |
-| Service FastAPI | `python -m pytest -q` | 68 tests (25 services + 4 HTTP + 39 sécurité), 1 warning `pytest-asyncio` non bloquant |
+| Service FastAPI | `python -m pytest -q` | 85 tests (27 services + 4 HTTP + 54 sécurité), 1 warning `pytest-asyncio` non bloquant |
 | CI | `.github/workflows/ci.yml` | **12 jobs** : frontend (4), backend (6), FastAPI (1), deploy-gate ; Node 22 + Python 3.11 |
 
 ---
@@ -948,7 +948,7 @@ aux rôles internes ; il ne dispense jamais un CLIENT de la possession du projet
 
 L'authentification peut désormais pointer vers le backend : avec `VITE_AUTH_MODE=api`, `Login.tsx` affiche l'écran OTP, `Register.tsx` redirige vers la connexion sans ouvrir de session, `App.tsx` restaure la session via `/auth/me` avant les gardes et `Settings.tsx` n'envoie aucun identifiant au catalogue démo. `VITE_AUTH_MODE=demo` reste le défaut et tous les parcours simulés sont inchangés.
 
-Côté FastAPI (étape 4, lots 1 et 2), les 9 routes IA exigent désormais le JWT d'accès NestJS : même `JWT_ACCESS_SECRET`, mêmes `JWT_ISSUER`/`JWT_AUDIENCE`, vérification HS256 de `exp`/`iss`/`aud`/`type=access` et 401 générique sinon. `/api/v1/health` reste public. Les hôtes sont filtrés, le CORS est réduit aux origines configurées et aux en-têtes nécessaires, et `/docs`/`/redoc`/`/openapi.json` sont désactivés par défaut ; le service n'est toujours pas appelé par le frontend.
+Côté FastAPI (étape 4, lots 1 à 3), les 9 routes IA exigent désormais le JWT d'accès NestJS : même `JWT_ACCESS_SECRET`, mêmes `JWT_ISSUER`/`JWT_AUDIENCE`, vérification HS256 de `exp`/`iss`/`aud`/`type=access` et 401 générique sinon. `/api/v1/health` reste public. Les hôtes sont filtrés, le CORS est réduit aux origines configurées et aux en-têtes nécessaires, et `/docs`/`/redoc`/`/openapi.json` sont désactivés par défaut. Les corps sont stricts (aucun champ inconnu) et bornés (listes, contenu RAG, taille d'image) ; le moteur RAG limite documents, chunks et historique. Le service n'est toujours pas appelé par le frontend.
 
 L'étape 3 (lots 1-7) branche les **projets**, les référentiels, les écritures employés/équipes, les **tâches de planning**, les **relevés d'avancement**, les **notifications**, les **préférences utilisateur** et la **création de comptes** : façades démo/API pour projets, clients, utilisateurs, employés/équipes, tâches, relevés, notifications et préférences ; CRUD réel, stats et historique d'audit pour les projets ; `meta.limit`/`meta.pageSize` normalisés vers `pageSize`. Les IDs MongoDB restent opaques et ne sont jamais résolus dans les catalogues `u1`/`p1`/`cl1`/`e1`. Le backend n'a pas de corbeille ni de restauration : le bouton est masqué en API et l'appel échoue explicitement. Le CRUD employés/équipes est réel en API, mais le backend n'expose ni route de bascule de statut ni endpoint de conflit : les bascules passent par `PATCH /:id`, les conflits sont dérivés des lignes chargées depuis l'API et la garde de désactivation reste UI-only ; l'historique employé vient des vraies entrées d'audit `module=Employees`. Les tâches utilisent `/tasks` (la liste est paginée car il n'existe pas de `/tasks/all`), `/tasks/stats` et `PATCH /:id/status` : les 13 transitions backend font foi et la réouverture API mène à `IN_PROGRESS` (le backend interdit `DONE → TODO`) ; `isLate` est dérivé des dates renvoyées. Les relevés utilisent les routes réelles `/progress` (liste paginée, création, validation, suppression, stats) : `taskIds[]` de la démo est réduit au premier `taskId` accepté par le DTO backend, la validation ne transmet aucun `validatedById` (acteur issu du jeton) et la garde API exige `tasks.update`. Le backend n'expose pas d'historique dédié ni de matériels par relevé : l'historique est dérivé de `GET /audit-logs?module=Progress` (vide sur 403) et les matériels restent vides en API plutôt que simulés. Les notifications utilisent les routes réelles `/notifications` (liste paginée, compteur, détail, marquage lu/non lu, suppressions) : le backend scope chaque lecture/écriture au destinataire du jeton, donc le `userId` démo est ignoré en API et `recipientId` est mappé vers `userId`. `POST /notifications` reste une action admin non exposée à l'UI. Les préférences utilisateur utilisent les routes réelles `/settings/preferences` (lecture, `PATCH` whitelisté, reset) : le backend dérive l'acteur du jeton, `userId`/`updatedAt`/champs inconnus sont supprimés avant envoi et le stockage local démo reste inchangé. Les routes plateforme `GET/PATCH /settings` ne sont pas concernées. La création d'utilisateur est disponible en API via `POST /users` : le mot de passe initial est collecté uniquement en mode API (10–128 caractères), le corps est limité aux champs de `CreateUserDto` et aucun identifiant démo n'est transmis ; le bouton de réinitialisation reste démo (#F7). Incidents, matériaux, achats, rapports et IA restent simulés ; FastAPI n'est pas appelé.
 
@@ -1836,7 +1836,7 @@ L'application était visuellement complète, mais plusieurs parcours critiques n
 | Prédictions | 7 moteurs de règles, dashboard et page dédiée synchronisés | pas de ML entraîné |
 | Computer Vision | validation MIME/taille, quota, confirmation, suppression, export CSV/JSON | aucune image analysée par un modèle |
 | Tool Calling | 10 outils, 6 lecture + 4 écriture réelle après confirmation | durées simulées, effets uniquement dans la démo |
-| FastAPI | `/api/v1/health` (public), `/predictions/recompute`, `/rag/*`, `/vision/*` (JWT), 68 tests | simulation déterministe, aucun modèle chargé |
+| FastAPI | `/api/v1/health` (public), `/predictions/recompute`, `/rag/*`, `/vision/*` (JWT), 85 tests | simulation déterministe, aucun modèle chargé |
 
 ### 7. CI et validations réellement exécutées
 
@@ -1848,7 +1848,7 @@ L'application était visuellement complète, mais plusieurs parcours critiques n
 | `cd frontend && npm run build` | **pass** — 3 658 modules transformés, `✓ built in 14.08s` |
 | `cd backend && npm test` / `npm run test:cov` | **4 fichiers / 42 tests passés** — 100 % statements, 94,93 % branches, 100 % functions, 100 % lines |
 | `cd backend && npm run lint` | **0 erreur** (`oxlint --type-aware src/ test/`, warnings préexistants) |
-| `cd backend-fastapi && python -m pytest -q` | **68 passed** (25 services + 4 HTTP + 39 sécurité), 1 warning `pytest-asyncio` non bloquant, 0,69 s |
+| `cd backend-fastapi && python -m pytest -q` | **85 passed** (27 services + 4 HTTP + 54 sécurité), 1 warning `pytest-asyncio` non bloquant, 0,78 s |
 
 Avertissements de build non bloquants : `browserslist` ancien (`caniuse-lite`, 17 mois) et chunks
 > 500 kB (`Float` 871,78 kB, `generateCategoricalChart` 374,28 kB, `DashboardLayout` 307,97 kB).
@@ -1996,7 +1996,7 @@ python -m pytest -q
 ```
 
 Résultat attendu : type-check OK, 44 tests frontend, 0 erreur de lint frontend, build OK,
-42 tests backend avec couverture, 0 erreur de lint backend, 68 tests FastAPI.
+42 tests backend avec couverture, 0 erreur de lint backend, 85 tests FastAPI.
 
 ### 7. Conclusion
 
@@ -2020,7 +2020,7 @@ frontend dans cette itération.
 | --- | --- |
 | Frontend | **8 fichiers / 44 tests passés**, type-check OK, lint **0 erreur / 35 warnings**, build **3 658 modules / 14,08 s**. |
 | Backend NestJS | **4 fichiers / 42 tests passés**, couverture **100 % statements / 94,93 % branches / 100 % functions / 100 % lines**, lint 0 erreur, build OK. |
-| FastAPI | **68 tests passés**, 1 warning pytest-asyncio non bloquant, 0,69 s. |
+| FastAPI | **85 tests passés**, 1 warning pytest-asyncio non bloquant, 0,78 s. |
 | CI | **12 jobs** : 4 frontend, 6 backend, 1 FastAPI, 1 gate ; `frontend/**` inclus dans les `paths` ; artifact `frontend-dist`. |
 | Nouveaux tests | 16 tests frontend ciblés + 21 specs backend pures. |
 | CRUD équipes | Finalisé dans `pages/employees/Employees.tsx` et `services/mock/employees.mock-service.ts`. |

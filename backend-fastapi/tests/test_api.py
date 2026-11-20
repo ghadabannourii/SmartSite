@@ -106,7 +106,8 @@ def test_vision_result_is_explicitly_simulated_and_validates_input(
         "/api/v1/vision/analyze", json={**payload, "contentType": "application/pdf"}, headers=auth_headers
     )
     assert invalid.status_code == 400
+    # La borne Pydantic rejette la taille avant même d'appeler la simulation.
     too_large = client.post(
         "/api/v1/vision/analyze", json={**payload, "sizeBytes": 9_000_000}, headers=auth_headers
     )
-    assert too_large.status_code == 400
+    assert too_large.status_code == 422

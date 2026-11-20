@@ -258,12 +258,27 @@ Validation : `python -m pytest -q` **62 passed** (29 + 33), 1 warning `pytest-as
 | --- | --- |
 | `backend-fastapi/app/config.py` | `allowed_hosts` et `enable_docs`, parsing CSV, documentation désactivée même en production si l'option est posée. |
 | `backend-fastapi/app/main.py` | `/docs`, `/redoc`, `/openapi.json` conditionnels ; `TrustedHostMiddleware` ; CORS limité à `Authorization`/`Content-Type`. |
-| `backend-fastapi/.env.example`, `backend-fastapi/README.md` | Nouvelles variables documentées, démarrage et tests mis à jour (68 cas). |
+| `backend-fastapi/.env.example`, `backend-fastapi/README.md` | Nouvelles variables documentées, démarrage et tests mis à jour (68 cas, 85 après le lot 3). |
 | `backend-fastapi/tests/test_security.py` | Six cas ajoutés : docs 404 par défaut, opt-in dev, hôte inconnu 400, preflight CORS strict, docs interdits en prod, hôtes configurables. |
 
 Aucun service IA ni schéma Pydantic modifié : les 9 routes restent JWT-protégées et `/health` public. Aucun secret ni nouveau `VITE_*`.
 
 Validation : `python -m pytest -q` **68 passed** (62 + 6), 1 warning `pytest-asyncio` non bloquant, 0,69 s · `git diff --check` propre.
+
+### 2.18 Étape 4, lot 3 — entrées Pydantic strictes et bornées (7 fichiers modifiés)
+
+| Fichier | Rôle réel |
+| --- | --- |
+| `backend-fastapi/app/schemas.py` | `StrictModel` (`extra="forbid"`) pour les 15 modèles, `PredictionInput` (mêmes clés JSON), bornes sur IDs, noms, listes `projects`/`materials`, contenu RAG, `topK`, `contentType` et `sizeBytes`. |
+| `backend-fastapi/app/config.py` | Six nouvelles limites configurables (`SMARTSITE_MAX_PREDICTION_*`, `SMARTSITE_RAG_MAX_*`), validées par `_positive_int()`. |
+| `backend-fastapi/app/routers/predictions.py` | Corps unique `PredictionInput`; JSON valide inchangé. |
+| `backend-fastapi/app/services/rag.py` | Plafonds documents/chunks/historique ; `stats().searches` reste le total des recherches même après troncature. |
+| `backend-fastapi/tests/test_security.py`, `tests/test_services.py`, `tests/test_api.py` | 17 cas ajoutés/adaptés : 422 sur champs inconnus, listes trop longues, contenu trop long et valeurs malformées ; plafonds RAG unitaires ; garde MIME/taille toujours couverte. |
+| `backend-fastapi/.env.example`, `backend-fastapi/README.md` | Nouvelles variables et documentation des bornes, 85 tests annoncés. |
+
+Aucun champ JSON valide n'a changé, aucune règle de simulation n'a été modifiée. Le rate limit et le format d'erreurs commun restent pour le lot 4 ; aucun secret ni `VITE_*` ajouté.
+
+Validation : `python -m pytest -q` **85 passed** (68 + 17), 1 warning `pytest-asyncio` non bloquant, 0,78 s · même résultat avec le secret CI · `git diff --check` propre.
 
 ---
 

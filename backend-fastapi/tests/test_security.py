@@ -258,3 +258,82 @@ def test_production_never_enables_docs(
 def test_allowed_hosts_are_configurable(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SMARTSITE_ALLOWED_HOSTS", "ai.smartsite.tn, 10.0.0.5")
     assert get_settings().allowed_hosts == ("ai.smartsite.tn", "10.0.0.5")
+
+
+# ── Étape 4, lot 3 : entrées strictes et bornées ──────────────────────────────
+
+@pytest.mark.parametrize(
+    ("path", "payload"),
+    (
+        ("/api/v1/predictions/recompute", {"projects": [PROJECT], "unexpected": True}),
+        ("/api/v1/rag/documents", {**RAG_DOC, "unexpected": True}),
+        ("/api/v1/rag/search", {"query": "béton fibré", "unexpected": True}),
+        ("/api/v1/vision/analyze", {**VISION, "unexpected": True}),
+    ),
+)
+def test_request_bodies_reject_unknown_fields(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    path: str,
+    payload: dict[str, Any],
+) -> None:
+    response = client.post(path, json=payload, headers=auth_headers)
+    assert response.status_code == 422, response.text
+
+
+def test_prediction_lists_are_bounded(
+    client: TestClient, auth_headers: dict[str, str], settings: Settings
+) -> None:
+    too_many_projects = {
+        "projects": [dict(PROJECT) for _ in range(settings.max_prediction_projects + 1)]
+    }
+    response = client.post(
+        "/api/v1/predictions/recompute", json=too_many_projects, headers=auth_headers
+    )
+    assert response.status_code == 422, response.text
+
+    too_many_materials = {
+        "projects": [PROJECT],
+        "materials": [dict(MATERIAL) for _ in range(settings.max_prediction_materials + 1)],
+    }
+    response = client.post(
+        "/api/v1/predictions/recompute", json=too_many_materials, headers=auth_headers
+    )
+    assert response.status_code == 422, response.text
+
+
+def test_rag_document_content_is_bounded(
+    client: TestClient, auth_headers: dict[str, str], settings: Settings
+) -> None:
+    payload = {**RAG_DOC, "content": "x" * (settings.rag_max_content_chars + 1)}
+    response = client.post("/api/v1/rag/documents", json=payload, headers=auth_headers)
+    assert response.status_code == 422, response.text
+
+
+@pytest.mark.parametrize(
+    ("path", "payload"),
+    (
+        ("/api/v1/predictions/recompute", {"projects": [{**PROJECT, "progress": 101}]}),
+        ("/api/v1/predictions/recompute", {"projects": [{**PROJECT, "budget": 0}]}),
+        ("/api/v1/predictions/recompute", {"projects": [{**PROJECT, "id": ""}]}),
+        ("/api/v1/rag/search", {"query": "a"}),
+        ("/api/v1/rag/search", {"query": "béton fibré", "topK": 0}),
+        ("/api/v1/rag/documents", {**RAG_DOC, "title": ""}),
+        ("/api/v1/vision/analyze", {**VISION, "sizeBytes": 0}),
+        ("/api/v1/vision/analyze", {**VISION, "analysisType": "unknown"}),
+    ),
+)
+def test_malformed_values_are_rejected(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    path: str,
+    payload: dict[str, Any],
+) -> None:
+    response = client.post(path, json=payload, headers=auth_headers)
+    assert response.status_code == 422, response.text
+
+
+def test_invalid_rag_limit_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SMARTSITE_RAG_MAX_DOCUMENTS", "0")
+    with pytest.raises(ValueError, match="SMARTSITE_RAG_MAX_DOCUMENTS"):
+        get_settings()

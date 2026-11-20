@@ -30,8 +30,17 @@ Documentation interactive : désactivée par défaut (`/docs`, `/redoc` et `/ope
 renvoient 404). Poser `SMARTSITE_ENABLE_DOCS=true` pour l'activer en développement ; elle
 reste désactivée en production. Variables : `JWT_ACCESS_SECRET`, `JWT_ISSUER`, `JWT_AUDIENCE`,
 `SMARTSITE_ENVIRONMENT`, `SMARTSITE_CORS_ORIGINS` (CSV), `SMARTSITE_ALLOWED_HOSTS` (CSV),
-`SMARTSITE_ENABLE_DOCS`, `SMARTSITE_MAX_UPLOAD_BYTES`, `SMARTSITE_RAG_CHUNK_SIZE`,
-`SMARTSITE_RAG_CHUNK_OVERLAP`. Voir `.env.example`.
+`SMARTSITE_ENABLE_DOCS`, `SMARTSITE_MAX_UPLOAD_BYTES`, `SMARTSITE_MAX_PREDICTION_PROJECTS`,
+`SMARTSITE_MAX_PREDICTION_MATERIALS`, `SMARTSITE_RAG_CHUNK_SIZE`,
+`SMARTSITE_RAG_CHUNK_OVERLAP`, `SMARTSITE_RAG_MAX_DOCUMENTS`,
+`SMARTSITE_RAG_MAX_CONTENT_CHARS`, `SMARTSITE_RAG_MAX_CHUNKS_PER_DOCUMENT` et
+`SMARTSITE_RAG_MAX_HISTORY`. Voir `.env.example`.
+
+Les corps de requête refusent les champs inconnus (`extra="forbid"`) et sont bornés :
+listes `projects`/`materials`, longueur du contenu RAG, taille `sizeBytes`, `topK` et
+identifiants. Le moteur RAG borne aussi le nombre de documents, de chunks par document
+et d'entrées d'historique ; le compteur `stats().searches` reste le total réel même quand
+l'historique est tronqué. Aucun comportement de simulation n'a changé.
 
 ## Endpoints
 
@@ -52,8 +61,8 @@ cd backend-fastapi
 python -m pytest -q
 ```
 
-68 tests are executed locally: 25 service unit tests (`tests/test_services.py`), 4 HTTP
-tests (`tests/test_api.py`) and 39 security tests (`tests/test_security.py`, with helpers in
+85 tests are executed locally: 27 service unit tests (`tests/test_services.py`), 4 HTTP
+tests (`tests/test_api.py`) and 54 security tests (`tests/test_security.py`, with helpers in
 `tests/conftest.py`). The same command runs in `.github/workflows/ci.yml` via the
 `fastapi-tests` job (Python 3.11 ; `JWT_ACCESS_SECRET` is already provided workflow-wide).
 
