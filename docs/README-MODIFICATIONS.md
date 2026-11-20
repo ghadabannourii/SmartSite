@@ -1,45 +1,148 @@
-# SmartSite AI — README technique des modifications (agent IA)
+# SmartSite AI — README technique complet des modifications
 
 > Branche : `feature/backend-fastapi` · 20 novembre 2026.
 >
-> Point d'entrée pour un agent IA : architecture, utilisateurs/rôles, dashboards, modules, relations
-> entre entités, corrections, tests et limites. 9 commits de livraison (`cf1dbc1` → `06db204`) plus
-> la mise à jour technique courante. Détails exhaustifs : [`SMARTSITE-IMPLEMENTATION-REPORT.md`](SMARTSITE-IMPLEMENTATION-REPORT.md).
+> **Cible** : un agent IA doit pouvoir reconstruire tout le projet sans lire le code source.
+> Historique poussé avant cette mise à jour : 11 commits (`cf1dbc1` → `97c4f05`), 37 fichiers créés.
+> Historique détaillé : [`SMARTSITE-IMPLEMENTATION-REPORT.md`](SMARTSITE-IMPLEMENTATION-REPORT.md).
+
+## Sommaire
+
+1. Architecture et frontières
+2. Historique et inventaire fichier par fichier
+3. Utilisateurs, rôles et permissions
+4. Dashboards et écrans
+5. Modules techniques
+6. Modèle de données et relations
+7. Corrections appliquées
+8. Tests et validations
+9. Exclusions et restes
+10. Liens
+
+---
 
 ## 1. Architecture et frontières
 
 | Composant | Chemin | Rôle | État réel |
 | --- | --- | --- | --- |
-| Frontend | `frontend/` | React + TypeScript + Vite, pages, RBAC, services mock | **Aucun `fetch`** : données en `localStorage` préfixé `smartsite_`, latence simulée 350 ms. |
+| Frontend | `frontend/` | React 18 + TypeScript 5.8 + Vite 5, React Router 6, Zustand 5, TanStack Query 5, shadcn/ui, Recharts, Leaflet, Vitest | **Aucun `fetch`** : `localStorage` préfixé `smartsite_`, latence simulée 350 ms. |
 | Backend NestJS | `backend/` | API MongoDB, JWT, OTP, rôles/permissions, 28 modules importés dans `AppModule` | Existe mais **non branché** au frontend. |
-| Service FastAPI | `backend-fastapi/` | IA simulée déterministe sous `/api/v1` : health, prédictions, RAG, vision | Autonome, **sans JWT/RBAC pour l'instant**. |
-| CI | `.github/workflows/ci.yml` | 12 jobs : 4 frontend, 6 backend, 1 FastAPI, 1 gate | Workflow racine canonique. |
+| Service FastAPI | `backend-fastapi/` | IA déterministe sous `/api/v1` : health, prédictions, RAG, vision | Autonome, **sans JWT/RBAC/DB pour l'instant**. |
+| CI | `.github/workflows/ci.yml` | Workflow racine canonique | 12 jobs : 4 frontend, 6 backend, 1 FastAPI, 1 gate. |
 
-Règles respectées : aucun appel HTTP branché, aucun mock supprimé, aucune stack/route réécrite,
+Contraintes conservées : aucun appel HTTP branché, aucun mock supprimé, aucune stack/route réécrite,
 aucun identifiant de permission modifié, IA toujours étiquetée « simulation ».
 
-## 2. Ce qui a été livré
+---
 
-| Lot | Fichiers | Rôle |
+## 2. Historique et inventaire fichier par fichier
+
+### 2.1 Commits
+
+| Commit | Objet | Fichiers créés |
 | --- | --- | --- |
-| FastAPI (18) | `backend-fastapi/app/*`, `tests/test_api.py`, `tests/test_services.py`, config | Service IA autonome, 4 tests HTTP + 25 tests services. |
-| Backend `test:cov` (1) | `backend/src/common/utils/utils.spec.ts` | 21 tests utilitaires, corrige « No test files found ». |
-| Frontend `ccb8006` (62) | `frontend/src/**` : App, composants, ~30 pages, ~21 services mock, types, store, tests + docs | Parcours métier, RBAC, audit, stocks, achats, planning, IA simulée. |
-| Passe finale `3e33ef2` (31) | 9 créés / 22 modifiés | 16 tests frontend, 21 specs backend, corrections UI/services, CI frontend, 3 docs de clôture. |
-| Docs (3 commits) | `README.md`, `docs/*.md` | Réconciliation des statuts, registre d'audit, ce document technique. |
+| `cf1dbc1` | `feat(fastapi): add standalone simulated AI service` | 18 |
+| `1d8a831` | `test(fastapi): add unit tests and FastAPI CI job` | 2 (+1 modifié) |
+| `33780a8` | `test(backend): add unit specs so test:cov finds tests` | 1 |
+| `ccb8006` | `feat(frontend): finalize mock business workflows, RBAC and AI simulation` | 6 (+56 modifiés) |
+| `41e34f1` | `docs: record final delivery commit in frontend report` | 0 |
+| `3e33ef2` | `Finalise audit, tests and CI across frontend and docs` | 9 (+22 modifiés) |
+| `261f257` | `docs: reconcile delivery status with pushed final commit` | 0 |
+| `fcf83e2` | `docs: add complete delivery audit registry to README` | 0 |
+| `06db204` | `docs: add standalone README of all modifications` | 1 |
+| `4b5f9f5` | `docs: condense modifications README for AI agents` | 0 |
+| `97c4f05` | `docs: add technical architecture and data model to modifications README` | 0 |
 
-Fichiers créés par la passe finale : `docs/SMARTSITE-FINAL-AUDIT.md`,
-`docs/SMARTSITE-IMPLEMENTATION-REPORT.md`, `docs/SMARTSITE-PHASE7-INTEGRATION.md`,
-`frontend/src/test/{mock-workflows,procurement-planning-incidents,ai-reports}.test.ts`,
-`backend/src/common/constants/{permissions,workflow-status}.spec.ts`,
-`backend/src/common/utils/security-crypto.spec.ts`.
+### 2.2 Fichiers créés — service FastAPI (18)
 
-Fichiers modifiés par la passe finale : `.github/workflows/ci.yml`, `README.md`,
-`docs/FRONTEND-REMAINING-WORK.md`, 11 pages React (`Dashboard`, `ai/AICopilot`, `ai/ComputerVision`,
-`ai/ToolCalling`, `audit/AuditLogs`, `employees/Employees`, `incidents/IncidentDetail`,
-`materials/MaterialsEnhanced`, `planning/Planning`, `progress/Progress`, `projects/ProjectForm`) et
-8 services mock (`client-scope`, `current-user`, `delivery-tracking`, `employees`, `procurement`,
-`projects`, `rag`, `reports`).
+| Fichier | Symboles / contenu clés | Détail fonctionnel |
+| --- | --- | --- |
+| `backend-fastapi/.gitignore` | `__pycache__/`, `.pytest_cache/`, `.venv/`, `*.py[cod]` | Exclut les artefacts Python du dépôt. |
+| `backend-fastapi/README.md` | Démarrage, endpoints, tests, raccordement futur | `uvicorn app.main:app --reload --port 8001`, `/docs`, variables `SMARTSITE_*`. |
+| `backend-fastapi/pyproject.toml` | `project.name`, `requires-python >=3.11`, `pytest.ini_options` | `pythonpath = ["."]`, `testpaths = ["tests"]`. |
+| `backend-fastapi/requirements.txt` | `fastapi`, `uvicorn[standard]`, `pydantic`, `httpx`, `pytest` | Versions bornées (FastAPI <1, Pydantic <3, pytest <9). |
+| `backend-fastapi/app/__init__.py` | Package vide | Marqueur de package Python. |
+| `backend-fastapi/app/config.py` | `@dataclass Settings`, `get_settings()` | `api_prefix = /api/v1`, `mode = simulation-locale`, CORS localhost:5173, `max_upload_bytes = 5 Mo`, chunk RAG 420/60, surcharge par variables d'environnement. |
+| `backend-fastapi/app/main.py` | `create_app()`, `app` | `FastAPI` + `CORSMiddleware` (`allow_credentials=False`), inclusion des 4 routeurs avec le préfixe `/api/v1`. |
+| `backend-fastapi/app/routers/__init__.py` | Package vide | Marqueur de package. |
+| `backend-fastapi/app/routers/health.py` | `GET /health` | Renvoie `status`, `service`, `version`, `mode`, `services`, `checkedAt`. |
+| `backend-fastapi/app/routers/predictions.py` | `POST /predictions/recompute` | Reçoit `list[ProjectSnapshot]` + `list[MaterialSnapshot]`, renvoie `PredictionBatch`. |
+| `backend-fastapi/app/routers/rag.py` | `GET/POST/DELETE /rag/documents`, `POST /rag/search`, `GET /rag/history`, `GET /rag/stats` | CRUD corpus, recherche, historique borné `1..200`, statistiques. |
+| `backend-fastapi/app/routers/vision.py` | `POST /vision/analyze`, `GET /vision/analysis-types` | Analyse simulée ; `ValueError` → HTTP 400. |
+| `backend-fastapi/app/schemas.py` | `ProjectSnapshot`, `MaterialSnapshot`, `Prediction`, `PredictionBatch`, `RagDocumentIn`, `RagDocument`, `RagQuery`, `RagResult`, `RagSearchResponse`, `RagHistoryEntry`, `RagStats`, `VisionRequest`, `Detection`, `VisionResponse` | Pydantic v2 avec `Field` de bornes ; `simulated: bool = True`, `mode = regles-explicables` / `simulation-lexicale`. |
+| `backend-fastapi/app/services/__init__.py` | Package vide | Marqueur de package. |
+| `backend-fastapi/app/services/predictions.py` | `clamp()`, `risk_from_score()`, `_project_predictions()`, `_material_predictions()`, `predict()` | Règles : retard = écart d'avancement × 2,2 + échéance × 4 + incidents × 6 ; budget = consommation − avancement ; QHSE = incidents × 18 ; rupture = pression couverture/délai × fiabilité. Scores 0–100, seuils 25/50/75. |
+| `backend-fastapi/app/services/rag.py` | `tokenize()`, `chunk_text()`, `SEED_DOCUMENTS`, `RagEngine`, `engine` | 4 documents de départ (réception, béton fibré, EPI, livraisons) ; chunking 420/60 ; TF-IDF en mémoire ; citations `[doc#chunk:n]` ; filtre `projectId`. |
+| `backend-fastapi/app/services/vision.py` | `ALLOWED_TYPES`, `LABELS`, `ADVICE`, `analyze()` | PNG/JPEG/WebP, limite 5 Mo, détections dérivées d'un SHA-256 `filename:type` ; `bbox` borné ; recommandations par type. |
+| `backend-fastapi/tests/test_api.py` | 4 tests HTTP | Health, prédictions déterministes et explicables, RAG complet (ajout/recherche/historique/suppression), vision simulée + refus PDF/trop volumineux. |
+
+### 2.3 Fichiers créés — CI et tests backend (3)
+
+| Fichier | Détail |
+| --- | --- |
+| `.github/workflows/ci.yml` | Workflow racine unique. `paths` incluent `frontend/**`, `backend/**`, `backend-fastapi/**`. Jobs : `frontend-typecheck`, `frontend-tests`, `frontend-lint`, `frontend-build`, `lint`, `build`, `unit-tests`, `e2e-tests`, `security`, `docker`, `fastapi-tests`, `deploy-gate`. Artifact `frontend-dist` avec `if-no-files-found: ignore`. |
+| `backend-fastapi/tests/test_services.py` | 15 fonctions de test, 25 cas avec `@pytest.mark.parametrize` : bornage `clamp`, seuils de risque, déterminisme des prédictions, réaction retard/budget/stock, tokenisation accentuée, chunking, moteur RAG (rang/citation/suppression/filtre projet), vision déterministe, MIME/taille/type invalides. |
+| `backend/src/common/utils/utils.spec.ts` | 21 tests Vitest : `time.util` (casse/espaces/fallback, délai sans mutation), `query.util` (échappement regex, champs de tri autorisés, dates), `password-policy.util` (robustesse, longueur, mots courants, email, espaces/répétitions), `reference.util` (préfixe sans accent, compteur atomique, départ à 1). Corrige « No test files found » pour `test:cov`. |
+
+### 2.4 Fichiers créés — frontend (4)
+
+| Fichier | Symboles clés | Détail |
+| --- | --- | --- |
+| `frontend/src/services/mock/client-scope.ts` | `resolveClientIdForUser()`, `isProjectVisibleToClient()`, `clientProjects()` | Périmètre CLIENT : `user.clientId` direct, sinon dérivé des projets assignés ; ambiguïté → `null` ; aucun repli sur un autre client. |
+| `frontend/src/services/mock/current-user.ts` | `currentUser()`, `currentUserId(explicitId?)`, `currentUserRole()` | Lit `smartsite_auth` ; acteur explicite prioritaire ; sinon utilisateur connecté ; sinon `'system'`. |
+| `frontend/src/services/mock/password.service.ts` | `StoredCredential`, `demoCredentials.set/verify/has` | Sel aléatoire 16 octets, SHA-256 Web Crypto, fallback FNV-1a en environnement de test ; supprime l'ancien stock `passwords` en clair. |
+| `frontend/src/test/foundations.test.ts` | 7 tests | Persistance avec validation de forme, connexion mot de passe démo, absence de mot de passe en clair, pas de raccourci sur compte désactivé, étanchéité notifications, reset qui préserve session/UI, refus de désactiver le dernier SUPER_ADMIN. |
+
+### 2.5 Fichiers créés — documentation (6)
+
+| Fichier | Détail |
+| --- | --- |
+| `README.md` | Documentation principale en 9 parties : architecture, démarrage, rôles, modules, commandes, audit final, registre d'audit complet des livrables. |
+| `docs/FRONTEND-REMAINING-WORK.md` | Rapport frontend 16 points + addendum final (44/42/29 tests, CRUD équipes terminé, commits poussés). |
+| `docs/SMARTSITE-FINAL-AUDIT.md` | Matrice `Module / Fonctionnalité / État réel / Problème identifié / Action nécessaire / Priorité`, produite avant corrections ; synthèse par domaine et risques prioritaires. |
+| `docs/SMARTSITE-IMPLEMENTATION-REPORT.md` | 10 sections : état initial, conservé, terminé, 18 bugs (fichier/cause/correction/preuve), fichiers, tests réels, restes, intégration, commandes, recommandations. |
+| `docs/SMARTSITE-PHASE7-INTEGRATION.md` | Matrice `Frontend / Service mock / Endpoint / Écart` et plan HTTP, enveloppe/erreurs, JWT/refresh/OTP/cookies, pagination, upload, audit, temps réel, FastAPI JWT/RBAC, ordre de migration. Aucun câblage. |
+| `docs/README-MODIFICATIONS.md` | Ce fichier : registre technique complet pour agent IA. |
+
+### 2.6 Fichiers créés — tests ciblés finaux (6)
+
+| Fichier | Tests | Couverture |
+| --- | --- | --- |
+| `frontend/src/test/mock-workflows.test.ts` | 6 | Cycle de vie équipe (create → rename → toggle → delete sans lien projet résiduel), rejet doublons/responsable externe, périmètre CLIENT ambigu refusé, stock disponible et refus de sur-sortie, transitions demande + approbateur `u2`, CSV audit avec utilisateur réel et guillemets échappés. |
+| `frontend/src/test/procurement-planning-incidents.test.ts` | 5 | Cycle PO `DRAFT → PENDING_APPROVAL → APPROVED → SENT`, clôture anticipée refusée, réception partielle (2 acceptées sur 5 → stock 1 202) et refus de réception excessive, tâches (affectation obligatoire, `DONE` → 100 %, `reopen` → 99 %), avancement hors bornes refusé, incidents (transitions, actions correctives requises avant `resolved`). |
+| `frontend/src/test/ai-reports.test.ts` | 5 | Tool calling stock avec `simulated: true`, RAG lexical avec score > 0 et historique, vision étiquetée « Détections simulées », KPI avec `projectsInScope = 1` sur `p1`, CSV/JSON dérivés du même dataset. |
+| `backend/src/common/constants/permissions.spec.ts` | 7 | Parité exacte des 54 clés frontend/backend lues comme texte, groupes/labels, permissions sensibles, vocabulaire d'actions (`read_only` UI only), matrice des 7 rôles, `SUPER_ADMIN` = catalogue complet, invariants. |
+| `backend/src/common/constants/workflow-status.spec.ts` | 5 | Graphes clos demande/commande/incident (terminaux sans sortie), chemins de retour `REJECTED → DRAFT`, `DELIVERED → CLOSED`, vocabularies uniques et non vides. |
+| `backend/src/common/utils/security-crypto.spec.ts` | 9 | HMAC OTP, SHA-256 connu, formats codes/jetons, paramètres Argon2id configurés et par défaut, `verify` ne jette pas, dummy hash mis en cache, politique 10 caractères / 3 classes / email insensible à la casse. |
+
+### 2.7 Fichiers modifiés — lots principaux
+
+| Lot | Fichiers | Effet global |
+| --- | --- | --- |
+| `ccb8006` — socle (4) | `frontend/src/App.tsx`, `components/3d/LoginScene.tsx`, `components/common/SupplierProximitySelector.tsx`, `components/dashboard/DashboardLayout.tsx` | Routes protégées, redirects par rôle, scène de connexion, sélecteur de proximité fournisseur, shell dashboard. |
+| `ccb8006` — constantes (1) | `frontend/src/constants/ai-tools.ts` | Registre des outils IA et schémas d'appel simulés. |
+| `ccb8006` — pages (25) | `pages/Dashboard.tsx`, `Login.tsx`, `ai/{AICopilot,AIPredictions,ComputerVision,RAG,ToolCalling}.tsx`, `clients/{ClientForm,Clients,ClientDetail}.tsx`, `employees/{EmployeeForm,Employees}.tsx`, `incidents/{IncidentDetail,Incidents}.tsx`, `materials/{Materials,MaterialsEnhanced}.tsx`, `materials/components/{DeliveryTrackingView,NewOrderDialog}.tsx`, `notifications/Notifications.tsx`, `planning/Planning.tsx`, `portal/ClientPortal.tsx`, `procurement/Procurement.tsx`, `progress/Progress.tsx`, `projects/{ProjectDetail,ProjectForm,Projects}.tsx`, `reports/Reports.tsx`, `settings/Settings.tsx`, `suppliers/{SupplierDetail,SupplierForm,Suppliers}.tsx`, `users/Users.tsx` | Finalisation des parcours métier, états vides/erreur/chargement, RBAC, libellés IA simulée. |
+| `ccb8006` — services mock (18) | `ai`, `audit`, `auth`, `clients`, `delivery-tracking`, `employees`, `incidents`, `materials`, `notifications`, `permissions`, `planning`, `procurement`, `projects`, `reset-demo`, `storage`, `suppliers`, `tool-calling`, `users` | Règles métier, audit centralisé, persistance `smartsite_`, isolation client, reset contrôlé. |
+| `ccb8006` —état/types (2) | `stores/auth-store.ts`, `types/index.ts` | Session persistée, contrats partagés des entités. |
+| `3e33ef2` — CI/docs (3) | `.github/workflows/ci.yml`, `README.md`, `docs/FRONTEND-REMAINING-WORK.md` | 12 jobs, addendum final, chiffres réconciliés. |
+| `3e33ef2` — pages (11) | `Dashboard`, `ai/AICopilot`, `ai/ComputerVision`, `ai/ToolCalling`, `audit/AuditLogs`, `employees/Employees`, `incidents/IncidentDetail`, `materials/MaterialsEnhanced`, `planning/Planning`, `progress/Progress`, `projects/ProjectForm` | Permissions, CRUD équipes, async sûr, audit réel, erreurs, tri ISO, coordonnée `0`. |
+| `3e33ef2` — services (8) | `client-scope`, `current-user`, `delivery-tracking`, `employees`, `procurement`, `projects`, `rag`, `reports` | Isolation CLIENT, acteur explicite, ETA, doublons équipe, `DRAFT`, snapshot audit, tri RAG, KPI. |
+| Docs correctifs | `README.md`, `docs/FRONTEND-REMAINING-WORK.md`, `docs/SMARTSITE-IMPLEMENTATION-REPORT.md`, `docs/README-MODIFICATIONS.md` | Statuts commit/push, registres et addendums. |
+
+### 2.8 Détail des 8 services mock modifiés en `3e33ef2`
+
+| Service | API touchée | Comportement final |
+| --- | --- | --- |
+| `client-scope.ts` | `resolveClientIdForUser`, `isProjectVisibleToClient`, `clientProjects` | Compare uniquement `clientId` et `assignedProjects` ; `teamIds` n'est plus comparé à des IDs utilisateur. |
+| `current-user.ts` | `currentUserId(explicitId?)` | `explicitId ?? currentUser()?.id ?? 'system'` ; un approbateur `u2` ou correcteur `u6` n'est plus écrasé. |
+| `delivery-tracking.service.ts` | `createOrder`, `startDelivery`, `updateProgress`, `completePayment`, `sendMessage`, `getById`, `getAll`, `deleteOrder`, `getStats`, `interpolate` | `estimatedArrival` / `deliveredAt` pilotent ETA et retard ; `delayed` n'est plus figé à 0. |
+| `employees.mock-service.ts` | `list`, `getAll`, `getById`, `getHistory`, `create`, `update`, `delete`, `toggleStatus`, `getStats`, `listTeams`, `getTeamById`, `getTeamConflicts`, `toggleTeamStatus`, `createTeam`, `updateTeam`, `deleteTeam`, `resetToDefaults` | CRUD équipes complet ; doublons de nom/membres rejetés ; `leadId` doit appartenir à `memberIds` ; suppression met à jour `Project.teamIds` et `Employee.teamId`. |
+| `procurement.mock-service.ts` | `listPOs`, `getAllPOs`, `getPOById`, `createPO`, `updatePO`, `submitPO`, `approvePO`, `rejectPO`, `sendPO`, `cancelPO`, `closePO`, `getPOStats`, `listDeliveries`, `getDeliveryById`, `createDelivery`, `receiveDelivery`, `inspectDelivery` | `PO_TRANSITIONS` closes ; `DRAFT` accepté à la création ; réception crédite le stock de la quantité **acceptée** seulement. |
+| `projects.mock-service.ts` | `list`, `getAll`, `getDeleted`, `getById`, `getHistory`, `create`, `update`, `delete`, `restore`, `getStats`, `resetToDefaults` | Snapshot d'audit capturé **avant** la restauration ; suppression logique et suppression des liens équipes/membres cohérentes. |
+| `rag.mock.ts` | `normalizeText`, `tokenize`, `queryTerms`, `filterPassages`, `ragSearch`, `synthesizeAnswer`, `formatDate`, `ragCorpusStats` | Comparateur `(-a.score) || ...` corrigé en comparateur parenthesé score puis date. |
+| `reports.mock-service.ts` | `getDashboardStats`, `getMonthlyProgressData`, `getMonthlyCostData`, `getProjectStatusDistribution`, `getIncidentTrend`, `getMaterialConsumptionByProject`, `getProcurementByMonth`, `getReportDataset`, `getIncidentsByCategorySeries`, `getProcurementSeries`, `listClientReports`, `registerReportDownload`, `reportCsv`, `listPortalDocuments`, `documentCsv`, `listSavedReports`, `saveReport`, `deleteSavedReport`, `toCsv`, `datasetJson` | KPI et séries recalculés depuis projets/tâches/incidents/commandes ; `projectIds` filtre chaque série ; aucun fallback statique. |
+
+---
 
 ## 3. Utilisateurs, rôles et permissions
 
@@ -60,13 +163,14 @@ Fichiers modifiés par la passe finale : `.github/workflows/ci.yml`, `README.md`
 
 `DEMO_CREDENTIALS` couvre `u1`–`u7`, mot de passe `Demo@2026`. `u8`–`u10` sont des données de
 démonstration sans identifiant de connexion enregistré. `u7` est le contact de `cl1`
-(Groupe Immobilier Carthage) ; son `clientId` est dérivé de ses projets, pas codé en dur.
+(Groupe Immobilier Carthage) ; son `clientId` est dérivé de `p1`/`p3`, non codé en dur.
 
 ### 3.2 Matrice rôles → accès
 
 54 permissions / 17 groupes sont définies de façon identique dans
-`frontend/src/constants/permissions.ts` et `backend/src/common/constants/permissions.ts`.
-Les permissions effectives = matrice du rôle + overrides par utilisateur (`granted` / `revoked`).
+`frontend/src/constants/permissions.ts`, `frontend/src/constants/permission-catalog.ts` et
+`backend/src/common/constants/permissions.ts`. Permissions effectives = matrice du rôle +
+overrides utilisateur (`granted` / `revoked`) calculés par `effectivePermissions()`.
 
 | Rôle | Libellé | Droits clés | Interdits notables |
 | --- | --- | --- | --- |
@@ -78,24 +182,27 @@ Les permissions effectives = matrice du rôle + overrides par utilisateur (`gran
 | QHSE_MANAGER | Responsable QHSE | Incidents CRUD complet, reports/export, ai.read, settings.read | tasks, materials, orders, deliveries, suppliers, clients, users, audit. |
 | CLIENT | Client | `projects.read`, `reports.read`, `notifications.read` | Tout le reste ; espace scellé `/client/*`. |
 
-Important : `Team.leadId` et `Warehouse.managerId` référencent un **Employee**, pas un User ;
-`Task.assigneeIds` référence aussi des Employees. Ne pas confondre `User.id` (`u*`) et
-`Employee.id` (`e*`).
+Attention : `Team.leadId`, `Warehouse.managerId` et `Task.assigneeIds` référencent des **Employee**
+(`e*`), pas des User (`u*`).
+
+---
 
 ## 4. Dashboards et écrans
 
 | Espace | Route | Contenu | Garde |
 | --- | --- | --- | --- |
-| Dashboard interne | `/dashboard` | KPI projets, employés, incidents, stock, commandes ; KPI « selon vos accès » : tâches, audit 7 j, alertes non lues ; graphiques avancement 6 mois, statuts, carte projets, prédictions IA | Rôles internes ; chaque KPI est conditionné par `usePermission()`. |
-| Accueil achats | `/procurement` | commandes, livraisons, fournisseurs | Redirection par rôle + `orders.read`/`deliveries.read`. |
-| Accueil QHSE | `/incidents` | incidents, actions correctives | Redirection par rôle + `incidents.read`. |
-| Portail client | `/client/*` | overview, progress, milestones, reports, documents, messages, profile | `allowedRoles: ['CLIENT']` ; zones autorisées `/client`, `/notifications`, `/settings`. |
-| IA | `/ai-copilot`, `/ai-predictions`, `/rag`, `/computer-vision`, `/tool-calling` | Copilot, prédictions, RAG lexical, vision simulée, tool calling | `ai.read` ou `ai.use` ; mentions simulation obligatoires. |
-| Administration | `/users`, `/permissions`, `/audit`, `/settings`, `/notifications` | Utilisateurs, matrice de droits, journal, préférences, alertes | Permissions dédiées. |
+| Dashboard interne | `/dashboard` | KPI projets (actifs, budget, terminés, retardés), employés, incidents, stock, commandes ; KPI « selon vos accès » : tâches en retard/terminées, événements audit 7 j, alertes non lues ; graphiques avancement 6 mois, statuts, carte, prédictions IA | Rôles internes ; chaque carte conditionnée par `usePermission()`. |
+| Accueil achats | `/procurement` | commandes, livraisons, fournisseurs | `orders.read` ou `deliveries.read`. |
+| Accueil QHSE | `/incidents` | incidents et actions correctives | `incidents.read`. |
+| Portail client | `/client/*` | overview, progress, milestones, reports, documents, messages, profile | `allowedRoles: ['CLIENT']`, zones `/client`, `/notifications`, `/settings`. |
+| IA | `/ai-copilot`, `/ai-predictions`, `/rag`, `/computer-vision`, `/tool-calling` | Copilot, prédictions, RAG, vision simulée, tool calling | `ai.read` / `ai.use` ; étiquette simulation. |
+| Administration | `/users`, `/permissions`, `/audit`, `/settings`, `/notifications` | Utilisateurs, matrice, journal, préférences, alertes | Permissions dédiées. |
 
-Le garde `ProtectedRoute` lit la matrice **effective** (rôle + overrides) ; `CLIENT` est redirigé vers
-`/unauthorized` hors de ses zones. Les redirections de connexion sont définies dans `ROLE_DASHBOARD_REDIRECT`
-et `App.tsx` : `/dashboard`, `/procurement`, `/incidents` ou `/client/overview`.
+`ProtectedRoute` lit la matrice effective (rôle + overrides). CLIENT hors de ses zones →
+`/unauthorized`. Redirections de connexion : `/dashboard`, `/procurement`, `/incidents`,
+`/client/overview`.
+
+---
 
 ## 5. Modules techniques
 
@@ -106,7 +213,7 @@ et `App.tsx` : `/dashboard`, `/procurement`, `/incidents` ou `/client/overview`.
 | Management | projects, employees/teams, clients, suppliers + `*.mock-service.ts`. |
 | Opérations | materials (stock, ETA, réception), procurement (demandes → commandes → livraisons), planning, progress, incidents. |
 | Intelligence | Copilot, prédictions, RAG, Computer Vision, Tool Calling, reports + `ai.mock-service.ts`, `rag.mock.ts`. |
-| Administration | users, permissions, audit, notifications, settings + stores `auth`/`permissions`/`ui`. |
+| Administration | users, permissions, audit, notifications, settings + stores `auth`, `permissions`, `ui`. |
 | Client | `pages/portal/ClientPortal.tsx` + `client-scope.ts`. |
 
 ### Backend NestJS (`backend/src/app.module.ts`)
@@ -123,23 +230,25 @@ et `App.tsx` : `/dashboard`, `/procurement`, `/incidents` ou `/client/overview`.
 | Opérations | `TasksModule`, `ProgressModule`, `IncidentsModule`. |
 | Communication / analytics | `NotificationsModule`, `ReportsModule`, `FilesModule`. |
 
-Guards globaux dans l'ordre : `ThrottlerGuard` → `JwtAuthGuard` → `RolesGuard` → `PermissionsGuard`,
-avec `ResponseInterceptor` et `AllExceptionsFilter`.
+Guards globaux : `ThrottlerGuard` → `JwtAuthGuard` → `RolesGuard` → `PermissionsGuard`, avec
+`ResponseInterceptor` et `AllExceptionsFilter`.
 
-### FastAPI (`backend-fastapi/app`)
+### FastAPI
 
 | Endpoint | Rôle |
 | --- | --- |
 | `GET /api/v1/health` | État du service, mode `simulation-locale`. |
-| `POST /api/v1/predictions/recompute` | Prédictions déterministes à partir de snapshots projets/matériaux. |
-| `GET/POST/DELETE /api/v1/rag/documents[...]` | Corpus documentaire simulé, chunking lexical. |
-| `POST /api/v1/rag/search`, `GET /api/v1/rag/history`, `GET /api/v1/rag/stats` | Recherche et observabilité RAG. |
-| `POST /api/v1/vision/analyze`, `GET /api/v1/vision/analysis-types` | Détections simulées PPE/s-site/progression/défaut. |
+| `POST /api/v1/predictions/recompute` | Règles retard, budget, QHSE, rupture à partir de snapshots. |
+| `GET/POST/DELETE /api/v1/rag/documents[...]` | Corpus en mémoire, chunking + TF-IDF. |
+| `POST /api/v1/rag/search`, `GET /api/v1/rag/history`, `GET /api/v1/rag/stats` | Recherche, historique, statistiques. |
+| `POST /api/v1/vision/analyze`, `GET /api/v1/vision/analysis-types` | Détections simulées, validation MIME/taille. |
+
+---
 
 ## 6. Modèle de données et relations
 
-Convention : le frontend utilise des IDs lisibles (`u1`, `p1`, `cl1`, `e1`) ; le backend utilise des
-`ObjectId` MongoDB. Ne jamais mélanger les deux dans un test ou un futur mapping HTTP.
+Convention : frontend = IDs lisibles (`u1`, `p1`, `cl1`, `e1`) ; backend = `ObjectId` MongoDB.
+Ne jamais mélanger les deux dans un test ou un futur mapping HTTP.
 
 ```mermaid
 erDiagram
@@ -186,36 +295,44 @@ erDiagram
 
 Points d'attention :
 
-- Périmètre CLIENT : `clientId` direct, sinon dérivé des projets assignés ; si plusieurs clients
-  sont possibles, `resolveClientIdForUser()` renvoie `null` (refus de fuite). `teamIds` n'est **pas**
-  utilisé pour ce périmètre (correctif apporté).
+- Périmètre CLIENT : `clientId` direct, sinon dérivé des projets assignés ; plusieurs clients →
+  `null`. `teamIds` n'est **pas** utilisé pour ce périmètre.
 - Chaîne d'achat : `MaterialRequest` → `PurchaseOrder` → `Delivery` → quantité **acceptée** →
-  `StockMovement` / `Inventory`. Une réception partielle ne crédite que la quantité acceptée.
-- `Task.dependencies` est une relation many-to-many auto-référente, en plus de `parentTaskId`.
-- `AuditLog` et les événements métier utilisent l'acteur explicite quand il est fourni ; sinon
-  `currentUserId()` (utilisateur connecté, puis `'system'`).
-- collections d'authentification côté backend : `RefreshToken`, `OtpChallenge`, `PasswordResetTicket`,
-  `LoginAttempt`, `IpThrottle` → toutes liées à `User`.
-- `RolePermissionConfig` et `UserPermissionOverride` portent la matrice de droits persistée.
+  `StockMovement`/`Inventory`.
+- `Task.dependencies` est une relation many-to-many auto-référente en plus de `parentTaskId`.
+- Audit : acteur explicite prioritaire, sinon `currentUserId()` connecté, sinon `'system'`.
+- Auth backend : `RefreshToken`, `OtpChallenge`, `PasswordResetTicket`, `LoginAttempt`, `IpThrottle`
+  → tous liés à `User`.
+- Droits persistés : `RolePermissionConfig` (matrice par rôle) et `UserPermissionOverride` (par user).
 
-## 7. Corrections essentielles
+---
 
-- `client-scope.ts` : comparaison `teamIds` ↔ IDs utilisateur supprimée ; `current-user.ts` : acteur
-  explicite prioritaire.
-- `projects.mock-service.ts` : snapshot d'audit avant mutation ; `AuditLogs.tsx` : utilisateur réel,
-  IP fabriquée supprimée.
-- `procurement.mock-service.ts` : statut initial `DRAFT` accepté ; stock crédité sur quantité acceptée.
-- `employees.mock-service.ts` / `Employees.tsx` : CRUD équipes complet, doublons et responsable hors
-  membres rejetés.
-- `rag.mock.ts` : comparateur de tri parenthesé (score puis date) ; `reports.mock-service.ts` : KPI et
-  périmètre recalculés.
-- `ToolCalling.tsx` : `mountedRef` contre les mises à jour après démontage.
-- `IncidentDetail.tsx` : erreur affichée avant « introuvable » + retry ; `Progress.tsx` : tri ISO ;
-  `MaterialsEnhanced.tsx` : matériaux supprimés non réinjectés ; `ProjectForm.tsx` : coordonnée `0`
-  acceptée et code optionnel.
-- `.github/workflows/ci.yml` : `frontend/**` ajouté aux `paths`, 4 jobs frontend, 12 jobs au total.
+## 7. Corrections appliquées
 
-## 8. Validations réelles
+| Fichier | Cause | Correction | Preuve |
+| --- | --- | --- | --- |
+| `projects.mock-service.ts` | Snapshot audit pris après mutation de restauration. | Capture avant mutation. | Suite frontend. |
+| `ProjectForm.tsx` | `!lat`/`!lng` rejetaient `0` ; code requis à tort. | `Number.isFinite`, code optionnel. | `tsc` + lint + build. |
+| `client-scope.ts` | `teamIds` comparés à des IDs utilisateur. | Comparaison supprimée. | `mock-workflows.test.ts`. |
+| `rag.mock.ts` | Priorité `||` sur le ternaire de tri. | Comparateur parenthesé. | `ai-reports.test.ts`. |
+| `delivery-tracking.service.ts` | `delayed` toujours `0`. | ETA calculé. | Test réception partielle. |
+| `MaterialsEnhanced.tsx` | Matériaux supprimés réinjectés depuis `extras`. | Service source unique. | Suite frontend. |
+| `Progress.tsx` | Tri sur date formatée. | Tri ISO. | Test planning/avancement. |
+| `IncidentDetail.tsx` | « Introuvable » masquait l'erreur. | Erreur avant, retry. | Suite frontend. |
+| `AuditLogs.tsx` | `u1` et IP fixes inventés. | `currentUserId()`, IP supprimée. | `mock-workflows.test.ts`. |
+| `reports.mock-service.ts` | KPI statiques et périmètre faux. | Recalcul filtré. | `ai-reports.test.ts`. |
+| `Dashboard.tsx` | KPI exposés hors droits. | Filtrage permissions/client. | Suite frontend. |
+| Pages IA / Planning / Materials | Actions sensibles non gardées. | `Can`, confirmations, libellés simulation. | `ai-reports.test.ts`. |
+| `ToolCalling.tsx` | State update après démontage. | `mountedRef`. | 3 runs `npm test` propres. |
+| `current-user.ts` | Acteur explicite écrasé. | Priorité à l'acteur fourni. | Tests transitions `u2`/`u6`. |
+| `procurement.mock-service.ts` | `DRAFT` initial refusé. | `DRAFT` accepté. | Cycle PO testé. |
+| `employees.mock-service.ts` | Doublons/responsable externe acceptés. | Rejets explicites. | `mock-workflows.test.ts`. |
+| `Employees.tsx` | CRUD équipes incomplet. | CRUD complet dans l'onglet existant. | `mock-workflows.test.ts`. |
+| `.github/workflows/ci.yml` | Frontend absent de la CI. | 4 jobs frontend, 12 jobs. | Parsing YAML. |
+
+---
+
+## 8. Tests et validations
 
 | Commande exacte | Résultat |
 | --- | --- |
@@ -223,23 +340,31 @@ Points d'attention :
 | `cd backend && npm test && npm run test:cov && npm run lint && npm run build` | OK · 4 fichiers / 42 tests · 100 % statements / 94,93 % branches / 100 % functions / 100 % lines |
 | `cd backend-fastapi && python -m pytest -q` | 29 passed, 1 warning pytest-asyncio, 0,74 s |
 
-CI validée par parsing YAML : `frontend-typecheck`, `frontend-tests`, `frontend-lint`, `frontend-build`,
-`lint`, `build`, `unit-tests`, `e2e-tests`, `security`, `docker`, `fastapi-tests`, `deploy-gate`.
+Sous PowerShell : `cmd /c "cd <dossier> && <commandes>"`.
 
-## 9. Exclusions volontaires et restes
+CI validée par parsing YAML : `frontend-typecheck`, `frontend-tests`, `frontend-lint`,
+`frontend-build`, `lint`, `build`, `unit-tests`, `e2e-tests`, `security`, `docker`,
+`fastapi-tests`, `deploy-gate`. Résultat du runner distant non lu localement.
 
-Exclus des commits : `backend/src/common/utils/serialize.util.ts`, `backend/test/phase1-smoke.e2e-spec.ts`,
-`backend/vitest.config.e2e.ts`, `backend/.github/`, `backend/test/{auth,business,rbac}.e2e-spec.ts`,
-`backend/test/{global-setup,setup-env}.ts`, `backend/test/helpers/`, `backend/test/probe-mms.mjs`.
+---
+
+## 9. Exclusions et restes
+
+Exclus volontairement des commits : `backend/src/common/utils/serialize.util.ts`,
+`backend/test/phase1-smoke.e2e-spec.ts`, `backend/vitest.config.e2e.ts`, `backend/.github/`,
+`backend/test/{auth,business,rbac}.e2e-spec.ts`, `backend/test/{global-setup,setup-env}.ts`,
+`backend/test/helpers/`, `backend/test/probe-mms.mjs`.
 
 Restes : pas de HTTP branché, pas de vrai LLM/embedding/vision, pas d'export PDF ; backend à durcir
-(`@Roles()`, périmètre `CLIENT` serveur, upload multipart) ; FastAPI à sécuriser (JWT, RBAC, payloads
-bornés) ; i18n arabe/RTL et audit responsive/accessibilité partiels ; résultat CI distant non lu.
+(`@Roles()`, périmètre `CLIENT` serveur, upload multipart, permissions tâches/commandes) ; FastAPI
+à sécuriser (JWT, RBAC, payloads bornés) ; i18n arabe/RTL et accessibilité partiels.
+
+---
 
 ## 10. Liens
 
 - [`README.md`](../README.md) — documentation principale, Parties I–IX.
 - [`SMARTSITE-FINAL-AUDIT.md`](SMARTSITE-FINAL-AUDIT.md) — audit initial avant corrections.
-- [`SMARTSITE-IMPLEMENTATION-REPORT.md`](SMARTSITE-IMPLEMENTATION-REPORT.md) — détails complets.
+- [`SMARTSITE-IMPLEMENTATION-REPORT.md`](SMARTSITE-IMPLEMENTATION-REPORT.md) — bugs, fichiers, tests.
 - [`SMARTSITE-PHASE7-INTEGRATION.md`](SMARTSITE-PHASE7-INTEGRATION.md) — intégration HTTP future.
 - [`FRONTEND-REMAINING-WORK.md`](FRONTEND-REMAINING-WORK.md) — rapport frontend 16 points.
