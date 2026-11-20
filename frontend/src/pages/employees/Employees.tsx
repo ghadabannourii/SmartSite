@@ -14,8 +14,8 @@ import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { EmptyState } from '@/components/common/EmptyState';
 import { Can } from '@/components/common/PermissionGate';
 import { useModulePermissions } from '@/hooks/usePermission';
-import { employeesMockService, type EmployeeHistoryEntry } from '@/services/mock/employees.mock-service';
-import { projectsMockService } from '@/services/mock/projects.mock-service';
+import { employeesService, type EmployeeHistoryEntry } from '@/services/employees.service';
+import { projectsService } from '@/services/projects.service';
 import EmployeeForm from './EmployeeForm';
 import type { Employee, Team, Project } from '@/types';
 import { toast } from 'sonner';
@@ -133,9 +133,9 @@ export default function Employees() {
     setLoadError(null);
     try {
       const [emps, teamsData, projs] = await Promise.all([
-        employeesMockService.getAll(),
-        employeesMockService.listTeams(),
-        projectsMockService.getAll(),
+        employeesService.getAll(),
+        employeesService.listTeams(),
+        projectsService.getAll(),
       ]);
       setAllEmployees(emps);
       setTeams(teamsData);
@@ -212,7 +212,7 @@ export default function Employees() {
   const handleDelete = async () => {
     if (!deleteTarget) return;
     try {
-      await employeesMockService.delete(deleteTarget.id);
+      await employeesService.delete(deleteTarget.id);
       toast.success('Employé supprimé');
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Suppression impossible');
@@ -223,7 +223,7 @@ export default function Employees() {
 
   const handleToggle = async (emp: Employee) => {
     try {
-      const updated = await employeesMockService.toggleStatus(emp.id);
+      const updated = await employeesService.toggleStatus(emp.id);
       toast.success(updated.status === 'inactive' ? 'Employé désactivé' : 'Employé réactivé');
       load();
     } catch (error) {
@@ -265,8 +265,8 @@ export default function Employees() {
         memberIds: parsed.data.memberIds ?? [],
         status: parsed.data.status ?? 'active',
       };
-      if (editTeam) await employeesMockService.updateTeam(editTeam.id, payload);
-      else await employeesMockService.createTeam(payload);
+      if (editTeam) await employeesService.updateTeam(editTeam.id, payload);
+      else await employeesService.createTeam(payload);
       toast.success(editTeam ? 'Équipe mise à jour' : 'Équipe créée');
       setTeamFormOpen(false);
       setSelectedTeam(null);
@@ -280,14 +280,14 @@ export default function Employees() {
 
   const viewTeam = (team: Team) => {
     setSelectedTeam(team);
-    setTeamConflicts(employeesMockService.getTeamConflicts(team.id));
+    setTeamConflicts(employeesService.getTeamConflicts(team, allEmployees, projects));
   };
 
   const confirmToggleTeam = async () => {
     if (!toggleTeamTarget) return;
     const target = toggleTeamTarget;
     try {
-      const updated = await employeesMockService.toggleTeamStatus(target.id);
+      const updated = await employeesService.toggleTeamStatus(target.id);
       toast.success(updated.status === 'active' ? 'Équipe activée' : 'Équipe désactivée');
       setSelectedTeam(previous => previous?.id === updated.id ? updated : previous);
       setToggleTeamTarget(null);
@@ -301,7 +301,7 @@ export default function Employees() {
   const deleteTeam = async () => {
     if (!deleteTeamTarget) return;
     try {
-      await employeesMockService.deleteTeam(deleteTeamTarget.id);
+      await employeesService.deleteTeam(deleteTeamTarget.id);
       toast.success('Équipe supprimée');
       setDeleteTeamTarget(null);
       setSelectedTeam(null);
@@ -314,7 +314,7 @@ export default function Employees() {
   const viewEmployee = async (emp: Employee) => {
     setSelectedEmployee(emp);
     try {
-      setEmployeeHistory(await employeesMockService.getHistory(emp.id));
+      setEmployeeHistory(await employeesService.getHistory(emp.id));
     } catch {
       setEmployeeHistory([]);
     }
@@ -443,7 +443,7 @@ export default function Employees() {
                 {visibleTeams.map(team => {
                   const lead = allEmployees.find(e => e.id === team.leadId);
                   const memberCount = team.memberIds.length;
-                  const conflictCount = employeesMockService.getTeamConflicts(team.id).length;
+                  const conflictCount = employeesService.getTeamConflicts(team, allEmployees, projects).length;
                   return (
                     <div key={team.id} className="glass-card p-5">
                       <div className="flex items-start justify-between gap-2 mb-3">

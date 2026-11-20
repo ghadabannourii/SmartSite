@@ -1,22 +1,24 @@
 // ============================================================
 // SmartSite AI – Employees / teams service facade
 // ============================================================
-// Read paths are wired to the real NestJS endpoints so project forms only
-// offer ids from the same Mongo namespace as the project they edit. Demo-only
-// write/history helpers remain available in demo mode and fail explicitly in
-// API mode until their own adapter lot is implemented.
+// Demo mode keeps every localStorage workflow unchanged. API mode delegates
+// to the real NestJS employees/teams endpoints; the two features with no
+// backend route (team conflicts and status toggles) are derived explicitly
+// from API-loaded rows or expressed as a PATCH, never faked locally.
 // ============================================================
 import { isApiMode } from '@/lib/auth-config';
 import { employeesApiService } from './api/employees.api-service';
+import { deriveTeamConflicts } from './api/team-conflicts';
 import { employeesMockService } from './mock/employees.mock-service';
+import type { Employee, Project, Team } from '@/types';
 
 export type { EmployeeHistoryEntry } from './mock/employees.mock-service';
 
 type ListParams = Parameters<typeof employeesMockService.list>[0];
-
-function apiUnsupported<T>(operation: string): Promise<T> {
-  return Promise.reject(new Error(`${operation} n'est pas encore disponible via l'API (étape 3).`));
-}
+type EmployeeCreatePayload = Parameters<typeof employeesMockService.create>[0];
+type EmployeeUpdatePayload = Parameters<typeof employeesMockService.update>[1];
+type TeamCreatePayload = Parameters<typeof employeesMockService.createTeam>[0];
+type TeamUpdatePayload = Parameters<typeof employeesMockService.updateTeam>[1];
 
 export const employeesService = {
   getAll: () =>
@@ -26,14 +28,30 @@ export const employeesService = {
   listTeams: (projectId?: string) =>
     isApiMode() ? employeesApiService.listTeams(projectId) : employeesMockService.listTeams(),
   getById: (id: string) =>
-    isApiMode() ? apiUnsupported('La fiche employé') : employeesMockService.getById(id),
-  create: (payload: Parameters<typeof employeesMockService.create>[0]) =>
-    isApiMode() ? apiUnsupported('La création d\'employé') : employeesMockService.create(payload),
-  update: (id: string, updates: Parameters<typeof employeesMockService.update>[1]) =>
-    isApiMode() ? apiUnsupported('La modification d\'employé') : employeesMockService.update(id, updates),
+    isApiMode() ? employeesApiService.getById(id) : employeesMockService.getById(id),
+  create: (payload: EmployeeCreatePayload) =>
+    isApiMode() ? employeesApiService.create(payload) : employeesMockService.create(payload),
+  update: (id: string, updates: EmployeeUpdatePayload) =>
+    isApiMode() ? employeesApiService.update(id, updates) : employeesMockService.update(id, updates),
   delete: (id: string) =>
-    isApiMode() ? apiUnsupported('La suppression d\'employé') : employeesMockService.delete(id),
+    isApiMode() ? employeesApiService.delete(id) : employeesMockService.delete(id),
+  toggleStatus: (id: string) =>
+    isApiMode() ? employeesApiService.toggleStatus(id) : employeesMockService.toggleStatus(id),
   getHistory: (id: string) =>
-    isApiMode() ? apiUnsupported('L\'historique employé') : employeesMockService.getHistory(id),
+    isApiMode() ? employeesApiService.getHistory(id) : employeesMockService.getHistory(id),
+  getTeamById: (id: string) =>
+    isApiMode() ? employeesApiService.getTeamById(id) : employeesMockService.getTeamById(id),
+  getTeamConflicts: (team: Team, employees: Employee[], projects: Project[]) =>
+    isApiMode()
+      ? deriveTeamConflicts(team, employees, projects)
+      : employeesMockService.getTeamConflicts(team.id),
+  createTeam: (payload: TeamCreatePayload) =>
+    isApiMode() ? employeesApiService.createTeam(payload) : employeesMockService.createTeam(payload),
+  updateTeam: (id: string, updates: TeamUpdatePayload) =>
+    isApiMode() ? employeesApiService.updateTeam(id, updates) : employeesMockService.updateTeam(id, updates),
+  deleteTeam: (id: string) =>
+    isApiMode() ? employeesApiService.deleteTeam(id) : employeesMockService.deleteTeam(id),
+  toggleTeamStatus: (id: string) =>
+    isApiMode() ? employeesApiService.toggleTeamStatus(id) : employeesMockService.toggleTeamStatus(id),
   resetToDefaults: () => employeesMockService.resetToDefaults(),
 };

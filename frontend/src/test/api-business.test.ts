@@ -6,8 +6,21 @@
 // DTO whitelist / pagination meta are honoured.
 // ============================================================
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Employee, Project, Team } from '@/types';
 
 const http = vi.hoisted(() => ({ request: vi.fn() }));
+const employeeMock = vi.hoisted(() => ({
+  create: vi.fn(),
+  update: vi.fn(),
+  delete: vi.fn(),
+  toggleStatus: vi.fn(),
+  getHistory: vi.fn(),
+  createTeam: vi.fn(),
+  updateTeam: vi.fn(),
+  deleteTeam: vi.fn(),
+  toggleTeamStatus: vi.fn(),
+  getTeamConflicts: vi.fn(),
+}));
 
 vi.mock('@/lib/auth-config', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/auth-config')>();
@@ -24,6 +37,10 @@ vi.mock('@/lib/api', () => ({
     }
   },
 }));
+vi.mock('@/services/mock/employees.mock-service', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/services/mock/employees.mock-service')>();
+  return { ...actual, ...employeeMock };
+});
 
 import { projectsService, type ProjectCreatePayload } from '@/services/projects.service';
 import { clientsService } from '@/services/clients.service';
@@ -33,6 +50,8 @@ import { usersMockService } from '@/services/mock/users.mock-service';
 
 const PROJECT_ID = '65f0c3a2b9d4e8f1a2b3c4d5';
 const CLIENT_ID = '65f0c3a2b9d4e8f1a2b3c4d6';
+const EMPLOYEE_ID = '65f0c3a2b9d4e8f1a2b3c4dd';
+const TEAM_ID = '65f0c3a2b9d4e8f1a2b3c4de';
 
 const apiProject = {
   id: PROJECT_ID,
@@ -60,8 +79,41 @@ const apiProject = {
   updatedAt: '2026-01-02T00:00:00.000Z',
 };
 
+const apiEmployee = {
+  id: EMPLOYEE_ID,
+  firstName: 'Sara',
+  lastName: 'Benali',
+  email: 'sara@smartsite.tn',
+  phone: '+216 95 123 456',
+  position: 'Chef de chantier',
+  department: 'Génie Civil',
+  skills: ['Béton armé'],
+  certifications: [],
+  status: 'available',
+  availability: true,
+  projectIds: [] as string[],
+  hireDate: '2026-01-01',
+  salary: 2500,
+  avatar: 'SB',
+  address: 'Tunis',
+  emergencyContact: '+216 22 000 000',
+  createdAt: '2026-01-01T00:00:00.000Z',
+};
+
+const apiTeam = {
+  id: TEAM_ID,
+  name: 'Gros œuvre',
+  leadId: EMPLOYEE_ID,
+  projectId: PROJECT_ID,
+  memberIds: [EMPLOYEE_ID],
+  specialty: 'Structure',
+  status: 'active',
+  createdAt: '2026-01-01T00:00:00.000Z',
+};
+
 beforeEach(() => {
   http.request.mockReset();
+  Object.values(employeeMock).forEach(mock => mock.mockReset());
 });
 
 describe('projects — API mode', () => {
@@ -163,22 +215,189 @@ describe('referential lookups — API mode', () => {
   });
 
   it('maps teams returned by /teams/all to the frontend type', async () => {
-    http.request.mockResolvedValueOnce([{
-      id: '65f0c3a2b9d4e8f1a2b3c4da', name: 'Gros œuvre', leadId: '65f0c3a2b9d4e8f1a2b3c4db',
-      projectId: PROJECT_ID, memberIds: ['65f0c3a2b9d4e8f1a2b3c4dc'],
-      specialty: 'Structure', status: 'active', createdAt: '2026-01-01T00:00:00.000Z',
-    }]);
+    http.request.mockResolvedValueOnce([apiTeam]);
 
     const teams = await employeesService.listTeams(PROJECT_ID);
 
     expect(http.request).toHaveBeenCalledWith(`/teams/all?projectId=${PROJECT_ID}`);
-    expect(teams[0]).toMatchObject({ id: '65f0c3a2b9d4e8f1a2b3c4da', projectId: PROJECT_ID });
+    expect(teams[0]).toMatchObject({ id: TEAM_ID, projectId: PROJECT_ID });
   });
 
-  it('refuses unsupported demo writes in API mode instead of writing localStorage', async () => {
-    await expect(
-      employeesService.create({} as Parameters<typeof employeesService.create>[0]),
-    ).rejects.toThrow(/étape 3/);
+  it('filters list query ids that are not Mongo ObjectIds', async () => {
+    http.request.mockResolvedValueOnce({ data: [], meta: { total: 0, pageSize: 10 } });
+
+    await employeesService.list({ page: 1, pageSize: 10, projectId: 'p1', department: 'QHSE' });
+
+    expect(http.request).toHaveBeenCalledWith('/employees?page=1&pageSize=10&department=QHSE');
+  });
+});
+
+describe('employees — API writes', () => {
+  it('posts only employee DTO fields and drops demo ids', async () => {
+    http.request.mockResolvedValueOnce(apiEmployee);
+    const payload = {
+      ...apiEmployee,
+      id: 'e1',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      priority: 'high',
+      projectIds: ['p1', PROJECT_ID],
+      teamId: 't1',
+    } as unknown as Parameters<typeof employeesService.create>[0];
+
+    await employeesService.create(payload);
+
+    const [path, options] = http.request.mock.calls[0] ?? [];
+    expect(path).toBe('/employees');
+    expect(options?.method).toBe('POST');
+    expect(options?.body).not.toHaveProperty('id');
+    expect(options?.body).not.toHaveProperty('createdAt');
+    expect(options?.body).not.toHaveProperty('priority');
+    expect(options?.body).toMatchObject({ email: apiEmployee.email, projectIds: [PROJECT_ID] });
+    expect(options?.body).not.toHaveProperty('teamId');
+    expect(options?.body.hireDate).toBe('2026-01-01T00:00:00.000Z');
+    expect(employeeMock.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects demo ids without calling the backend or the mock', async () => {
+    expect(await employeesService.getById('e1')).toBeNull();
+    await expect(employeesService.update('e1', { firstName: 'X' })).rejects.toThrow(/invalide/);
+    await expect(employeesService.delete('e1')).rejects.toThrow(/invalide/);
+    expect(http.request).not.toHaveBeenCalled();
+    expect(employeeMock.update).not.toHaveBeenCalled();
+  });
+
+  it('toggles employee status via PATCH and keeps the demo deactivation guard', async () => {
+    http.request.mockResolvedValueOnce(apiEmployee);
+    http.request.mockResolvedValueOnce({ ...apiEmployee, status: 'inactive', availability: false });
+
+    const updated = await employeesService.toggleStatus(EMPLOYEE_ID);
+
+    expect(http.request.mock.calls[0]?.[0]).toBe(`/employees/${EMPLOYEE_ID}`);
+    const [path, options] = http.request.mock.calls[1] ?? [];
+    expect(path).toBe(`/employees/${EMPLOYEE_ID}`);
+    expect(options?.method).toBe('PATCH');
+    expect(options?.body).toMatchObject({ status: 'inactive', availability: false });
+    expect(updated.status).toBe('inactive');
+    expect(employeeMock.toggleStatus).not.toHaveBeenCalled();
+
+    http.request.mockReset();
+    http.request.mockResolvedValueOnce({ ...apiEmployee, projectIds: [PROJECT_ID] });
+    await expect(employeesService.toggleStatus(EMPLOYEE_ID)).rejects.toThrow(/Retirez l/);
+    expect(http.request).toHaveBeenCalledTimes(1);
+  });
+
+  it('maps employee history from real audit logs instead of localStorage', async () => {
+    http.request.mockResolvedValueOnce({ data: [
+      {
+        id: 'log1', resourceId: EMPLOYEE_ID, action: 'CREATE',
+        description: 'Création de l’employé Sara Benali',
+        createdAt: '2026-01-01T00:00:00.000Z', userId: '65f0c3a2b9d4e8f1a2b3c4d7',
+      },
+      {
+        id: 'log2', resourceId: '65f0c3a2b9d4e8f1a2b3c4ff', action: 'UPDATE',
+        description: 'Autre employé', createdAt: '2026-01-02T00:00:00.000Z',
+      },
+    ] });
+
+    const history = await employeesService.getHistory(EMPLOYEE_ID);
+
+    expect(http.request).toHaveBeenCalledWith(
+      `/audit-logs?module=Employees&search=${EMPLOYEE_ID}&pageSize=100`,
+    );
+    expect(history).toHaveLength(1);
+    expect(history[0]).toMatchObject({ action: 'created', employeeId: EMPLOYEE_ID });
+    expect(employeeMock.getHistory).not.toHaveBeenCalled();
+  });
+});
+
+describe('teams — API writes', () => {
+  it('creates a team with whitelisted MongoId fields only', async () => {
+    http.request.mockResolvedValueOnce(apiTeam);
+    const payload = {
+      ...apiTeam,
+      id: 't1',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      unknown: true,
+      memberIds: ['e1', EMPLOYEE_ID],
+    } as unknown as Parameters<typeof employeesService.createTeam>[0];
+
+    await employeesService.createTeam(payload);
+
+    const [path, options] = http.request.mock.calls[0] ?? [];
+    expect(path).toBe('/teams');
+    expect(options?.method).toBe('POST');
+    expect(options?.body).toMatchObject({
+      name: apiTeam.name, leadId: EMPLOYEE_ID, projectId: PROJECT_ID, memberIds: [EMPLOYEE_ID],
+    });
+    expect(options?.body).not.toHaveProperty('id');
+    expect(options?.body).not.toHaveProperty('createdAt');
+    expect(options?.body).not.toHaveProperty('unknown');
+    expect(employeeMock.createTeam).not.toHaveBeenCalled();
+  });
+
+  it('refuses an empty team lead before sending an invalid DTO', async () => {
+    await expect(employeesService.createTeam({
+      ...apiTeam, leadId: '',
+    } as unknown as Parameters<typeof employeesService.createTeam>[0])).rejects.toThrow(/responsable/);
+    expect(http.request).not.toHaveBeenCalled();
+  });
+
+  it('toggles team status via PATCH without an invented endpoint', async () => {
+    http.request.mockResolvedValueOnce(apiTeam);
+    http.request.mockResolvedValueOnce({ ...apiTeam, status: 'inactive' });
+
+    const updated = await employeesService.toggleTeamStatus(TEAM_ID);
+
+    expect(http.request.mock.calls[0]?.[0]).toBe(`/teams/${TEAM_ID}`);
+    const [path, options] = http.request.mock.calls[1] ?? [];
+    expect(path).toBe(`/teams/${TEAM_ID}`);
+    expect(options?.method).toBe('PATCH');
+    expect(options?.body).toMatchObject({ status: 'inactive' });
+    expect(updated.status).toBe('inactive');
+    expect(employeeMock.toggleTeamStatus).not.toHaveBeenCalled();
+  });
+
+  it('deletes a team through DELETE /teams/:id', async () => {
+    http.request.mockResolvedValueOnce({ id: TEAM_ID, deleted: true });
+
+    await employeesService.deleteTeam(TEAM_ID);
+
+    expect(http.request).toHaveBeenCalledWith(`/teams/${TEAM_ID}`, { method: 'DELETE' });
+    expect(employeeMock.deleteTeam).not.toHaveBeenCalled();
+  });
+});
+
+describe('team conflicts — derived from API rows', () => {
+  it('reports an unavailable member without calling localStorage or an endpoint', () => {
+    const conflicts = employeesService.getTeamConflicts(
+      apiTeam as unknown as Team,
+      [{ ...apiEmployee, status: 'on-leave' }] as unknown as Employee[],
+      [apiProject] as unknown as Project[],
+    );
+
+    expect(conflicts).toEqual([`Sara Benali n'est pas disponible pour une nouvelle affectation.`]);
+    expect(http.request).not.toHaveBeenCalled();
+    expect(employeeMock.getTeamConflicts).not.toHaveBeenCalled();
+  });
+
+  it('reports a distant overlapping assignment using loaded projects', () => {
+    const distantProject = {
+      ...apiProject,
+      id: '65f0c3a2b9d4e8f1a2b3c4e0',
+      name: 'Chantier Sfax',
+      latitude: 34.74,
+      longitude: 10.76,
+      startDate: '2026-02-01T00:00:00.000Z',
+      expectedEndDate: '2026-11-30T00:00:00.000Z',
+    };
+    const conflicts = employeesService.getTeamConflicts(
+      { ...apiTeam, projectId: distantProject.id } as unknown as Team,
+      [{ ...apiEmployee, projectIds: [PROJECT_ID] }] as unknown as Employee[],
+      [apiProject, distantProject] as unknown as Project[],
+    );
+
+    expect(conflicts[0]).toContain('chantier éloigné');
+    expect(conflicts[0]).toContain('Résidence Les Pins');
     expect(http.request).not.toHaveBeenCalled();
   });
 });

@@ -1,14 +1,14 @@
 // ============================================================
 // SmartSite AI – Employee form (dialog, no dedicated route)
-// Create / edit / deactivate an employee. Wired to
-// employeesMockService. Fields follow the Employee type.
+// Create / edit / deactivate an employee. Wired to the demo/API facade
+// so assignments always use ids from the active data source.
 // ============================================================
 import { useEffect, useState } from 'react';
 import { z } from 'zod';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Field, FieldGrid, FormActions, SelectInput, TextArea, TextInput } from '@/components/common/FormFields';
-import { employeesMockService } from '@/services/mock/employees.mock-service';
-import { projectsMockService } from '@/services/mock/projects.mock-service';
+import { employeesService } from '@/services/employees.service';
+import { projectsService } from '@/services/projects.service';
 import type { Employee, EmployeeStatus, Project } from '@/types';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
@@ -75,7 +75,7 @@ export default function EmployeeForm({ open, onOpenChange, employee, onSaved }: 
 
   useEffect(() => {
     if (!open) return;
-    projectsMockService.getAll().then(setProjects);
+    projectsService.getAll().then(setProjects).catch(() => setProjects([]));
     setErrors({});
     if (employee) {
       setForm({
@@ -120,11 +120,11 @@ export default function EmployeeForm({ open, onOpenChange, employee, onSaved }: 
         avatar: `${form.firstName[0] ?? ''}${form.lastName[0] ?? ''}`.toUpperCase(),
       };
       if (isEdit && employee) {
-        const updated = await employeesMockService.update(employee.id, payload);
+        const updated = await employeesService.update(employee.id, payload);
         toast.success('Employé mis à jour');
         onSaved?.(updated);
       } else {
-        const created = await employeesMockService.create(payload);
+        const created = await employeesService.create(payload);
         toast.success('Employé créé');
         onSaved?.(created);
       }

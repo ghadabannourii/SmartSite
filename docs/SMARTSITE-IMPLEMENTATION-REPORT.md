@@ -728,3 +728,44 @@ Le backend expose réellement `GET /projects`, `/projects/all`, `/projects/:id`,
 ### Reste ouvert
 
 Les écritures employés/équipes, la création d'utilisateur (mot de passe manquant), puis planning, matériaux, achats, incidents, rapports, notifications et IA restent à brancher. #F7 et #F4 demeurent ouverts, FastAPI reste non authentifié (étape 4) et toute l'IA reste simulée et étiquetée (étape 5).
+
+---
+
+## 22. Étape 3, lot 2 — Écritures employés/équipes réelles
+
+### Périmètre et écarts relevés dans le code
+
+Les contrôleurs backend exposent bien `POST/PATCH/DELETE /employees` et `/teams`, mais **aucune route de bascule de statut** et **aucun endpoint de conflit d'équipe** n'existent. Le mode démo, lui, expose `toggleStatus()`, `toggleTeamStatus()` et `getTeamConflicts()` (calcul synchrone sur `localStorage`). Par ailleurs, `CreateTeamDto.leadId`/`projectId` exigent des ObjectId : un responsable vide produirait un 400 opaque. Ces différences sont documentées dans la matrice d'état avant action ; le backend n'a pas été modifié.
+
+### Modifications réelles
+
+| Fichier | Contenu |
+| --- | --- |
+| `frontend/src/services/api/employees.api-service.ts` | Écritures `POST/PATCH/DELETE /employees` et `/teams`, `GET/:id`, historique via `/audit-logs?module=Employees&search=<id>` ; whitelist stricte alignée sur les DTO, filtrage ObjectId de `projectIds`/`teamId`/`leadId`/`memberIds`, refus explicite d'un responsable vide. |
+| `frontend/src/services/api/team-conflicts.ts` | **Nouveau** — dérivation pure des conflits d'équipe à partir des employés/projets déjà chargés depuis l'API ; aucun `localStorage`, aucun endpoint inventé. |
+| `frontend/src/services/employees.service.ts` | Façade complétée : toutes les opérations démo/API délèguent au bon fournisseur ; `getTeamConflicts()` passe les lignes chargées en mode API. |
+| `frontend/src/pages/employees/{Employees,EmployeeForm}.tsx` | Passage aux façades `employeesService`/`projectsService` ; les identifiants d'affectation viennent de la source de données active. |
+| `frontend/src/test/api-business.test.ts` | Étendu de 9 à **19 tests** : écritures employés/équipes, whitelist, bascules par `PATCH`, conflits dérivés, historique d'audit. |
+
+### Décisions documentées
+
+1. **Aucun endpoint supposé** : les bascules utilisent le `PATCH /:id` existant avec le seul champ `status` ; les conflits sont calculés côté client sur les lignes chargées depuis l'API, jamais présentés comme une règle serveur.
+2. **Garde UI conservée** : « Retirez l'employé de ses projets avant de le désactiver » reste vérifié côté adaptateur, avec mention explicite que le backend ne l'impose pas.
+3. **Historique réel** : la fiche employé dérive des entrées d'audit `module=Employees` ; un 403/404 renvoie une liste vide pour ne pas casser l'écran, sans repli `localStorage`.
+4. **IDs opaques et DTO** : aucun `e1`/`t1`/`p1` n'est envoyé à un `@IsMongoId()` ; le backend ne permettant pas de vider `leadId`, l'adaptateur refuse l'opération au lieu de la simuler.
+5. **Aucune dégradation démo** : les 6 tests de cycle de vie équipe et les 44 tests initiaux restent inchangés ; 7 rôles / 54 permissions et simulations IA préservés.
+
+### Validation réelle
+
+| Commande | Résultat |
+| --- | --- |
+| `npx tsc --noEmit -p tsconfig.app.json` | OK, aucune erreur. |
+| `npx vitest run src/test/api-business.test.ts` | **19/19**. |
+| `npm test -- --run` | **14 fichiers / 108 tests passés** (98 avant le lot). |
+| `npm run lint` | **0 erreur / 35 warnings**, tous préexistants. |
+| `npm run build` | **OK** — 3673 modules, 13,66 s. |
+| `git diff --check` | Aucune erreur. |
+
+### Reste ouvert
+
+Planning, matériaux, achats, incidents, rapports, notifications et IA restent simulés en mode API ; la création d'utilisateur reste bloquée par le formulaire (mot de passe non collecté). #F7 et #F4 demeurent ouverts, FastAPI reste non authentifié (étape 4) et l'IA simulée (étape 5).

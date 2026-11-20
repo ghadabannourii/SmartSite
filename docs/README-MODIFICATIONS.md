@@ -160,6 +160,19 @@ aucun identifiant de permission modifié, IA toujours étiquetée « simulation 
 
 Pages et composants passés aux façades : `src/pages/projects/{Projects,ProjectForm,ProjectDetail}.tsx`, `src/pages/Dashboard.tsx`, `src/components/dashboard/CommandPalette.tsx`, `src/stores/auth-store.ts`. Aucun nouveau `VITE_*`, aucun secret, aucune simulation supprimée.
 
+### 2.10 Étape 3, lot 2 — écritures employés/équipes (1 fichier créé, 5 modifiés)
+
+| Fichier | Rôle réel |
+| --- | --- |
+| `frontend/src/services/api/team-conflicts.ts` | **Nouveau** : dérive pure des conflits d'équipe depuis les employés/projets chargés via l'API (aucun `localStorage`, aucun endpoint inventé). |
+| `frontend/src/services/api/employees.api-service.ts` | Complété : `POST/PATCH/DELETE /employees` et `/teams`, `GET/:id`, historique `/audit-logs?module=Employees&search=<id>` ; whitelist DTO et filtrage ObjectId. |
+| `frontend/src/services/employees.service.ts` | Façade complétée : écritures réelles en API, délégation des conflits au calcul API avec les lignes chargées. |
+| `frontend/src/pages/employees/Employees.tsx` | CRUD employés/équipes, bascules et historique via la façade. |
+| `frontend/src/pages/employees/EmployeeForm.tsx` | Création/édition via la façade ; affectations prises dans la source de données active. |
+| `frontend/src/test/api-business.test.ts` | Étendu de 9 à 19 tests : écritures, bascules `PATCH`, conflits dérivés, historique d'audit, refus des IDs démo. |
+
+Aucune route de bascule ni de conflit n'a été supposée : les statuts passent par `PATCH /:id` et les conflits sont calculés localement sur des données API. Aucune simulation démo supprimée, aucun secret ni nouveau `VITE_*`.
+
 ---
 
 ## 3. Utilisateurs, rôles et permissions
