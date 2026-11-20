@@ -914,8 +914,8 @@ de **20 Mo**, tandis que `FilesService` applique sa propre limite de **10 Mo** (
 Le MIME **et** l'extension doivent figurer dans les listes blanches, les doubles extensions sont
 rejetées, le nom est randomisé en UUID et un contrôle de path traversal est effectué avant
 téléchargement. `storagePath` est retiré des réponses. Peuvent lire un fichier : son auteur, tout
-rôle non-CLIENT, ou un CLIENT propriétaire du projet lié (les fichiers `isPublic` sont lisibles par
-tout utilisateur authentifié).
+rôle non-CLIENT, ou un CLIENT propriétaire du projet lié. Le drapeau `isPublic` autorise la lecture
+aux rôles internes ; il ne dispense jamais un CLIENT de la possession du projet (anti-IDOR).
 
 ---
 

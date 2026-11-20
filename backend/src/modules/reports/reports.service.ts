@@ -187,7 +187,9 @@ export class ReportsService {
 
     const [projectStats, taskStats] = await Promise.all([
       this.projectAggregation(clientFilter),
-      this.taskAggregation(projectIds.length > 0 ? projectIds : null),
+      // A CLIENT with no project must see zero tasks, never the global count:
+      // an empty array keeps `projectId: { $in: [] }` fail-closed.
+      this.taskAggregation(projectIds),
     ]);
     return { projects: projectStats, tasks: taskStats };
   }

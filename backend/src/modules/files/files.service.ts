@@ -215,15 +215,12 @@ export class FilesService {
     return absPath;
   }
 
-  /** Resource-level auth: uploader, project member, or admin can access. */
+  /** Resource-level auth: uploader, internal role, or owning client can access. */
   private async assertAccess(actor: AuthenticatedUser, doc: UploadedFile): Promise<void> {
-    // Public files are readable by anyone authenticated
-    if ((doc as unknown as Record<string, unknown>).isPublic) return;
-
-    // Owner can always access their own file
+    // Owner and internal roles can always read a file. For a CLIENT the
+    // project-ownership check below is mandatory: `isPublic` must never grant
+    // cross-client data access by direct ID (anti-IDOR).
     if (doc.uploadedById.toString() === actor.id) return;
-
-    // Admin / internal roles can access anything
     if (!['CLIENT'].includes(actor.role)) return;
 
     // Client: must own the project this file belongs to

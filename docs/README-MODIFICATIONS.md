@@ -431,3 +431,16 @@ Détails dans la section 14 du rapport d'implémentation et la section 9 de l'au
 
 Validation : **9 fichiers / 87 tests passés**, lint 0 erreur (warnings préexistants), build OK.
 Détails dans la section 15 du rapport d'implémentation et la section 9 de l'audit d'état courant.
+
+### Lot 6 — suite de l'isolation CLIENT (#B6)
+
+| Fichier | Nature | Contenu |
+| --- | --- | --- |
+| `backend/src/modules/reports/reports.service.ts` | Modifié | Dashboard CLIENT sans projet : `taskAggregation([])` au lieu de `null`, plus de compteurs globaux. |
+| `backend/src/modules/files/files.service.ts` | Modifié | `isPublic` ne contourne plus l'anti-IDOR pour un CLIENT ; rôles internes et auteur inchangés. |
+| `backend/src/modules/progress/progress.service.ts` | Modifié | `list()` et `stats()` intersectent le scope avec le projet demandé au lieu de l'écraser. |
+| `README.md` | Modifié | Documentation `isPublic` alignée sur le comportement sécurisé (décision utilisateur). |
+| `backend/src/modules/client-scope-regression.spec.ts` | Nouveau | 11 tests de non-régression des 3 correctifs. |
+
+Validation : **10 fichiers / 98 tests passés**, lint 0 erreur (warnings préexistants), build OK.
+Détails dans la section 16 du rapport d'implémentation et la section 9 de l'audit d'état courant.

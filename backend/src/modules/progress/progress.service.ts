@@ -27,9 +27,17 @@ export class ProgressService {
 
   async list(query: ListProgressQueryDto, user: AuthenticatedUser) {
     const filter: QueryFilter<ProgressUpdate> = {};
+    const requestedId = query.projectId ? new Types.ObjectId(query.projectId) : null;
     const accessible = await this.projects.accessibleProjectIds(user);
-    if (accessible) filter.projectId = { $in: accessible };
-    if (query.projectId) filter.projectId = new Types.ObjectId(query.projectId);
+    if (accessible) {
+      // Intersect the CLIENT scope with the requested project instead of
+      // overwriting it: an arbitrary projectId must never widen the filter.
+      filter.projectId = {
+        $in: requestedId ? accessible.filter((id) => id.equals(requestedId)) : accessible,
+      };
+    } else if (requestedId) {
+      filter.projectId = requestedId;
+    }
     if (query.taskId) filter.taskId = new Types.ObjectId(query.taskId);
     if (query.validated !== undefined) filter.validated = query.validated === 'true';
     if (query.search) {
@@ -52,9 +60,15 @@ export class ProgressService {
 
   async stats(user: AuthenticatedUser, projectId?: string) {
     const match: QueryFilter<ProgressUpdate> = {};
+    const requestedId = projectId ? new Types.ObjectId(projectId) : null;
     const accessible = await this.projects.accessibleProjectIds(user);
-    if (accessible) match.projectId = { $in: accessible };
-    if (projectId) match.projectId = new Types.ObjectId(projectId);
+    if (accessible) {
+      match.projectId = {
+        $in: requestedId ? accessible.filter((id) => id.equals(requestedId)) : accessible,
+      };
+    } else if (requestedId) {
+      match.projectId = requestedId;
+    }
     const [aggregates] = await this.progressModel.aggregate<{
       total: number;
       validated: number;

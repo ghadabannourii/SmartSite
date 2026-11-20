@@ -470,4 +470,49 @@ Comme pour les lots précédents, la variation de couverture agrégée est un ar
 
 ### Reste ouvert
 
-Revue #B6 sur les modules restants (projects, notifications, documents, progress, milestones), #B15 (limites fichiers 10/20 Mo et driver S3), E2E non commités/non exécutés. Le point d'attention de l'étape 2 reste le câblage des jetons reCAPTCHA v3 (`register`, `login`, `forgot_password`) côté frontend.
+Revue #B6 terminée au lot 6 ci-dessous (les modules `documents` et `milestones` n'existent pas dans le dépôt : 26 modules réels). Restent #B15 (limites fichiers 10/20 Mo et driver S3), E2E non commités/non exécutés. Le point d'attention de l'étape 2 reste le câblage des jetons reCAPTCHA v3 (`register`, `login`, `forgot_password`) côté frontend.
+
+---
+
+## 16. Étape 1, lot 6 — Suite de l'isolation CLIENT (#B6)
+
+### Périmètre de la revue
+
+Toutes les routes accessibles à `CLIENT` d'après la matrice réelle (`projects.read`, `reports.read`, `notifications.read`) ont été examinées dans le code : `projects`, `notifications`, `reports`, `files`, ainsi que `auth/me`, `auth/sessions` et `settings/preferences` (sans garde de permission mais scopés sur l'utilisateur courant). Le dépôt contient 26 modules : **aucun module `documents` ni `milestones` n'existe** ; la liste anticipée dans les lots précédents était erronée et est corrigée.
+
+### Modifications réelles
+
+| Fichier | Correctif |
+| --- | --- |
+| `reports.service.ts` | `clientDashboard()` transmet désormais toujours le tableau `projectIds` (éventuellement vide) à `taskAggregation()`, au lieu de `null` quand le CLIENT n'a aucun projet. Le filtre `projectId: { $in: [] }` renvoie des totaux nuls au lieu des totaux **de tous les clients**. |
+| `files.service.ts` | `assertAccess()` ne court-circuite plus sur `isPublic` pour un CLIENT. Auteur et rôles internes gardent l'accès ; un CLIENT doit posséder le projet lié. Fichier public sans projet → refus (fail closed). Décision utilisateur explicite. |
+| `progress.service.ts` | `list()` et `stats()` calculent l'intersection entre `accessibleProjectIds()` et le `projectId` demandé, au lieu d'écraser le scope. Un ID arbitraire produit `$in: []` ; le comportement des rôles internes reste inchangé. |
+| `README.md` | Documentation des fichiers mise à jour : `isPublic` autorise la lecture aux rôles internes mais ne dispense pas un CLIENT de la possession du projet. |
+| `client-scope-regression.spec.ts` | **Nouveau** — 11 tests : dashboard 0/1 projet et sans `clientId`, fichiers publics (projet étranger / propre / sans projet / rôle interne), progression (ID arbitraire / projet autorisé / rôle interne). |
+
+### Vérifiés sûrs, non modifiés
+
+`projects.list/findAll/stats` (filtre `clientId`, retour vide sans `clientId`), `projects.findOne` (`assertProjectAccess`), `notifications` (scope `recipientId` sur count/list/detail), `reports.projectProgressTimeSeries`, `incidentTrend`, `budgetConsumption`, `procurementByMonth`, `stockAlerts`, `projectStatusDistribution`, `files.list` (`accessibleProjectIds`).
+
+### Contraintes vérifiées
+
+- Aucune route, permission, rôle, simulation ni valeur du catalogue modifié : 189 endpoints, 7 rôles / 54 permissions conservés.
+- Le comportement des rôles internes est préservé : lecture des fichiers publics, progression filtrée par projet, agrégations non scopées.
+- L'invariant « un CLIENT ne lit jamais les données d'un autre client » est désormais respecté sur les trois chemins identifiés.
+
+### Validation réelle
+
+| Commande | Résultat |
+| --- | --- |
+| `npx vitest run src/modules/client-scope-regression.spec.ts` | **1 fichier / 11 tests passés**. |
+| `npm test` | **10 fichiers / 98 tests passés** (87 avant le lot). |
+| `npm run test:cov` | 10 fichiers / 98 tests passés ; couverture **32,45 % statements (578/1781)**, **22,20 % branches (284/1279)**, **25,93 % functions (90/347)**, **35,20 % lines (559/1588)**. |
+| `npm run lint` | **0 erreur** ; warnings préexistants uniquement. |
+| `npm run build` | **`nest build` OK**. |
+| `git diff --check` | **Aucune erreur**. |
+
+La variation de couverture agrégée (1710 → 1781 statements) est encore un artefact de dénominateur : le nouveau spec importe trois services et leurs dépendances. Aucun test existant n'a été supprimé ou affaibli.
+
+### Reste ouvert
+
+#B15 (limite Multer 20 Mo vs service 10 Mo, driver S3 non configuré) et intégration/exécution E2E. Les overrides de permissions stockés en MongoDB peuvent encore modifier les droits effectifs des rôles ; les tests unitaires prouvent le code, pas l'état d'une base de production.
