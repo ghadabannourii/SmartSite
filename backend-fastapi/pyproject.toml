@@ -1,0 +1,9 @@
+[project]
+name = "smartsite-ai-fastapi"
+version = "0.1.0"
+description = "Service FastAPI de démonstration pour les modules IA de SmartSite AI"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
