@@ -1415,4 +1415,43 @@ prévoir. L'enveloppe 429, les en-têtes `X-RateLimit-*` et l'exclusion de `/hea
 ### Reste ouvert
 
 Concurrence `RagEngine` (state partagé) reste à traiter. Un store Redis serait nécessaire pour
-un déploiement multi-hôtes. L'IA reste simulée et non branchée au frontend.")
+un déploiement multi-hôtes. L'IA reste simulée et non branchée au frontend.
+
+---
+
+## 39. Étape 4, lot H5 — concurrence du moteur RAG
+
+### Écart constaté
+
+Les routes FastAPI sont des handlers `def` (exécutés dans un pool de threads), mais `RagEngine`
+modifiait quatre structures partagées sans synchronisation : `documents`, `_chunks`, `history` et
+`_search_count`. Deux requêtes pouvaient donc : ajouter le même identifiant deux fois, dépasser la
+capacité maximale, ou provoquer une `KeyError` si un document était supprimé pendant une recherche.
+
+### Modifications réelles
+
+| Fichier | Contenu |
+| --- | --- |
+| `backend-fastapi/app/services/rag.py` | Verrou réentrant unique (`threading.RLock`) dans `RagEngine`. Les méthodes publiques `add`, `list_documents`, `delete`, `search` et `stats` délèguent à des variantes internes exécutées sous verrou ; la logique et les résultats sont inchangés. Les fonctions pures `tokenize`/`chunk_text` restent sans verrou. |
+| `backend-fastapi/tests/test_rag_concurrency.py` | **Nouveau** : 5 tests avec `ThreadPoolExecutor` (24 ajouts distincts, 16 ajouts du même identifiant → 1 seul retenu, 16 ajouts avec capacité 3 → 3 retenus, 24 recherches → 24 entrées d'historique, suppression concurrente de recherches → aucune erreur). |
+
+### Pourquoi un seul verrou
+
+Le moteur est un composant de démonstration en mémoire : la simplicité d'un verrou unique garantit
+que chaque opération publique est atomique sans risque d'interblocage. Le verrou est réentrant
+car `__init__` utilise `add()` pour charger les documents initiaux. La portée reste limitée au
+traitement d'une requête (aucune E/S réseau sous verrou).
+
+### Validation réelle
+
+| Commande | Résultat |
+| --- | --- |
+| `cd backend-fastapi && py -3.11 -m pytest -q tests/test_rag_concurrency.py` | **5 passed**. |
+| `cd backend-fastapi && py -3.11 -m pytest -q` | **206 passed** (201 avant le lot + 5), 1 warning `StarletteDeprecationWarning` non bloquant. |
+| `git diff --check` | Aucune erreur. |
+
+### Reste ouvert
+
+La production hardening FastAPI est désormais complète sur ces quatre points (H1–H5). Restent
+ouverts les adaptateurs métier de l'étape 3, l'IA réelle non prouvée, le déploiement/staging et le
+statut CI distant non lisible localement.")

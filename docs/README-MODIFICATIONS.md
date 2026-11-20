@@ -743,3 +743,12 @@ Validation FastAPI : **191 passed**. Les champs `permissions`/`isAdmin` forgés 
 | `backend-fastapi/tests/test_security.py` | Modifié | Test production mis à jour pour le prérequis SQLite. |
 
 Validation FastAPI : **201 passed** (dont avec la configuration CI). Couvre les workers sur un même hôte ; un store Redis resterait nécessaire pour du multi-hôtes. Détails dans la section 38 du rapport.
+
+### Étape 4, lot H5 — concurrence du moteur RAG
+
+| Fichier | Nature | Contenu |
+| --- | --- | --- |
+| `backend-fastapi/app/services/rag.py` | Modifié | `RLock` réentrant ; `add`/`list_documents`/`delete`/`search`/`stats` atomiques. |
+| `backend-fastapi/tests/test_rag_concurrency.py` | Nouveau | 5 tests `ThreadPoolExecutor` (ajouts, capacité, doublons, historique, suppression concurrente). |
+
+Validation FastAPI : **206 passed**. Détails dans la section 39 du rapport.

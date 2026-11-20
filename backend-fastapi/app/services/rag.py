@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import math
 import re
+import threading
 import unicodedata
 import uuid
 from collections import Counter
@@ -99,10 +100,16 @@ SEED_DOCUMENTS: tuple[RagDocumentIn, ...] = (
 
 
 class RagEngine:
-    """Moteur en mémoire, remplaçable par un service d'embedding plus tard."""
+    """Moteur en mémoire, remplaçable par un service d'embedding plus tard.
+
+    Les handlers FastAPI sont synchrones et exécutés dans un pool de threads :
+    `documents`, `_chunks`, `history` et `_search_count` sont donc protégés par
+    un verre réentrant unique. Chaque opération publique est atomique.
+    """
 
     def __init__(self, settings_override: Settings | None = None, *, seed: bool = True) -> None:
         self._settings = settings_override or settings
+        self._lock = threading.RLock()
         self.documents: dict[str, RagDocument] = {}
         self._chunks: list[dict[str, object]] = []
         self.history: list[RagHistoryEntry] = []
@@ -112,6 +119,10 @@ class RagEngine:
                 self.add(document)
 
     def add(self, payload: RagDocumentIn) -> RagDocument:
+        with self._lock:
+            return self._add_unlocked(payload)
+
+    def _add_unlocked(self, payload: RagDocumentIn) -> RagDocument:
         doc_id = payload.id or f"doc_{uuid.uuid4().hex[:10]}"
         if doc_id in self.documents:
             raise ValueError(f"Le document {doc_id} existe déjà.")
@@ -144,9 +155,14 @@ class RagEngine:
         return document
 
     def list_documents(self) -> list[RagDocument]:
-        return list(self.documents.values())
+        with self._lock:
+            return list(self.documents.values())
 
     def delete(self, doc_id: str) -> bool:
+        with self._lock:
+            return self._delete_unlocked(doc_id)
+
+    def _delete_unlocked(self, doc_id: str) -> bool:
         if doc_id not in self.documents:
             return False
         del self.documents[doc_id]
@@ -154,6 +170,10 @@ class RagEngine:
         return True
 
     def search(self, query: RagQuery) -> RagSearchResponse:
+        with self._lock:
+            return self._search_unlocked(query)
+
+    def _search_unlocked(self, query: RagQuery) -> RagSearchResponse:
         terms = tokenize(query.query)
         scored: list[RagResult] = []
         if terms:
@@ -221,11 +241,12 @@ class RagEngine:
         )
 
     def stats(self) -> RagStats:
-        return RagStats(
-            documents=len(self.documents),
-            chunks=len(self._chunks),
-            searches=self._search_count,
-        )
+        with self._lock:
+            return RagStats(
+                documents=len(self.documents),
+                chunks=len(self._chunks),
+                searches=self._search_count,
+            )
 
 
 engine = RagEngine()

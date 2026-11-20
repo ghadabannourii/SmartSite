@@ -15,8 +15,9 @@
 > section 33), **#F7 clos** (référence de reset transmise par email uniquement — rapport section 34),
 > **H1 clos** (limite brute du corps HTTP — section 35), **H2 clos** (introspection `sid` — section 36)
 > et **H3 clos** (RBAC serveur depuis les 7 rôles / 54 permissions — section 37) et
-> **H4 clos** (store de limitation partagé SQLite — section 38).
-> Le reste de la production hardening FastAPI (concurrence RAG) reste à traiter
+> **H4 clos** (store de limitation partagé SQLite — section 38) et
+> **H5 clos** (concurrence du moteur RAG — section 39). La production hardening
+> FastAPI (H1–H5) est donc complète. Les autres écarts listés plus bas restent ouverts
 > tant qu'un rapport postérieur ne dit pas le contraire.
 
 ## Légende des états
@@ -620,3 +621,13 @@ Règle de séquencement : une étape bloquante est documentée ; seuls les trava
 | Limite | Couvre les workers d'un **même hôte** ; Redis resterait nécessaire pour un déploiement multi-hôtes. |
 | Tests | FastAPI **201 passed** (dont 10 nouveaux, dont 16 accès concurrents → 3 autorisés), y compris avec la configuration CI. Détails dans le rapport d'implémentation section 38. |
 | Reste ouvert | Concurrence `RagEngine`, adaptateurs métier API, IA réelle non prouvée, déploiement/staging et statut CI distant non lisible localement. |
+
+### Addendum — concurrence du moteur RAG (lot H5)
+
+| Élément | Détail |
+| --- | --- |
+| Écart résolu | Les handlers FastAPI exécutés en threadpool modifiaient `documents`, `_chunks`, `history` et `_search_count` sans synchronisation (doublons, dépassement de capacité, `KeyError` possible pendant une suppression). |
+| Correctif | `RLock` réentrant unique dans `RagEngine` ; chaque méthode publique est atomique, la logique métier et les réponses sont inchangées. |
+| Non-régression | Les 4 documents initiaux et tous les tests RAG existants passent sans modification. |
+| Tests | FastAPI **206 passed** (dont 5 nouveaux tests concurrents). Détails dans le rapport d'implémentation section 39. |
+| Reste ouvert | Adaptateurs métier API, IA réelle non prouvée, déploiement/staging et statut CI distant non lisible localement. |
