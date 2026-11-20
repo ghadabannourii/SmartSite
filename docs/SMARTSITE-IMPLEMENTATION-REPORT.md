@@ -610,3 +610,38 @@ Le fichier est donc inclus dans le commit E2E avec cette justification.
 ### Reste ouvert
 
 Le client HTTP n'est pas encore utilisé par l'UI : le fournisseur `AuthProvider` d'API, l'état de challenge OTP dans le store et les écrans login/register/reset sont les lots 2 et 3. Aucune donnée métier n'est encore chargée depuis le backend (étape 3).
+
+---
+
+## 19. Étape 2, lot 2 — Fournisseur auth API et état OTP
+
+### Modifications réelles
+
+| Fichier | Contenu |
+| --- | --- |
+| `frontend/src/services/api/auth.api-service.ts` | **Nouveau** — implémente `AuthProvider` et ajoute verify/resend OTP, forgot/reset, `me()`, `logoutAsync()`. `mapPublicUser()` convertit `PublicUser` en `User` sans jamais résoudre l'ObjectId dans un mock. |
+| `frontend/src/services/api/auth.api-service.test.ts` | **Nouveau** — 11 tests : challenge de login, erreur 401 sans refresh, stockage du token, mapping du profil, actions CAPTCHA exactes, register sans session, reset, change-password, `me`, logout, membres demo inertes. |
+| `frontend/src/stores/auth-store.ts` | **Modifié** — `loginChallenge`, `resetChallenge`, `isRestoring`, `verifyLoginOtp`, `resendLoginOtp`, `cancelLoginOtp`, `restoreSession`, `requestPasswordReset`, `verifyResetOtp`, `resetPassword`, `cancelPasswordReset` ; branchements API pour `register`, `changePassword`, `loginAsRole`, `logout`, `updateUser` ; `permissionsFor()` remplace l'écrasement systématique des permissions serveur. |
+| `frontend/src/hooks/usePermission.ts` | **Modifié** — en mode API les hooks lisent `user.permissions` (serveur), en mode démo la matrice locale éditable reste utilisée. |
+| `frontend/src/stores/auth-store.api.test.ts` | **Nouveau** — 9 tests avec `isApiMode()` simulé : OTP, permissions serveur, absence d'écriture dans les mocks, restauration, logout, reset. |
+
+### Décisions documentées
+
+1. **Permissions** : le backend est la source de vérité en mode API. `hydrate()` n'écrase plus les permissions reçues ; `hasPermission()` et `usePermission()` les lisent directement. Le mode démo garde la matrice éditable locale et ses 54 permissions, sans changement de comportement.
+2. **Identifiants** : aucun `ObjectId` n'est converti en `u1`/`e1`/`p1` et inversement. `user.id` reste opaque, les raccourcis `loginAsRole` sont désactivés en API, et `updateUser()` refuse d'appeler le mock utilisateur avec un ObjectId.
+3. **Reset** : le backend ne renvoie ni `challengeId` ni référence équivalente (mail = code seul). Le store conserve ce fait au lieu d'inventer une valeur ; l'écran de reset ne sera activé qu'après arbitrage (#F7).
+4. **Persistance** : les challenges OTP/reset et `isRestoring` ne sont pas persistés. Le drapeau `isAuthenticated` persisté est explicitement ignoré en API tant que `restoreSession()` n'a pas validé le cookie de refresh.
+
+### Validation réelle
+
+| Commande | Résultat |
+| --- | --- |
+| `npx tsc --noEmit -p tsconfig.app.json` | OK, aucune erreur. |
+| `npm test` | **12 fichiers / 79 tests passés** (59 avant le lot). |
+| `npm run lint` | **0 erreur / 35 warnings**, tous préexistants. |
+| `npm run build` | **OK** — 3663 modules transformés, 13,43 s. |
+| `git diff --check` | Aucune erreur. |
+
+### Reste ouvert
+
+Les écrans ne consomment pas encore ce fournisseur (#F8) : `Login.tsx` traite `otpRequired` comme une réussite, `Register.tsx` attend un auto-login supprimé côté API, et `App.tsx` n'appelle pas `restoreSession()`. Le lot 3 corrige ces points et arbitre #F7. Aucune donnée métier n'est chargée depuis le backend (étape 3).

@@ -5,6 +5,7 @@
 import { useMemo } from 'react';
 import type { Permission, PermissionDefinition, PermissionGroupKey, UserRole } from '@/types';
 import { permissionGroup } from '@/constants/permission-catalog';
+import { isApiMode } from '@/lib/auth-config';
 import { useAuthStore } from '@/stores/auth-store';
 import { usePermissionsStore, effectivePermissions, rolesWithPermission } from '@/stores/permissions-store';
 
@@ -12,10 +13,17 @@ function useAccess() {
   const user = useAuthStore(s => s.user);
   const matrix = usePermissionsStore(s => s.matrix);
   const overrides = usePermissionsStore(s => s.overrides);
+  const apiMode = isApiMode();
   return useMemo(() => ({
     user,
-    list: user ? effectivePermissions({ matrix, overrides }, user.role, user.id) : [],
-  }), [user, matrix, overrides]);
+    // API mode: trust only the permissions delivered with the backend profile.
+    // Demo mode: keep the locally editable role matrix (unchanged behaviour).
+    list: user
+      ? apiMode
+        ? (user.permissions ?? [])
+        : effectivePermissions({ matrix, overrides }, user.role, user.id)
+      : [],
+  }), [user, matrix, overrides, apiMode]);
 }
 
 /** True when the signed-in user holds every listed permission. */

@@ -477,3 +477,16 @@ Détails dans la section 17 du rapport d'implémentation et la section 9 de l'au
 
 Validation : typecheck OK · **10 fichiers / 59 tests passés** · lint **0 erreur / 35 warnings préexistants** · build OK.
 Détails dans la section 18 du rapport d'implémentation et la section 9-bis de l'audit d'état courant.
+
+### Lot 2 — Fournisseur auth API et état OTP
+
+| Fichier | Nature | Contenu |
+| --- | --- | --- |
+| `frontend/src/services/api/auth.api-service.ts` | Nouveau | Login OTP, verify/resend, register sans auto-login, forgot/reset, `me`, change-password, logout HTTP ; mapping `PublicUser` → `User` sans conversion d'ObjectId. |
+| `frontend/src/stores/auth-store.ts` | Modifié | Challenges OTP/reset, `restoreSession()`, `isRestoring`, permissions serveur en mode API, raccourcis démo désactivés. |
+| `frontend/src/hooks/usePermission.ts` | Modifié | Source de vérité : permissions backend en API, matrice locale en démo. |
+| `frontend/src/services/api/auth.api-service.test.ts` | Nouveau | 11 tests du fournisseur API. |
+| `frontend/src/stores/auth-store.api.test.ts` | Nouveau | 9 tests du store en mode API simulé. |
+
+Validation : typecheck OK · **12 fichiers / 79 tests passés** · lint **0 erreur / 35 warnings préexistants** · build OK (3663 modules).
+Détails dans la section 19 du rapport d'implémentation et la section 9-bis de l'audit d'état courant. Écarts #F7 (référence de challenge reset absente côté backend) et #F8 (écrans non câblés) documentés avant le lot 3.

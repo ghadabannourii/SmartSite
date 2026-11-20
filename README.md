@@ -942,8 +942,7 @@ aux rôles internes ; il ne dispense jamais un CLIENT de la possession du projet
 
 ### 8. Intégration avec le frontend
 
-Le backend n'est pas encore consommé par les écrans : le client HTTP centralisé existe depuis l'étape 2 lot 1 (`src/lib/api.ts`, `VITE_AUTH_MODE=demo` par défaut) mais aucun composant ne l'utilise encore. Le branchement nécessite : sélection du fournisseur API, écran de vérification OTP,
-mapping `meta.limit`/`meta.pageSize` ↔ `pageSize`, et remplacement progressif des services mock. Voir les limites dans **Partie I — Vue d'ensemble**.
+Le backend n'est pas encore consommé par les écrans : le client HTTP (lot 1) et le fournisseur d'authentification API avec état OTP (lot 2, `src/services/api/auth.api-service.ts`) existent, mais `VITE_AUTH_MODE=demo` reste le défaut et aucun composant n'utilise encore ces services. Restent : écran de vérification OTP, appel de `restoreSession()` au montage, arbitrage de la référence de challenge reset (#F7), mapping `meta.limit`/`meta.pageSize` ↔ `pageSize`, puis remplacement progressif des services mock (étape 3). Voir les limites dans **Partie I — Vue d'ensemble**.
 
 ---
 
