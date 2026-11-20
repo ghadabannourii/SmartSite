@@ -3,7 +3,7 @@
 Ce service n'est PAS branché au frontend pour l'instant : il prépare le
 raccordement futur des modules IA (prédictions, RAG, vision) et coexiste avec
 le backend NestJS sans le modifier. Toutes les routes IA exigent désormais le
-JWT d'accès NestJS ; seul `/health` reste public pour les sondes.
+JWT d'accès NestJS et sont limitées par session ; seul `/health` reste public.
 """
 from __future__ import annotations
 
@@ -12,6 +12,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
 from app.config import Settings, settings as default_settings
+from app.errors import install_exception_handlers
+from app.rate_limit import RateLimiter, rate_limit_dependency
 from app.routers import health, predictions, rag, vision
 from app.security import require_access_token
 
@@ -28,6 +30,8 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         openapi_url="/openapi.json" if resolved.enable_docs else None,
     )
     application.state.settings = resolved
+    application.state.rate_limiter = RateLimiter()
+    install_exception_handlers(application)
     application.add_middleware(
         CORSMiddleware,
         allow_origins=list(resolved.cors_origins),
@@ -46,7 +50,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         application.include_router(
             module.router,
             prefix=resolved.api_prefix,
-            dependencies=[Depends(require_access_token)],
+            dependencies=[Depends(require_access_token), Depends(rate_limit_dependency)],
         )
     return application
 

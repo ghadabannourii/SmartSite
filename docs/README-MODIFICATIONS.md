@@ -280,6 +280,21 @@ Aucun champ JSON valide n'a changé, aucune règle de simulation n'a été modif
 
 Validation : `python -m pytest -q` **85 passed** (68 + 17), 1 warning `pytest-asyncio` non bloquant, 0,78 s · même résultat avec le secret CI · `git diff --check` propre.
 
+### 2.19 Étape 4, lot 4 — rate limiting et erreurs normalisées (6 fichiers créés/modifiés)
+
+| Fichier | Rôle réel |
+| --- | --- |
+| `backend-fastapi/app/rate_limit.py` | **Créé** : limiteur en mémoire à fenêtre fixe, clé `sub`+`sid`, en-têtes `X-RateLimit-*` et `Retry-After`, dépendance appliquée après le JWT. |
+| `backend-fastapi/app/errors.py` | **Créé** : enveloppe d'erreur unique, `X-Request-Id`, handlers HTTP/validation/exception sans fuite de `input`/`ctx`. |
+| `backend-fastapi/app/main.py`, `app/config.py`, `app/security.py` | Halte au montage du limiteur et des handlers ; 3 réglages de quota ; 401 avec codes `auth.required`/`auth.invalid_token`. |
+| `backend-fastapi/app/routers/rag.py`, `app/routers/vision.py` | Codes `rag.document_rejected`, `rag.document_not_found`, `vision.invalid_request` sur les erreurs métier existantes. |
+| `backend-fastapi/tests/test_rate_limit_errors.py` | **Créé** : 11 cas (fenêtre fixe, 429 et en-têtes, isolation par session, désactivation, health exempt, config, enveloppes 401/400/404/422/404). |
+| `backend-fastapi/.env.example`, `backend-fastapi/README.md` | Trois variables documentées, quotas/enveloppe expliqués, 96 tests annoncés et avertissement multi-workers. |
+
+Aucun endpoint, corps valide, règle de simulation ni marqueur `simulated` modifié ; `/health` reste public et illimité. Le quota est de 60 requêtes / 60 s par session et le limiteur reste par instance (store partagé à prévoir en multi-workers). Aucun secret ni `VITE_*` ajouté.
+
+Validation : `python -m pytest -q` **96 passed** (85 + 11), 1 warning `pytest-asyncio` non bloquant, 1,10 s · même résultat avec le secret CI · `git diff --check` propre.
+
 ---
 
 ## 3. Utilisateurs, rôles et permissions

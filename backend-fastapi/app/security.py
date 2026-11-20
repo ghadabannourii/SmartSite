@@ -26,10 +26,12 @@ bearer_scheme = HTTPBearer(auto_error=False)
 _INVALID_TOKEN = "Jeton d'accès invalide ou expiré."
 
 
-def _unauthorized(detail: str = _INVALID_TOKEN) -> HTTPException:
+def _unauthorized(
+    message: str = _INVALID_TOKEN, *, code: str = "auth.invalid_token"
+) -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
-        detail=detail,
+        detail={"code": code, "message": message, "errors": []},
         headers={"WWW-Authenticate": "Bearer"},
     )
 
@@ -110,5 +112,5 @@ def require_access_token(
     settings: Settings = Depends(get_service_settings),
 ) -> dict[str, Any]:
     if credentials is None or credentials.scheme.lower() != "bearer":
-        raise _unauthorized("Authentification requise.")
+        raise _unauthorized("Authentification requise.", code="auth.required")
     return verify_access_token(credentials.credentials, settings)

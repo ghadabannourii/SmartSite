@@ -25,13 +25,23 @@ def add_document(payload: RagDocumentIn) -> RagDocument:
     try:
         return engine.add(payload)
     except ValueError as error:
-        raise HTTPException(status_code=400, detail=str(error)) from error
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "rag.document_rejected", "message": str(error), "errors": []},
+        ) from error
 
 
 @router.delete("/documents/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_document(document_id: str) -> None:
     if not engine.delete(document_id):
-        raise HTTPException(status_code=404, detail="Document introuvable.")
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "rag.document_not_found",
+                "message": "Document introuvable.",
+                "errors": [],
+            },
+        )
 
 
 @router.post("/search", response_model=RagSearchResponse)

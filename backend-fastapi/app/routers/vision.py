@@ -13,7 +13,10 @@ def analyze_image(payload: VisionRequest) -> VisionResponse:
     try:
         return analyze(payload)
     except ValueError as error:
-        raise HTTPException(status_code=400, detail=str(error)) from error
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "vision.invalid_request", "message": str(error), "errors": []},
+        ) from error
 
 
 @router.get("/analysis-types")

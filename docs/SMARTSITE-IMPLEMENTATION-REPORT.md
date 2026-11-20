@@ -1095,3 +1095,50 @@ Les modèles de `app/schemas.py` laissaient passer des champs inconnus et n'impo
 ### Reste ouvert
 
 Le rate limiting, une limite brute de taille du corps HTTP, l'enveloppe d'erreurs commune, l'introspection de session NestJS, #F7, #F4, #B15 et l'IA simulée (étape 5) demeurent ouverts.
+
+---
+
+## 31. Étape 4, lot 4 — Rate limiting et erreurs normalisées
+
+### Périmètre et écarts relevés dans le code
+
+Après le lot 3, `FastAPI` renvoyait encore des erreurs sous la forme `{"detail": ...}` (texte ou
+dictionnaire selon la route), tandis que NestJS utilise une enveloppe
+`{ success, statusCode, message, error, ... }`. Aucune limite de débit n'existait : un jeton valide
+pouvait appeler les 9 routes IA sans quota. Les valeurs d'erreur Pydantic pouvaient inclure la
+valeur reçue (`input`) et un contexte interne (`ctx`), risquant de renvoyer un secret soumis par
+erreur. Aucun endpoint métier n'a été créé ni aucune simulation réécrite.
+
+### Modifications réelles
+
+| Fichier | Contenu |
+| --- | --- |
+| `backend-fastapi/app/rate_limit.py` | **Nouveau** : `RateLimiter` thread-safe à fenêtre fixe (60 requêtes / 60 s par défaut), nettoyage des clés expirées, dépendance `rate_limit_dependency` appliquée après le JWT. Clé `sub:{sub}\|sid:{sid}`. En-têtes `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset` et `Retry-After` sur la réponse 429. |
+| `backend-fastapi/app/errors.py` | **Nouveau** : enveloppe `{success,statusCode,code,message,errors,requestId,path,timestamp}` et `X-Request-Id`. Handlers pour `StarletteHTTPException`, `RequestValidationError` et `Exception`. Le handler de validation réduit chaque erreur à `{field,message,type}` sans `input`/`ctx`. |
+| `backend-fastapi/app/main.py` | Installe les handlers, stocke `app.state.rate_limiter`, ajoute `Depends(rate_limit_dependency)` aux routeurs `predictions`, `rag` et `vision`. `/api/v1/health` reste hors dépendances. |
+| `backend-fastapi/app/config.py` | `rate_limit_enabled` (défaut `true`), `rate_limit_requests` (60), `rate_limit_window_seconds` (60), parsing booléen tolérant (`0/false/no/off` désactivent) et entiers positifs validés au démarrage. |
+| `backend-fastapi/app/security.py` | Les 401 portent désormais un objet `detail` avec `code` (`auth.required` ou `auth.invalid_token`), `message` et `errors`, tout en conservant `WWW-Authenticate: Bearer`. |
+| `backend-fastapi/app/routers/rag.py`, `app/routers/vision.py` | Codes métier `rag.document_rejected`, `rag.document_not_found` et `vision.invalid_request` pour les 400/404 métier existants. |
+| `backend-fastapi/tests/test_rate_limit_errors.py` | **Nouveau** : 11 cas couvrant la fenêtre fixe, l'enveloppe 429 et ses en-têtes, l'isolation par session, la désactivation, l'exemption de `/health`, la configuration par variables d'environnement et les enveloppes 401/400/404/422/404 générique. |
+| `backend-fastapi/.env.example`, `backend-fastapi/README.md` | Trois variables documentées, comportement 429/enveloppe expliqué, passage de 85 à 96 tests et avertissement multi-workers. |
+
+### Décisions documentées
+
+1. **Comptage après authentification** : un appel sans JWT valide est rejeté en 401 et ne consomme pas le quota d'une session.
+2. **Clé de session** : le quota est attaché à `sub` et `sid` du jeton vérifié, pas à l'adresse IP ; deux sessions du même utilisateur ont donc des compteurs distincts.
+3. **Fenêtre fixe** : suffisante pour protéger le service local sans nouvelle dépendance. Le prix est une possible rafale aux frontières de fenêtre, documentée comme limite.
+4. **Erreurs sans fuite** : les erreurs de validation n'exposent que le champ et le type ; ni la valeur reçue, ni `ctx`, ni stack n'est renvoyée. Le 500 générique ne journalise pas non plus le détail.
+5. **Simulation préservée** : aucune règle de prédiction, aucun chunking, aucune citation ni étiquette `simulated` / `mode=simulation-lexicale` n'a changé. FastAPI reste non appelé par le frontend.
+6. **Déploiement** : le limiteur en mémoire est volontairement par instance ; un multi-workers doit le remplacer par un store partagé. La révocation `sid` nécessite toujours un endpoint d'introspection NestJS.
+
+### Validation réelle
+
+| Commande | Résultat |
+| --- | --- |
+| `cd backend-fastapi && python -m pytest -q` | **96 passed** (85 avant le lot + 11 nouveaux cas), 1 warning `pytest-asyncio` non bloquant, 1,10 s. |
+| `$env:JWT_ACCESS_SECRET='<valeur CI>'; python -m pytest -q` | **96 passed**, 1,04 s. |
+| `git diff --check` | Aucune erreur. |
+
+### Reste ouvert
+
+La limite brute du corps HTTP, la concurrence `RagEngine`, le RBAC côté FastAPI, l'introspection de session NestJS, le store de rate limit partagé, la vérification Python 3.11 sur le runner CI, #F7, #F4, #B15 et l'IA simulée (étape 5) demeurent ouverts.

@@ -25,6 +25,18 @@ def _positive_int(name: str, default: int, *, minimum: int = 1) -> int:
     return value
 
 
+def _bool_env(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    value = raw.strip().lower()
+    if value in {"1", "true", "yes", "on"}:
+        return True
+    if value in {"0", "false", "no", "off"}:
+        return False
+    return default
+
+
 @dataclass(frozen=True)
 class Settings:
     cors_origins: tuple[str, ...] = (
@@ -42,6 +54,9 @@ class Settings:
     rag_max_content_chars: int = 20_000
     rag_max_chunks_per_document: int = 64
     rag_max_history: int = 100
+    rate_limit_enabled: bool = True
+    rate_limit_requests: int = 60
+    rate_limit_window_seconds: int = 60
     api_prefix: str = "/api/v1"
     version: str = "0.1.0"
     mode: str = "simulation-locale"
@@ -66,7 +81,8 @@ def get_settings() -> Settings:
 
     hosts_raw = os.getenv("SMARTSITE_ALLOWED_HOSTS", "").strip()
     hosts = tuple(h.strip() for h in hosts_raw.split(",") if h.strip()) or defaults.allowed_hosts
-    enable_docs = os.getenv("SMARTSITE_ENABLE_DOCS", "").strip().lower() in {"1", "true", "yes"}
+    enable_docs = _bool_env("SMARTSITE_ENABLE_DOCS", False)
+    rate_limit_enabled = _bool_env("SMARTSITE_RATE_LIMIT_ENABLED", True)
     if production:
         # The schema and the interactive UI are never exposed in production.
         enable_docs = False
@@ -106,6 +122,13 @@ def get_settings() -> Settings:
             "SMARTSITE_RAG_MAX_CHUNKS_PER_DOCUMENT", defaults.rag_max_chunks_per_document
         ),
         rag_max_history=_positive_int("SMARTSITE_RAG_MAX_HISTORY", defaults.rag_max_history),
+        rate_limit_enabled=rate_limit_enabled,
+        rate_limit_requests=_positive_int(
+            "SMARTSITE_RATE_LIMIT_REQUESTS", defaults.rate_limit_requests
+        ),
+        rate_limit_window_seconds=_positive_int(
+            "SMARTSITE_RATE_LIMIT_WINDOW_SECONDS", defaults.rate_limit_window_seconds
+        ),
         environment=environment,
         jwt_access_secret=secret,
         jwt_issuer=os.getenv("JWT_ISSUER", defaults.jwt_issuer).strip() or defaults.jwt_issuer,
