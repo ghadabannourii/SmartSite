@@ -14,8 +14,9 @@
 > (parité nav↔routes, `/unauthorized` sans boucle, wording démo, palette isolée pour CLIENT — rapport
 > section 33), **#F7 clos** (référence de reset transmise par email uniquement — rapport section 34),
 > **H1 clos** (limite brute du corps HTTP — section 35), **H2 clos** (introspection `sid` — section 36)
-> et **H3 clos** (RBAC serveur depuis les 7 rôles / 54 permissions — section 37).
-> Le reste de la production hardening FastAPI (store partagé, concurrence RAG) reste à traiter
+> et **H3 clos** (RBAC serveur depuis les 7 rôles / 54 permissions — section 37) et
+> **H4 clos** (store de limitation partagé SQLite — section 38).
+> Le reste de la production hardening FastAPI (concurrence RAG) reste à traiter
 > tant qu'un rapport postérieur ne dit pas le contraire.
 
 ## Légende des états
@@ -608,3 +609,14 @@ Règle de séquencement : une étape bloquante est documentée ; seuls les trava
 | Non-régression | `SUPER_ADMIN`/`DIRECTOR`/`PROJECT_MANAGER` conservent l'accès ; `QHSE_MANAGER` lit mais n'infère pas ; `CLIENT` et les rôles sans IA sont refusés en 403. Les champs `permissions`/`isAdmin` forgés dans un JWT valide sont ignorés. Un test de parité garantit l'égalité exacte avec `permissions.ts`. |
 | Tests | FastAPI **191 passed** (dont 77 nouveaux). Détails dans le rapport d'implémentation section 37. |
 | Reste ouvert | Store de limitation partagé, concurrence `RagEngine`, adaptateurs métier API, IA réelle non prouvée, déploiement/staging et statut CI distant non lisible localement. |
+
+### Addendum — store de limitation partagé (lot H4)
+
+| Élément | Détail |
+| --- | --- |
+| Écart résolu | Le compteur en mémoire était propre à chaque worker : la limite effective était multipliée derrière un reverse proxy. |
+| Correctif | `SqliteRateLimitStore` avec transaction `BEGIN IMMEDIATE` sur un fichier partagé ; production force automatiquement `sqlite` et exige `SMARTSITE_RATE_LIMIT_SQLITE_PATH`. |
+| Non-régression | Enveloppe 429, en-têtes `X-RateLimit-*`, portée par session et exclusion de `/health` inchangés. Dev/tests gardent le store mémoire. |
+| Limite | Couvre les workers d'un **même hôte** ; Redis resterait nécessaire pour un déploiement multi-hôtes. |
+| Tests | FastAPI **201 passed** (dont 10 nouveaux, dont 16 accès concurrents → 3 autorisés), y compris avec la configuration CI. Détails dans le rapport d'implémentation section 38. |
+| Reste ouvert | Concurrence `RagEngine`, adaptateurs métier API, IA réelle non prouvée, déploiement/staging et statut CI distant non lisible localement. |

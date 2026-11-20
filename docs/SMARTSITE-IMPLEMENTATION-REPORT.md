@@ -1375,3 +1375,44 @@ sécurité serveur. Le JWT ne contient pas de champ `permissions` : la source au
 
 Store de limitation partagé et concurrence `RagEngine` restent à traiter. L'IA reste simulée :
 les routes IA ne sont pas encore branchées au frontend, et aucun embedding/LLM n'est prouvé.
+
+---
+
+## 38. Étape 4, lot H4 — store de limitation partagé entre workers
+
+### Écart constaté
+
+`RateLimiter` stockait les fenêtres dans un `dict` Python : avec plusieurs workers derrière un
+reverse proxy, chaque worker avait son propre compteur et la limite effective était multipliée
+par le nombre de workers. Le commentaire du module le documentait mais aucun correctif n'était
+appliqué.
+
+### Modifications réelles
+
+| Fichier | Contenu |
+| --- | --- |
+| `backend-fastapi/app/config.py` | Nouveaux réglages `SMARTSITE_RATE_LIMIT_STORE` (`memory`/`sqlite`) et `SMARTSITE_RATE_LIMIT_SQLITE_PATH`. Validation : nom inconnu ou chemin SQLite absent → refus de démarrage. Production force `sqlite` même si `memory` est demandé. |
+| `backend-fastapi/app/rate_limit.py` | Protocole `RateLimitStore` partagé ; nouveau `SqliteRateLimitStore` (table `rate_limit_windows`, `BEGIN IMMEDIATE`, `PRAGMA busy_timeout`, `ON CONFLICT ... DO UPDATE`, horloge murale comparable entre processus, nettoyage périodique). Le compteur en mémoire reste inchangé pour dev/tests. |
+| `backend-fastapi/app/main.py` | `_build_rate_limiter()` sélectionne le store depuis la configuration ; `create_app()` accepte aussi un store injecté. |
+| `backend-fastapi/.env.example` | Documente les deux variables, avec un chemin de volume partagé. |
+| `backend-fastapi/tests/test_rate_limit_store.py` | **Nouveau** : 10 tests (fenêtre fixe, partage entre deux instances, 16 accès concurrents → exactement 3 autorisés, partage entre deux `create_app`, défaut mémoire, casse du nom, refus config invalide, production forcée). |
+| `backend-fastapi/tests/test_security.py` | Le test production existant renseigne le chemin SQLite requis et vérifie la sélection automatique. |
+
+### Portée et limite
+
+Le store SQLite couvre plusieurs **workers sur le même hôte** partageant un volume. Il ne
+remplace pas Redis pour un déploiement multi-hôtes ; dans ce cas, un store centralisé reste à
+prévoir. L'enveloppe 429, les en-têtes `X-RateLimit-*` et l'exclusion de `/health` sont inchangés.
+
+### Validation réelle
+
+| Commande | Résultat |
+| --- | --- |
+| `cd backend-fastapi && py -3.11 -m pytest -q` | **201 passed** (191 avant le lot + 10), 1 warning `StarletteDeprecationWarning` non bloquant. |
+| Idem avec `JWT_ACCESS_SECRET` global (configuration CI) | **201 passed**. |
+| `git diff --check` | Aucune erreur. |
+
+### Reste ouvert
+
+Concurrence `RagEngine` (state partagé) reste à traiter. Un store Redis serait nécessaire pour
+un déploiement multi-hôtes. L'IA reste simulée et non branchée au frontend.")

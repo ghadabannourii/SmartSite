@@ -732,3 +732,14 @@ Validation FastAPI : **114 passed**. Détails dans la section 36 du rapport.
 | `backend-fastapi/tests/test_permissions.py`, `test_permissions_parity.py` | Nouveaux | 77 tests de RBAC et de parité avec `permissions.ts`. |
 
 Validation FastAPI : **191 passed**. Les champs `permissions`/`isAdmin` forgés dans un JWT valide sont ignorés ; `CLIENT` et les rôles sans IA sont refusés. Détails dans la section 37 du rapport.
+
+### Étape 4, lot H4 — store de limitation partagé (SQLite)
+
+| Fichier | Nature | Contenu |
+| --- | --- | --- |
+| `backend-fastapi/app/rate_limit.py` | Modifié | Protocole `RateLimitStore` + `SqliteRateLimitStore` atomique (`BEGIN IMMEDIATE`, cross-process). |
+| `backend-fastapi/app/config.py`, `.env.example`, `app/main.py` | Modifiés | `SMARTSITE_RATE_LIMIT_STORE` / `..._SQLITE_PATH`, production → `sqlite` forcé, sélection dans `create_app()`. |
+| `backend-fastapi/tests/test_rate_limit_store.py` | Nouveau | 10 tests dont partage entre instances et 16 accès concurrents → 3 autorisés. |
+| `backend-fastapi/tests/test_security.py` | Modifié | Test production mis à jour pour le prérequis SQLite. |
+
+Validation FastAPI : **201 passed** (dont avec la configuration CI). Couvre les workers sur un même hôte ; un store Redis resterait nécessaire pour du multi-hôtes. Détails dans la section 38 du rapport.

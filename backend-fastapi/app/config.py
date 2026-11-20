@@ -72,6 +72,10 @@ class Settings:
     rate_limit_enabled: bool = True
     rate_limit_requests: int = 60
     rate_limit_window_seconds: int = 60
+    # "memory" is per worker; "sqlite" shares the counters across processes
+    # on the same host (a shared volume). Production defaults to sqlite.
+    rate_limit_store: str = "memory"
+    rate_limit_sqlite_path: str = ""
     api_prefix: str = "/api/v1"
     version: str = "0.1.0"
     mode: str = "simulation-locale"
@@ -135,6 +139,17 @@ def get_settings() -> Settings:
             "sont obligatoires quand l'introspection de session est activée."
         )
 
+    rate_limit_store = os.getenv("SMARTSITE_RATE_LIMIT_STORE", "memory").strip().lower()
+    rate_limit_sqlite_path = os.getenv("SMARTSITE_RATE_LIMIT_SQLITE_PATH", "").strip()
+    if production and rate_limit_store == "memory":
+        rate_limit_store = "sqlite"
+    if rate_limit_store not in {"memory", "sqlite"}:
+        raise ValueError("SMARTSITE_RATE_LIMIT_STORE doit valoir 'memory' ou 'sqlite'.")
+    if rate_limit_store == "sqlite" and not rate_limit_sqlite_path:
+        raise ValueError(
+            "SMARTSITE_RATE_LIMIT_SQLITE_PATH est obligatoire avec le store 'sqlite'."
+        )
+
     return Settings(
         cors_origins=origins,
         allowed_hosts=hosts,
@@ -170,6 +185,8 @@ def get_settings() -> Settings:
         rate_limit_window_seconds=_positive_int(
             "SMARTSITE_RATE_LIMIT_WINDOW_SECONDS", defaults.rate_limit_window_seconds
         ),
+        rate_limit_store=rate_limit_store,
+        rate_limit_sqlite_path=rate_limit_sqlite_path,
         environment=environment,
         jwt_access_secret=secret,
         jwt_issuer=os.getenv("JWT_ISSUER", defaults.jwt_issuer).strip() or defaults.jwt_issuer,

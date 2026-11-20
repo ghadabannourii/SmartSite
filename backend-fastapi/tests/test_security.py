@@ -4,6 +4,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -247,7 +248,7 @@ def test_cors_preflight_allows_only_required_headers(client: TestClient) -> None
 
 
 def test_production_never_enables_docs(
-    monkeypatch: pytest.MonkeyPatch, settings: Settings
+    monkeypatch: pytest.MonkeyPatch, settings: Settings, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("SMARTSITE_ENVIRONMENT", "production")
     monkeypatch.setenv("JWT_ACCESS_SECRET", settings.jwt_access_secret)
@@ -255,7 +256,11 @@ def test_production_never_enables_docs(
     # Production also requires the internal session-introspection channel.
     monkeypatch.setenv("SMARTSITE_SESSION_INTROSPECTION_URL", "http://nestjs:3000/api/v1/auth/internal/session")
     monkeypatch.setenv("SMARTSITE_SESSION_INTROSPECTION_TOKEN", "internal-service-token")
-    assert get_settings().enable_docs is False
+    # Production also forces the shared rate-limit store.
+    monkeypatch.setenv("SMARTSITE_RATE_LIMIT_SQLITE_PATH", str(tmp_path / "rate-limit.sqlite3"))
+    resolved = get_settings()
+    assert resolved.enable_docs is False
+    assert resolved.rate_limit_store == "sqlite"
 
 
 def test_allowed_hosts_are_configurable(monkeypatch: pytest.MonkeyPatch) -> None:
