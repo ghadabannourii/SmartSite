@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import {
-  TrendingUp, Building2, CheckCircle, AlertTriangle, Plus, Camera, ShieldCheck, Lock, Trash2,
+  TrendingUp, Building2, CheckCircle, AlertTriangle, Plus, Camera, ShieldCheck, Lock, Trash2, History,
 } from 'lucide-react';
 import { z } from 'zod';
 import {
@@ -14,11 +14,15 @@ import { EmptyState } from '@/components/common/EmptyState';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { Can } from '@/components/common/PermissionGate';
 import { Field, FieldGrid, FormActions, SelectInput, TextArea, TextInput } from '@/components/common/FormFields';
-import { planningMockService } from '@/services/mock/planning.mock-service';
+import {
+  planningMockService,
+  type ProgressHistoryEntry,
+  type StoredProgressUpdate,
+} from '@/services/mock/planning.mock-service';
 import { projectsMockService } from '@/services/mock/projects.mock-service';
-import { auditMockService } from '@/services/mock/audit.mock-service';
-import { useAuthStore } from '@/stores/auth-store';
-import type { Project, Task, ProgressUpdate } from '@/types';
+import { materialsMockService } from '@/services/mock/materials.mock-service';
+import { currentUser, currentUserId } from '@/services/mock/current-user';
+import type { Material, Project, StockMovement, Task } from '@/types';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
@@ -130,24 +134,114 @@ function ReportDialog({ open, onOpenChange, projects, tasks, onSave }: {
   );
 }
 
+function ReportDetailsDialog({ open, report, tasks, materials, movements, history, loading, onOpenChange }: {
+  open: boolean;
+  report: StoredProgressUpdate | null;
+  tasks: Task[];
+  materials: Material[];
+  movements: StockMovement[];
+  history: ProgressHistoryEntry[];
+  loading: boolean;
+  onOpenChange: (o: boolean) => void;
+}) {
+  const linkedTasks = report ? tasks.filter(t => (report.taskIds ?? []).includes(t.id)) : [];
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-xl max-h-[85vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Détail du relevé d’avancement</DialogTitle>
+          <DialogDescription>Tâches, matériaux consommés et historique du relevé.</DialogDescription>
+        </DialogHeader>
+        {loading ? (
+          <div className="space-y-2">{Array.from({ length: 3 }).map((_, i) => <div key={i} className="h-12 glass-card animate-pulse" />)}</div>
+        ) : report ? (
+          <div className="space-y-4">
+            <div className="rounded-xl bg-muted/20 border border-border/50 p-3 space-y-1 text-xs">
+              <p><span className="text-muted-foreground">Date : </span>{new Date(report.reportDate).toLocaleDateString('fr-FR')}</p>
+              <p><span className="text-muted-foreground">Avancement : </span>{report.progressPercent} %</p>
+              <p className="text-muted-foreground">{report.description}</p>
+            </div>
+            <div>
+              <h4 className="text-sm font-medium mb-2">Tâches concernées</h4>
+              {linkedTasks.length === 0 ? (
+                <p className="text-xs text-muted-foreground">Aucune tâche rattachée.</p>
+              ) : (
+                <ul className="space-y-1">
+                  {linkedTasks.map(t => <li key={t.id} className="text-xs flex justify-between gap-2"><span className="truncate">{t.title}</span><span className="text-muted-foreground">{t.progress} %</span></li>)}
+                </ul>
+              )}
+            </div>
+            <div>
+              <h4 className="text-sm font-medium mb-2">Matériaux consommés</h4>
+              {movements.length === 0 ? (
+                <p className="text-xs text-muted-foreground">Aucune consommation de matériau liée.</p>
+              ) : (
+                <ul className="space-y-1">
+                  {movements.map(m => (
+                    <li key={m.id} className="text-xs flex justify-between gap-2">
+                      <span className="truncate">{materials.find(mat => mat.id === m.materialId)?.name ?? m.materialId}</span>
+                      <span className="text-muted-foreground flex-shrink-0">{m.quantity}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <div>
+              <h4 className="text-sm font-medium mb-2 flex items-center gap-1.5"><History className="w-3.5 h-3.5" /> Historique</h4>
+              {history.length === 0 ? (
+                <p className="text-xs text-muted-foreground">Aucun événement enregistré.</p>
+              ) : (
+                <ol className="relative border-l border-border ml-1.5 space-y-3">
+                  {[...history].reverse().map(h => (
+                    <li key={h.id} className="ml-4">
+                      <span className="absolute -left-[5px] mt-1 w-2.5 h-2.5 rounded-full bg-primary" />
+                      <p className="text-xs">{h.summary}</p>
+                      <p className="text-[10px] text-muted-foreground">{new Date(h.at).toLocaleString('fr-FR')}</p>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </div>
+          </div>
+        ) : null}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export default function Progress() {
-  const userId = useAuthStore(s => s.user?.id ?? 'u3');
+  const actor = currentUser();
+  const userId = currentUserId();
+  const canManageLocked = !!actor && ['SUPER_ADMIN', 'DIRECTOR', 'PROJECT_MANAGER'].includes(actor.role);
   const [projects, setProjects] = useState<Project[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
-  const [reports, setReports] = useState<ProgressUpdate[]>([]);
+  const [materials, setMaterials] = useState<Material[]>([]);
+  const [reports, setReports] = useState<StoredProgressUpdate[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [deleteTarget, setDeleteTarget] = useState<ProgressUpdate | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<StoredProgressUpdate | null>(null);
+  const [detailReport, setDetailReport] = useState<StoredProgressUpdate | null>(null);
+  const [detailMovements, setDetailMovements] = useState<StockMovement[]>([]);
+  const [detailHistory, setDetailHistory] = useState<ProgressHistoryEntry[]>([]);
+  const [detailLoading, setDetailLoading] = useState(false);
 
   const load = async () => {
     setLoading(true);
-    const [projs, tks, reps] = await Promise.all([
-      projectsMockService.getAll(),
-      planningMockService.getAll(),
-      planningMockService.listProgress(),
-    ]);
-    setProjects(projs); setTasks(tks); setReports(reps);
-    setLoading(false);
+    setError(null);
+    try {
+      const [projs, tks, reps, mats] = await Promise.all([
+        projectsMockService.getAll(),
+        planningMockService.getAll(),
+        planningMockService.listProgress(),
+        materialsMockService.getAll(),
+      ]);
+      setProjects(projs); setTasks(tks); setReports(reps); setMaterials(mats);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Chargement des relevés impossible');
+    } finally {
+      setLoading(false);
+    }
   };
   useEffect(() => { load(); }, []);
 
@@ -180,17 +274,13 @@ export default function Progress() {
     try {
       await planningMockService.createProgress({
         projectId: d.projectId,
-        taskId: d.taskIds[0],
+        taskIds: d.taskIds,
         reportedById: userId,
         progressPercent: d.progressPercent,
         description: d.description,
         photos: d.photos,
         reportDate: d.reportDate,
         validated: false,
-      });
-      await auditMockService.log({
-        userId, action: 'CREATE', module: 'Avancement', resourceId: d.projectId, resourceType: 'ProgressUpdate',
-        description: `Relevé d'avancement ${d.progressPercent}% – ${projName(d.projectId)}`, ipAddress: '10.0.0.15', severity: 'info',
       });
       toast.success('Relevé enregistré');
       setDialogOpen(false);
@@ -200,27 +290,43 @@ export default function Progress() {
     }
   };
 
-  const validate = async (r: ProgressUpdate) => {
-    await planningMockService.validateProgress(r.id, userId);
-    await auditMockService.log({
-      userId, action: 'APPROVE', module: 'Avancement', resourceId: r.id, resourceType: 'ProgressUpdate',
-      description: `Validation relevé d'avancement – ${projName(r.projectId)} (${r.progressPercent}%)`, ipAddress: '10.0.0.15', severity: 'info',
-      before: { validated: false }, after: { validated: true },
-    });
-    toast.success('Relevé validé');
-    load();
+  const validate = async (r: StoredProgressUpdate) => {
+    try {
+      await planningMockService.validateProgress(r.id, userId);
+      toast.success('Relevé validé');
+      load();
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : 'Validation impossible');
+    }
   };
 
   const handleDelete = async () => {
     if (!deleteTarget) return;
-    await planningMockService.deleteProgress(deleteTarget.id);
-    await auditMockService.log({
-      userId, action: 'DELETE', module: 'Avancement', resourceId: deleteTarget.id, resourceType: 'ProgressUpdate',
-      description: `Suppression relevé d'avancement – ${projName(deleteTarget.projectId)}`, ipAddress: '10.0.0.15', severity: 'warning',
-    });
-    toast.success('Relevé supprimé');
-    setDeleteTarget(null);
-    load();
+    try {
+      await planningMockService.deleteProgress(deleteTarget.id);
+      toast.success('Relevé supprimé');
+      setDeleteTarget(null);
+      load();
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : 'Suppression impossible');
+    }
+  };
+
+  const openDetails = async (r: StoredProgressUpdate) => {
+    setDetailReport(r);
+    setDetailLoading(true);
+    try {
+      const [movements, history] = await Promise.all([
+        planningMockService.getProgressMaterials(r.id),
+        planningMockService.getProgressHistory(r.id),
+      ]);
+      setDetailMovements(movements);
+      setDetailHistory(history);
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : 'Détail du relevé indisponible');
+    } finally {
+      setDetailLoading(false);
+    }
   };
 
   const dialogTasks = tasks;
@@ -281,6 +387,11 @@ export default function Progress() {
         <h3 className="font-semibold text-sm mb-4">Derniers relevés</h3>
         {loading ? (
           <div className="space-y-2">{Array.from({ length: 3 }).map((_, i) => <div key={i} className="h-16 glass-card animate-pulse" />)}</div>
+        ) : error ? (
+          <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">
+            <p>{error}</p>
+            <button onClick={load} className="mt-2 text-xs underline">Réessayer</button>
+          </div>
         ) : reports.length === 0 ? (
           <EmptyState icon={<TrendingUp className="w-8 h-8" />} title="Aucun relevé" description="Enregistrez un premier relevé d'avancement." />
         ) : (
@@ -288,6 +399,7 @@ export default function Progress() {
             {reports.slice(0, 8).map(r => {
               const delay = compareData.find(c => c.name === projName(r.projectId).slice(0, 14));
               const isLate = r.description.toLowerCase().includes('retard') || (delay && delay.planned - delay.real >= 8);
+              const locked = r.validated && !canManageLocked && actor?.id !== r.validatedById;
               return (
                 <div key={r.id} className="flex items-center gap-3 p-3 rounded-xl bg-muted/20 border border-border/50">
                   <div className="min-w-0 flex-1">
@@ -295,6 +407,7 @@ export default function Progress() {
                       <span className="text-sm font-medium truncate">{projName(r.projectId)}</span>
                       <span className="text-xs text-muted-foreground">{new Date(r.reportDate).toLocaleDateString('fr-FR')}</span>
                       {isLate && <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-destructive/10 text-destructive">Retard détecté</span>}
+                      {locked && <span title="Relevé validé – modification réservée à un responsable" className="text-muted-foreground"><Lock className="w-3 h-3" /></span>}
                     </div>
                     <p className="text-xs text-muted-foreground truncate mt-0.5">{r.description}</p>
                     <div className="flex items-center gap-2 mt-1">
@@ -304,14 +417,17 @@ export default function Progress() {
                       <StatusBadge status={r.validated ? 'resolved' : 'open'} label={r.validated ? 'Validé' : 'À valider'} size="sm" />
                     </div>
                   </div>
+                  <button onClick={() => openDetails(r)} className="p-1.5 rounded hover:bg-muted/50 text-muted-foreground" title="Détail, matériaux et historique"><History className="w-3.5 h-3.5" /></button>
                   {!r.validated && (
                     <Can permission="projects.update" disabledHint="Validation réservée">
                       <button onClick={() => validate(r)} className="px-2 py-1 rounded bg-green-500/10 text-green-400 text-xs hover:bg-green-500/20 flex items-center gap-1"><ShieldCheck className="w-3.5 h-3.5" /> Valider</button>
                     </Can>
                   )}
-                  <Can permission="projects.update" fallback={null}>
-                    <button onClick={() => setDeleteTarget(r)} className="p-1.5 rounded hover:bg-destructive/10 text-destructive" title="Supprimer"><Trash2 className="w-3.5 h-3.5" /></button>
-                  </Can>
+                  {!locked && (
+                    <Can permission="projects.update" fallback={null}>
+                      <button onClick={() => setDeleteTarget(r)} className="p-1.5 rounded hover:bg-destructive/10 text-destructive" title="Supprimer"><Trash2 className="w-3.5 h-3.5" /></button>
+                    </Can>
+                  )}
                 </div>
               );
             })}
@@ -320,6 +436,10 @@ export default function Progress() {
       </div>
 
       <ReportDialog open={dialogOpen} onOpenChange={setDialogOpen} projects={projects} tasks={dialogTasks} onSave={saveReport} />
+
+      <ReportDetailsDialog open={!!detailReport} onOpenChange={o => !o && setDetailReport(null)}
+        report={detailReport} tasks={tasks} materials={materials} movements={detailMovements}
+        history={detailHistory} loading={detailLoading} />
 
       <ConfirmDialog open={!!deleteTarget} onOpenChange={o => !o && setDeleteTarget(null)}
         title="Supprimer le relevé" description={`Supprimer le relevé d'avancement de ${projName(deleteTarget?.projectId)} ?`}

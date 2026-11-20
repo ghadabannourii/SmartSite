@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import {
-  ArrowLeft, ShieldCheck, MapPin, User, CheckCircle, Clock, XCircle,
+  ArrowLeft, ShieldCheck, MapPin, User as UserIcon, CheckCircle, Clock, XCircle, AlertTriangle,
   Plus, Trash2, Bell, FileText, History, Pencil,
 } from 'lucide-react';
 import { z } from 'zod';
@@ -13,13 +13,13 @@ import { Can } from '@/components/common/PermissionGate';
 import { Field, FieldGrid, FormActions, SelectInput, TextArea, TextInput } from '@/components/common/FormFields';
 import { MapView } from '@/components/common/MapView';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
-import { incidentsMockService, type IncidentTransition } from '@/services/mock/incidents.mock-service';
+import { incidentsMockService, type IncidentTransition, type IncidentOverdueAlert } from '@/services/mock/incidents.mock-service';
 import { projectsMockService } from '@/services/mock/projects.mock-service';
 import { employeesMockService } from '@/services/mock/employees.mock-service';
+import { usersMockService } from '@/services/mock/users.mock-service';
 import { notificationsMockService } from '@/services/mock/notifications.mock-service';
-import { auditMockService } from '@/services/mock/audit.mock-service';
-import { useAuthStore } from '@/stores/auth-store';
-import type { Incident, IncidentStatus, IncidentCategory, Project, Employee, CorrectiveAction } from '@/types';
+import { currentUserId } from '@/services/mock/current-user';
+import type { Incident, IncidentStatus, IncidentCategory, Project, Employee, CorrectiveAction, User } from '@/types';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 
@@ -31,9 +31,9 @@ const STATUS_LABELS: Record<IncidentStatus, string> = {
 };
 const NEXT_STATUSES: Record<IncidentStatus, IncidentStatus[]> = {
   open: ['investigating'],
-  investigating: ['resolved'],
-  resolved: ['closed', 'investigating'],
-  closed: [],
+  investigating: ['open', 'resolved'],
+  resolved: ['investigating', 'closed'],
+  closed: ['resolved'],
 };
 
 const actionSchema = z.object({
@@ -45,13 +45,17 @@ const actionSchema = z.object({
 export default function IncidentDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const userId = useAuthStore(s => s.user?.id ?? 'u1');
+  const userId = currentUserId();
   const [incident, setIncident] = useState<Incident | null>(null);
   const [project, setProject] = useState<Project | null>(null);
   const [employees, setEmployees] = useState<Employee[]>([]);
+  const [actors, setActors] = useState<User[]>([]);
+  const [actorNames, setActorNames] = useState<Record<string, string>>({});
+  const [overdue, setOverdue] = useState<IncidentOverdueAlert[]>([]);
   const [coords, setCoords] = useState<{ latitude: number; longitude: number } | null>(null);
   const [transitions, setTransitions] = useState<IncidentTransition[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [actionDialog, setActionDialog] = useState(false);
   const [editingAction, setEditingAction] = useState<CorrectiveAction | null>(null);
@@ -63,40 +67,59 @@ export default function IncidentDetail() {
   const load = useCallback(async () => {
     if (!id) return;
     setLoading(true);
-    const inc = await incidentsMockService.getById(id);
-    setIncident(inc);
-    if (inc) {
-      const [c, t, ps, es] = await Promise.all([
-        incidentsMockService.getCoords(id),
-        incidentsMockService.listTransitions(id),
-        projectsMockService.getAll(),
-        employeesMockService.getAll(),
-      ]);
-      setCoords(c);
-      setTransitions(t);
-      setProject(ps.find(p => p.id === inc.projectId) ?? null);
-      setEmployees(es);
+    setError(null);
+    try {
+      const inc = await incidentsMockService.getById(id);
+      setIncident(inc);
+      if (inc) {
+        const [c, t, ps, es, alerts] = await Promise.all([
+          incidentsMockService.getCoords(id),
+          incidentsMockService.listTransitions(id),
+          projectsMockService.getAll(),
+          employeesMockService.getAll(),
+          incidentsMockService.getOverdueAlerts(),
+        ]);
+        setCoords(c);
+        setTransitions(t);
+        setProject(ps.find(p => p.id === inc.projectId) ?? null);
+        setEmployees(es);
+        setOverdue(alerts.filter(a => a.incidentId === id));
+        setActors(usersMockService.peekAll().filter(u => u.status === 'active'));
+        const actorIds = Array.from(new Set([
+          inc.reportedById,
+          ...inc.correctiveActions.map(a => a.assignedToId),
+          ...t.map(tr => tr.byId),
+        ])).filter(Boolean);
+        const resolved = await Promise.all(actorIds.map(async actorId => {
+          const actor = await incidentsMockService.getActorById(actorId);
+          return [actorId, actor ? `${actor.firstName} ${actor.lastName}` : ''] as const;
+        }));
+        setActorNames(Object.fromEntries(resolved.filter(([, name]) => name)));
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Chargement de l’incident impossible');
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   }, [id]);
 
   useEffect(() => { load(); }, [load]);
 
-  const nameOf = (empId: string) => {
-    const e = employees.find(x => x.id === empId);
-    return e ? `${e.firstName} ${e.lastName}` : '—';
+  const nameOf = (actorId: string) => {
+    if (actorNames[actorId]) return actorNames[actorId];
+    const employee = employees.find(e => e.id === actorId);
+    return employee ? `${employee.firstName} ${employee.lastName}` : '—';
   };
 
   const changeStatus = async (to: IncidentStatus) => {
     if (!incident) return;
-    await incidentsMockService.changeStatus(incident.id, to, userId);
-    await auditMockService.log({
-      userId, action: 'UPDATE', module: 'Incidents', resourceId: incident.id, resourceType: 'Incident',
-      description: `Incident ${incident.reference} : ${STATUS_LABELS[incident.status]} → ${STATUS_LABELS[to]}`,
-      severity: 'info', ipAddress: '192.168.1.30', before: { status: incident.status }, after: { status: to },
-    });
-    toast.success('Statut mis à jour');
-    load();
+    try {
+      await incidentsMockService.changeStatus(incident.id, to, userId);
+      toast.success('Statut mis à jour');
+      load();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Changement de statut impossible');
+    }
   };
 
   const saveAction = async (e: React.FormEvent) => {
@@ -107,24 +130,24 @@ export default function IncidentDetail() {
     if (!parsed.success) parsed.error.issues.forEach(i => { mapped[String(i.path[0])] = i.message; });
     if (Object.keys(mapped).length) { setActionErrors(mapped); return; }
 
-    if (editingAction) {
-      await incidentsMockService.updateCorrectiveAction(incident.id, editingAction.id, {
-        description: actionDraft.description, assignedToId: actionDraft.assignedToId, dueDate: actionDraft.dueDate, status: actionDraft.status,
-        completedAt: actionDraft.status === 'completed' ? (editingAction.completedAt ?? new Date().toISOString()) : undefined,
-      });
-      toast.success('Action mise à jour');
-    } else {
-      await incidentsMockService.addCorrectiveAction(incident.id, {
-        description: actionDraft.description, assignedToId: actionDraft.assignedToId, dueDate: actionDraft.dueDate, status: 'pending',
-      });
-      toast.success('Action ajoutée');
+    try {
+      if (editingAction) {
+        await incidentsMockService.updateCorrectiveAction(incident.id, editingAction.id, {
+          description: actionDraft.description, assignedToId: actionDraft.assignedToId, dueDate: actionDraft.dueDate, status: actionDraft.status,
+          completedAt: actionDraft.status === 'completed' ? (editingAction.completedAt ?? new Date().toISOString()) : undefined,
+        });
+        toast.success('Action mise à jour');
+      } else {
+        await incidentsMockService.addCorrectiveAction(incident.id, {
+          description: actionDraft.description, assignedToId: actionDraft.assignedToId, dueDate: actionDraft.dueDate, status: 'pending',
+        });
+        toast.success('Action ajoutée');
+      }
+      setActionDialog(false);
+      load();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Enregistrement de l’action impossible');
     }
-    await auditMockService.log({
-      userId, action: editingAction ? 'UPDATE' : 'CREATE', module: 'Incidents', resourceId: incident.id, resourceType: 'Incident',
-      description: `${editingAction ? 'Modification' : 'Ajout'} action corrective sur ${incident.reference}`, severity: 'info', ipAddress: '192.168.1.30',
-    });
-    setActionDialog(false);
-    load();
   };
 
   const openAddAction = () => {
@@ -134,9 +157,15 @@ export default function IncidentDetail() {
     setActionDialog(true);
   };
 
-  const openEditAction = (a: CorrectiveAction) => {
+  const openEditAction = async (a: CorrectiveAction) => {
+    const actor = await incidentsMockService.getActorById(a.assignedToId);
     setEditingAction(a);
-    setActionDraft({ description: a.description, assignedToId: a.assignedToId, dueDate: a.dueDate, status: a.status });
+    setActionDraft({
+      description: a.description,
+      assignedToId: actor?.id ?? userId,
+      dueDate: a.dueDate,
+      status: a.status,
+    });
     setActionErrors({});
     setActionDialog(true);
   };
@@ -144,70 +173,75 @@ export default function IncidentDetail() {
   const toggleActionDone = async (a: CorrectiveAction) => {
     if (!incident) return;
     const next = a.status === 'completed' ? 'in_progress' : 'completed';
-    await incidentsMockService.updateCorrectiveAction(incident.id, a.id, {
-      status: next, completedAt: next === 'completed' ? new Date().toISOString() : undefined,
-    });
-    load();
+    try {
+      await incidentsMockService.updateCorrectiveAction(incident.id, a.id, {
+        status: next, completedAt: next === 'completed' ? new Date().toISOString() : undefined,
+      });
+      load();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Mise à jour de l’action impossible');
+    }
   };
 
   const removeAction = async (a: CorrectiveAction) => {
     if (!incident) return;
-    await incidentsMockService.deleteCorrectiveAction(incident.id, a.id);
-    await auditMockService.log({
-      userId, action: 'DELETE', module: 'Incidents', resourceId: incident.id, resourceType: 'Incident',
-      description: `Suppression action corrective sur ${incident.reference}`, severity: 'warning', ipAddress: '192.168.1.30',
-    });
-    toast.success('Action supprimée');
-    load();
+    try {
+      await incidentsMockService.deleteCorrectiveAction(incident.id, a.id);
+      toast.success('Action supprimée');
+      load();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Suppression de l’action impossible');
+    }
   };
 
   const attachReport = async () => {
     if (!incident) return;
     const name = attachName.trim() || `rapport_${incident.reference}.pdf`;
-    const photos = [...incident.photos, name];
-    await incidentsMockService.update(incident.id, { photos });
-    await auditMockService.log({
-      userId, action: 'UPDATE', module: 'Incidents', resourceId: incident.id, resourceType: 'Incident',
-      description: `Rapport joint à ${incident.reference}`, severity: 'info', ipAddress: '192.168.1.30', after: { photos: name },
-    });
-    toast.success('Rapport joint');
-    setAttachOpen(false);
-    setAttachName('');
-    load();
+    try {
+      await incidentsMockService.update(incident.id, { photos: [...incident.photos, name] });
+      toast.success('Rapport joint');
+      setAttachOpen(false);
+      setAttachName('');
+      load();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Ajout du rapport impossible');
+    }
   };
 
   const notify = async () => {
     if (!incident || !project) return;
-    await notificationsMockService.push({
-      title: `Incident ${incident.reference}`,
-      message: `${incident.title} – ${STATUS_LABELS[incident.status]} sur ${project.name}`,
-      category: 'incident',
-      priority: incident.severity === 'critical' || incident.severity === 'high' ? 'urgent' : 'high',
-      userId: project.projectManagerId,
-      link: `/incidents/${incident.id}`,
-    });
-    await auditMockService.log({
-      userId, action: 'UPDATE', module: 'Incidents', resourceId: incident.id, resourceType: 'Incident',
-      description: `Notification envoyée au chef de projet pour ${incident.reference}`, severity: 'info', ipAddress: '192.168.1.30',
-    });
-    toast.success('Chef de projet notifié');
+    try {
+      const manager = await incidentsMockService.getActorById(project.projectManagerId);
+      await notificationsMockService.push({
+        title: `Incident ${incident.reference}`,
+        message: `${incident.title} – ${STATUS_LABELS[incident.status]} sur ${project.name}`,
+        category: 'incident',
+        priority: incident.severity === 'critical' || incident.severity === 'high' ? 'urgent' : 'high',
+        userId: manager?.id ?? project.projectManagerId,
+        link: `/incidents/${incident.id}`,
+      });
+      toast.success('Chef de projet notifié');
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Notification impossible');
+    }
   };
 
   const handleDelete = async () => {
     if (!incident) return;
-    await incidentsMockService.delete(incident.id);
-    await auditMockService.log({
-      userId, action: 'DELETE', module: 'Incidents', resourceId: incident.id, resourceType: 'Incident',
-      description: `Suppression incident ${incident.reference}`, severity: 'warning', ipAddress: '192.168.1.30',
-    });
-    toast.success('Incident supprimé');
-    navigate('/incidents');
+    try {
+      await incidentsMockService.delete(incident.id);
+      toast.success('Incident supprimé');
+      navigate('/incidents');
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Suppression impossible');
+    }
   };
 
   if (loading) return <DashboardLayout><PageSkeleton /></DashboardLayout>;
   if (!incident) return <DashboardLayout><div className="text-muted-foreground">Incident introuvable</div></DashboardLayout>;
 
-  const reporter = employees.find(u => u.id === incident.reportedById);
+  const reporterName = nameOf(incident.reportedById);
+  const allActionsDone = incident.correctiveActions.every(a => a.status === 'completed');
   const severityColor: Record<string, string> = {
     low: 'bg-muted/50 text-muted-foreground', medium: 'bg-yellow-500/10 text-yellow-400',
     high: 'bg-orange-500/10 text-orange-400', critical: 'bg-destructive/10 text-destructive',
@@ -223,6 +257,24 @@ export default function IncidentDetail() {
       <Link to="/incidents" className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground mb-4">
         <ArrowLeft className="w-4 h-4" /> Retour aux incidents
       </Link>
+
+      {error && (
+        <div className="mb-4 rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive">
+          <span>{error}</span>{' '}
+          <button onClick={load} className="underline">Réessayer</button>
+        </div>
+      )}
+      {overdue.length > 0 && (
+        <div className="mb-4 rounded-xl border border-orange-500/30 bg-orange-500/5 p-3 text-xs text-orange-300 flex items-start gap-2">
+          <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+          <div>
+            <p className="font-medium">{overdue.length} action(s) corrective(s) en retard sur cet incident.</p>
+            <p className="text-orange-200/80">
+              {overdue.map(a => a.description).join(' · ')}
+            </p>
+          </div>
+        </div>
+      )}
 
       <div className="grid lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-5">
@@ -254,14 +306,21 @@ export default function IncidentDetail() {
               <h3 className="font-semibold text-sm mb-3">Transition de statut</h3>
               <div className="flex items-center gap-2 flex-wrap">
                 {NEXT_STATUSES[incident.status].length === 0 ? (
-                  <p className="text-sm text-muted-foreground">Aucune transition disponible (incident clôturé).</p>
-                ) : NEXT_STATUSES[incident.status].map(next => (
-                  <button key={next} onClick={() => changeStatus(next)}
-                    className="px-3 h-9 rounded-xl bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90">
-                    Passer à « {STATUS_LABELS[next]} »
-                  </button>
-                ))}
+                  <p className="text-sm text-muted-foreground">Aucune transition supplémentaire disponible.</p>
+                ) : NEXT_STATUSES[incident.status].map(next => {
+                  const blocked = next === 'resolved' && !allActionsDone;
+                  return (
+                    <button key={next} onClick={() => changeStatus(next)} disabled={blocked}
+                      title={blocked ? 'Toutes les actions correctives doivent être terminées' : undefined}
+                      className="px-3 h-9 rounded-xl bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed">
+                      Passer à « {STATUS_LABELS[next]} »
+                    </button>
+                  );
+                })}
               </div>
+              {!allActionsDone && NEXT_STATUSES[incident.status].includes('resolved') && (
+                <p className="mt-2 text-[11px] text-amber-400">Toutes les actions correctives doivent être terminées avant de résoudre l’incident.</p>
+              )}
             </div>
           </Can>
 
@@ -321,7 +380,7 @@ export default function IncidentDetail() {
             {[
               ['Projet', project?.name ?? '—'],
               ['Lieu', incident.location],
-              ['Signalé par', reporter ? `${reporter.firstName} ${reporter.lastName}` : '—'],
+              ['Signalé par', reporterName],
               ['Date', new Date(incident.reportedAt).toLocaleDateString('fr-FR')],
               ['Blessés', String(incident.injuryCount)],
               ['Dommages estimés', incident.damageEstimate ? `${incident.damageEstimate.toLocaleString('fr-FR')} DT` : '—'],
@@ -372,7 +431,7 @@ export default function IncidentDetail() {
             </Can>
             <button onClick={() => project && navigate(`/projects/${project.id}`)} disabled={!project}
               className="w-full flex items-center justify-center gap-2 h-9 rounded-xl border border-border text-sm hover:bg-muted/50 disabled:opacity-50">
-              <User className="w-4 h-4" /> Voir le projet
+              <UserIcon className="w-4 h-4" /> Voir le projet
             </button>
           </div>
         </div>
@@ -394,7 +453,7 @@ export default function IncidentDetail() {
             <FieldGrid>
               <Field label="Assigné à" required error={actionErrors.assignedToId}>
                 <SelectInput value={actionDraft.assignedToId} onChange={e => setActionDraft(d => ({ ...d, assignedToId: e.target.value }))} placeholder="Choisir…"
-                  options={employees.map(emp => ({ value: emp.id, label: `${emp.firstName} ${emp.lastName}` }))} invalid={!!actionErrors.assignedToId} />
+                  options={actors.map(actor => ({ value: actor.id, label: `${actor.firstName} ${actor.lastName}` }))} invalid={!!actionErrors.assignedToId} />
               </Field>
               <Field label="Échéance" required error={actionErrors.dueDate}>
                 <TextInput type="date" value={actionDraft.dueDate} onChange={e => setActionDraft(d => ({ ...d, dueDate: e.target.value }))} invalid={!!actionErrors.dueDate} />

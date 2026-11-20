@@ -10,12 +10,11 @@ import DashboardLayout from '@/components/dashboard/DashboardLayout';
 import { PageHeader } from '@/components/common/PageHeader';
 import { Field, FieldGrid, FormActions, SelectInput, TextArea, TextInput } from '@/components/common/FormFields';
 import { MapView } from '@/components/common/MapView';
-import { projectsMockService } from '@/services/mock/projects.mock-service';
+import { projectsMockService, type ProjectPriority } from '@/services/mock/projects.mock-service';
 import { clientsMockService } from '@/services/mock/clients.mock-service';
 import { employeesMockService } from '@/services/mock/employees.mock-service';
 import { usersMockService } from '@/services/mock/users.mock-service';
-import { auditMockService } from '@/services/mock/audit.mock-service';
-import type { Client, Employee, Project, ProjectStatus, User } from '@/types';
+import type { Client, Employee, Project, ProjectStatus, Team, User } from '@/types';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 
@@ -34,6 +33,7 @@ const schema = z.object({
   code: z.string().min(3, 'Code requis (ex. PRJ-2026-009)'),
   description: z.string().min(10, 'Décrivez le projet (10 caractères minimum)'),
   clientId: z.string().min(1, 'Sélectionnez un client'),
+  priority: z.enum(['low', 'medium', 'high', 'critical']),
   projectManagerId: z.string().min(1, 'Sélectionnez un chef de projet'),
   siteManagerId: z.string().min(1, 'Sélectionnez un chef de chantier'),
   status: z.enum(['planning', 'active', 'on-track', 'at-risk', 'delayed', 'completed', 'archived']),
@@ -56,15 +56,22 @@ const schema = z.object({
 type FormValues = Pick<
   Project,
   'name' | 'code' | 'description' | 'clientId' | 'projectManagerId' | 'siteManagerId' | 'status' | 'location' | 'address' | 'budget' | 'spent' | 'progress'
-> & { startDate: string; expectedEndDate: string };
+> & { startDate: string; expectedEndDate: string; priority: ProjectPriority };
 
 type FieldErrors = Partial<Record<keyof FormValues | 'latitude', string>>;
 
 const EMPTY: FormValues = {
-  name: '', code: '', description: '', clientId: '', projectManagerId: '', siteManagerId: '',
+  name: '', code: '', description: '', clientId: '', priority: 'medium', projectManagerId: '', siteManagerId: '',
   status: 'planning', location: '', address: '', startDate: '', expectedEndDate: '',
   budget: 0, spent: 0, progress: 0,
 };
+
+const PRIORITY_OPTIONS: Array<{ value: ProjectPriority; label: string }> = [
+  { value: 'low', label: 'Basse' },
+  { value: 'medium', label: 'Moyenne' },
+  { value: 'high', label: 'Haute' },
+  { value: 'critical', label: 'Critique' },
+];
 
 export default function ProjectForm() {
   const navigate = useNavigate();
@@ -77,7 +84,9 @@ export default function ProjectForm() {
   const [clients, setClients] = useState<Client[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [users, setUsers] = useState<User[]>([]);
-  const [team, setTeam] = useState<string[]>([]);
+  const [teams, setTeams] = useState<Team[]>([]);
+  const [teamIds, setTeamIds] = useState<string[]>([]);
+  const [employeeIds, setEmployeeIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -85,9 +94,11 @@ export default function ProjectForm() {
     Promise.all([
       clientsMockService.getAll(),
       employeesMockService.getAll(),
-    ]).then(([cList, eList]) => {
+      employeesMockService.listTeams(),
+    ]).then(([cList, eList, tList]) => {
       setClients(cList);
       setEmployees(eList);
+      setTeams(tList);
       setUsers(usersMockService.peekAll().filter(u => ['PROJECT_MANAGER', 'SITE_MANAGER', 'DIRECTOR', 'SUPER_ADMIN'].includes(u.role)));
       setLoading(false);
     });
@@ -103,6 +114,7 @@ export default function ProjectForm() {
         code: project.code,
         description: project.description,
         clientId: project.clientId,
+        priority: (project as Project & { priority?: ProjectPriority }).priority ?? 'medium',
         projectManagerId: project.projectManagerId,
         siteManagerId: project.siteManagerId,
         status: project.status,
@@ -115,7 +127,8 @@ export default function ProjectForm() {
         progress: project.progress,
       });
       setCoordinates({ latitude: project.latitude, longitude: project.longitude });
-      setTeam(project.employeeIds);
+      setTeamIds(project.teamIds);
+      setEmployeeIds(project.employeeIds);
     });
   }, [id, navigate]);
 
@@ -150,15 +163,11 @@ export default function ProjectForm() {
         location: form.location.trim(),
         latitude: coordinates.latitude,
         longitude: coordinates.longitude,
-        teamIds: team,
-        employeeIds: team,
+        teamIds,
+        employeeIds,
       };
       if (isEdit && id) {
         await projectsMockService.update(id, payload);
-        await auditMockService.log({
-          userId: 'u1', action: 'UPDATE', module: 'Projects', resourceId: id, resourceType: 'Project',
-          description: `Modification projet ${form.code} – ${form.name}`, ipAddress: '192.168.1.10', severity: 'info',
-        });
         toast.success('Projet mis à jour');
         navigate(`/projects/${id}`);
       } else {
@@ -167,10 +176,6 @@ export default function ProjectForm() {
           documents: [],
           aiRiskScore: 30,
           actualEndDate: undefined,
-        });
-        await auditMockService.log({
-          userId: 'u1', action: 'CREATE', module: 'Projects', resourceId: created.id, resourceType: 'Project',
-          description: `Création projet ${created.code} – ${created.name}`, ipAddress: '192.168.1.10', severity: 'info',
         });
         toast.success('Projet créé');
         navigate(`/projects/${created.id}`);
@@ -231,6 +236,14 @@ export default function ProjectForm() {
                   placeholder="Choisir…"
                   options={clients.map(c => ({ value: c.id, label: c.companyName }))}
                   invalid={!!errors.clientId}
+                />
+              </Field>
+              <Field label="Priorité" required error={errors.priority}>
+                <SelectInput
+                  value={form.priority}
+                  onChange={e => set('priority', e.target.value as ProjectPriority)}
+                  options={PRIORITY_OPTIONS}
+                  invalid={!!errors.priority}
                 />
               </Field>
               <Field label="Progression (%)" error={errors.progress}>
@@ -317,15 +330,35 @@ export default function ProjectForm() {
                 />
               </Field>
             </FieldGrid>
-            <Field label={`Employés affectés (${team.length})`} hint="Sélection multiple sur le annuaire">
+            <Field label={`Équipes affectées (${teamIds.length})`} hint="Les membres des équipes sélectionnées sont ajoutés aux employés du projet">
+              <div className="max-h-32 overflow-y-auto rounded-xl border border-border bg-muted/20 p-2 grid grid-cols-2 sm:grid-cols-3 gap-1">
+                {teams.map(team => {
+                  const on = teamIds.includes(team.id);
+                  return (
+                    <button
+                      type="button"
+                      key={team.id}
+                      onClick={() => setTeamIds(t => (on ? t.filter(i => i !== team.id) : [...t, team.id]))}
+                      className={cn(
+                        'text-left px-2 py-1.5 rounded-lg text-xs border transition-colors truncate',
+                        on ? 'border-primary/40 bg-primary/10 text-foreground' : 'border-transparent text-muted-foreground hover:bg-muted/40',
+                      )}
+                    >
+                      {team.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </Field>
+            <Field label={`Employés affectés (${employeeIds.length})`} hint="Sélection multiple depuis l'annuaire">
               <div className="max-h-40 overflow-y-auto rounded-xl border border-border bg-muted/20 p-2 grid grid-cols-2 sm:grid-cols-3 gap-1">
                 {employees.map(emp => {
-                  const on = team.includes(emp.id);
+                  const on = employeeIds.includes(emp.id);
                   return (
                     <button
                       type="button"
                       key={emp.id}
-                      onClick={() => setTeam(t => (on ? t.filter(i => i !== emp.id) : [...t, emp.id]))}
+                      onClick={() => setEmployeeIds(t => (on ? t.filter(i => i !== emp.id) : [...t, emp.id]))}
                       className={cn(
                         'text-left px-2 py-1.5 rounded-lg text-xs border transition-colors truncate',
                         on ? 'border-primary/40 bg-primary/10 text-foreground' : 'border-transparent text-muted-foreground hover:bg-muted/40',

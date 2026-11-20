@@ -19,7 +19,7 @@ import { Field, TextInput, TextArea, SelectInput } from '@/components/common/For
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useAuthStore } from '@/stores/auth-store';
 import { projectsMockService } from '@/services/mock/projects.mock-service';
-import { clientsMockService } from '@/services/mock/clients.mock-service';
+import { resolveClientContext } from '@/services/mock/clients.mock-service';
 import { usersMockService } from '@/services/mock/users.mock-service';
 import { reportsMockService, type ClientProgressReport, type PortalDocument } from '@/services/mock/reports.mock-service';
 import { notificationsMockService, type PortalMessage, type PortalThread } from '@/services/mock/notifications.mock-service';
@@ -85,39 +85,53 @@ const REPORT_TYPE_LABELS: Record<ClientProgressReport['type'], string> = {
 interface PortalContext {
   loading: boolean;
   client: Client | null;
+  clientId: string | null;
+  projectIds: string[];
   projects: Project[];
   error: string | null;
 }
 
-function usePortalContext(assignedProjects: string[]): PortalContext {
-  const [state, setState] = useState<PortalContext>({ loading: true, client: null, projects: [], error: null });
+function usePortalContext(): PortalContext {
+  const [state, setState] = useState<PortalContext>({
+    loading: true, client: null, clientId: null, projectIds: [], projects: [], error: null,
+  });
 
   useEffect(() => {
     let alive = true;
     (async () => {
       try {
-        const [allProjects, allClients] = await Promise.all([
-          projectsMockService.getAll(),
-          clientsMockService.getAll(),
-        ]);
-        const mine = allProjects.filter(p => assignedProjects.includes(p.id));
-        const scoped = mine.length > 0 ? mine : allProjects.slice(0, 2);
-        const clientId = scoped[0]?.clientId ?? allClients[0]?.id;
-        const client = allClients.find(c => c.id === clientId) ?? null;
+        const context = resolveClientContext();
+        if (!context) {
+          if (alive) setState({
+            loading: false,
+            client: null,
+            clientId: null,
+            projectIds: [],
+            projects: [],
+            error: 'Votre compte client n\'est rattaché à aucun projet valide. Veuillez contacter la direction de projet.',
+          });
+          return;
+        }
+        const projects = (await projectsMockService.getAll()).filter(p => context.projectIds.includes(p.id));
         if (!alive) return;
         setState({
           loading: false,
-          client,
-          projects: client ? scoped.filter(p => p.clientId === client.id) : scoped,
+          client: context.client,
+          clientId: context.clientId,
+          projectIds: context.projectIds,
+          projects,
           error: null,
         });
       } catch (error) {
         if (!alive) return;
-        setState({ loading: false, client: null, projects: [], error: error instanceof Error ? error.message : 'Chargement impossible.' });
+        setState({
+          loading: false, client: null, clientId: null, projectIds: [], projects: [],
+          error: error instanceof Error ? error.message : 'Chargement impossible.',
+        });
       }
     })();
     return () => { alive = false; };
-  }, [assignedProjects.join(',')]);
+  }, []);
 
   return state;
 }
@@ -439,7 +453,7 @@ function ClientMilestones({ projects }: { projects: Project[] }) {
 }
 
 // ─── Rapports approuvés ───────────────────────────────────────
-function ClientReports({ projects }: { projects: Project[] }) {
+function ClientReports({ projects, clientId, projectIds }: { projects: Project[]; clientId: string; projectIds: string[] }) {
   const [reports, setReports] = useState<ClientProgressReport[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -454,16 +468,14 @@ function ClientReports({ projects }: { projects: Project[] }) {
     setLoading(true);
     setError(null);
     try {
-      const clientId = projects[0]?.clientId;
-      if (!clientId) { setReports([]); return; }
       const data = await reportsMockService.listClientReports(clientId);
-      setReports(data);
+      setReports(data.filter(r => projectIds.includes(r.projectId)));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Chargement des rapports impossible.');
     } finally {
       setLoading(false);
     }
-  }, [projects[0]?.clientId]);
+  }, [clientId, projectIds.join(',')]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -662,7 +674,7 @@ function ClientReports({ projects }: { projects: Project[] }) {
 }
 
 // ─── Documents contractuels ───────────────────────────────────
-function ClientDocuments() {
+function ClientDocuments({ clientId, projectIds }: { clientId: string; projectIds: string[] }) {
   const [docs, setDocs] = useState<PortalDocument[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -678,10 +690,9 @@ function ClientDocuments() {
   useEffect(() => {
     let alive = true;
     (async () => {
-      const clientId = (await projectsMockService.getAll()).filter(p => p.clientId)[0]?.clientId;
-      const scoped = await reportsMockService.listPortalDocuments(clientId ?? 'cl1');
+      const scoped = await reportsMockService.listPortalDocuments(clientId);
       if (!alive) return;
-      setDocs(scoped);
+      setDocs(scoped.filter(d => !d.projectId || projectIds.includes(d.projectId)));
       setLoading(false);
     })().catch(e => {
       if (!alive) return;
@@ -689,7 +700,7 @@ function ClientDocuments() {
       setLoading(false);
     });
     return () => { alive = false; };
-  }, []);
+  }, [clientId, projectIds.join(',')]);
 
   const filtered = useMemo(() => docs.filter(d => {
     if (kind && d.kind !== kind) return false;
@@ -902,7 +913,7 @@ const THREAD_CATEGORY: Record<PortalThread['category'], string> = {
   question: 'Question', suivi: 'Suivi de chantier', document: 'Document', facturation: 'Facturation',
 };
 
-function ClientMessages({ projects, clientId, viewer }: { projects: Project[]; clientId: string; viewer: User | null }) {
+function ClientMessages({ projects, clientId, projectIds, viewer }: { projects: Project[]; clientId: string; projectIds: string[]; viewer: User | null }) {
   const [threads, setThreads] = useState<Awaited<ReturnType<typeof notificationsMockService.listThreads>>>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -922,7 +933,7 @@ function ClientMessages({ projects, clientId, viewer }: { projects: Project[]; c
   const load = useCallback(async (selectFirst = false) => {
     setLoading(true);
     try {
-      const data = await notificationsMockService.listThreads(clientId, viewer?.id ?? 'u7');
+      const data = await notificationsMockService.listThreads(clientId, viewer?.id ?? '');
       setThreads(data);
       if (selectFirst && data.length > 0) setActiveId(prev => prev ?? data[0].thread.id);
       setError(null);
@@ -936,11 +947,12 @@ function ClientMessages({ projects, clientId, viewer }: { projects: Project[]; c
   useEffect(() => { load(true); }, [load]);
 
   const visible = useMemo(() => threads.filter(({ thread }) => {
+    if (thread.projectId && !projectIds.includes(thread.projectId)) return false;
     if (unreadOnly && thread.closed) return false;
     if (unreadOnly && threads.find(t => t.thread.id === thread.id)?.unreadCount === 0) return false;
     if (categoryFilter && thread.category !== categoryFilter) return false;
     return true;
-  }), [threads, unreadOnly, categoryFilter]);
+  }), [threads, unreadOnly, categoryFilter, projectIds.join(',')]);
 
   const active = threads.find(t => t.thread.id === activeId) ?? null;
 
@@ -952,7 +964,7 @@ function ClientMessages({ projects, clientId, viewer }: { projects: Project[]; c
   useEffect(() => {
     if (!active || active.unreadCount === 0) return;
     const timer = setTimeout(() => {
-      notificationsMockService.markThreadRead(active.thread.id, viewer?.id ?? 'u7').then(() =>
+      notificationsMockService.markThreadRead(active.thread.id, viewer?.id ?? '').then(() =>
         setThreads(prev => prev.map(t => t.thread.id === active.thread.id ? { ...t, unreadCount: 0 } : t)),
       );
     }, 1200);
@@ -967,7 +979,7 @@ function ClientMessages({ projects, clientId, viewer }: { projects: Project[]; c
         threadId: active.thread.id,
         body,
         authorRole: 'client',
-        authorId: viewer?.id ?? 'u7',
+        authorId: viewer?.id ?? '',
         authorName: viewer ? `${viewer.firstName} ${viewer.lastName}` : 'Client',
         authorJobTitle: viewer?.jobTitle,
         attachment: attachment ?? undefined,
@@ -1002,7 +1014,7 @@ function ClientMessages({ projects, clientId, viewer }: { projects: Project[]; c
         projectId: project?.id,
         projectName: project?.name,
         category: draft.category,
-        authorId: viewer?.id ?? 'u7',
+        authorId: viewer?.id ?? '',
         authorName: viewer ? `${viewer.firstName} ${viewer.lastName}` : 'Client',
         authorJobTitle: viewer?.jobTitle,
       });
@@ -1127,7 +1139,7 @@ function ClientMessages({ projects, clientId, viewer }: { projects: Project[]; c
                         <div className="flex items-center gap-2 mb-1">
                           <span className={cn('text-[11px] font-semibold', mine ? 'text-primary' : 'text-foreground')}>{m.authorName}</span>
                           <span className="text-[10px] text-muted-foreground">{m.authorJobTitle ?? (mine ? 'Client' : 'Direction de projet')}</span>
-                          {!m.readBy.includes(viewer?.id ?? 'u7') && !mine && (
+                          {!m.readBy.includes(viewer?.id ?? '') && !mine && (
                             <span className="text-[9px] px-1.5 rounded-full bg-primary text-primary-foreground">nouveau</span>
                           )}
                         </div>
@@ -1335,20 +1347,26 @@ export default function ClientPortal() {
   const { user } = useAuthStore();
   const location = useLocation();
   const path = location.pathname;
-  const ctx = usePortalContext(user?.assignedProjects ?? []);
+  const ctx = usePortalContext();
   const [docCount, setDocCount] = useState<{ pending: number; unread: number }>({ pending: 0, unread: 0 });
 
   useEffect(() => {
-    if (ctx.loading || !ctx.client) return;
+    if (ctx.loading || !ctx.clientId) return;
     let alive = true;
     (async () => {
-      const docs = await reportsMockService.listPortalDocuments(ctx.client!.id);
-      const threads = await notificationsMockService.listThreads(ctx.client!.id, user?.id ?? 'u7');
+      const [docs, threads] = await Promise.all([
+        reportsMockService.listPortalDocuments(ctx.clientId!),
+        notificationsMockService.listThreads(ctx.clientId!, user?.id ?? ''),
+      ]);
       if (!alive) return;
-      setDocCount({ pending: docs.filter(d => !d.approved).length, unread: threads.reduce((s, t) => s + t.unreadCount, 0) });
+      setDocCount({
+        pending: docs.filter(d => !d.approved && (!d.projectId || ctx.projectIds.includes(d.projectId))).length,
+        unread: threads.filter(t => !t.thread.projectId || ctx.projectIds.includes(t.thread.projectId))
+          .reduce((s, t) => s + t.unreadCount, 0),
+      });
     })();
     return () => { alive = false; };
-  }, [ctx.loading, ctx.client?.id, user?.id]);
+  }, [ctx.loading, ctx.clientId, ctx.projectIds.join(','), user?.id]);
 
   if (ctx.loading) {
     return (
@@ -1364,15 +1382,28 @@ export default function ClientPortal() {
     );
   }
 
-  const clientId = ctx.client?.id ?? 'cl1';
+  if (!ctx.client || !ctx.clientId) {
+    return (
+      <DashboardLayout>
+        <div className="glass-card p-8 max-w-2xl mx-auto text-center space-y-3">
+          <AlertCircle className="w-10 h-10 mx-auto text-orange-400" />
+          <h1 className="text-lg font-bold">Accès au portail indisponible</h1>
+          <p className="text-sm text-muted-foreground">{ctx.error ?? 'Impossible de déterminer votre périmètre client.'}</p>
+          <PortalNotice>Aucune donnée d\'un autre client n\'est affichée tant que le rattachement n\'est pas valide.</PortalNotice>
+        </div>
+      </DashboardLayout>
+    );
+  }
+
+  const clientId = ctx.clientId;
 
   const renderContent = () => {
     if (path.endsWith('/progress')) return <ClientProgress projects={ctx.projects} />;
     if (path.endsWith('/milestones')) return <ClientMilestones projects={ctx.projects} />;
-    if (path.endsWith('/reports')) return <ClientReports projects={ctx.projects} />;
-    if (path.endsWith('/documents')) return <ClientDocuments />;
-    if (path.endsWith('/messages')) return <ClientMessages projects={ctx.projects} clientId={clientId} viewer={user} />;
-    if (path.endsWith('/profile')) return <ClientProfile client={ctx.client} projects={ctx.projects} viewerId={user?.id ?? 'u7'} />;
+    if (path.endsWith('/reports')) return <ClientReports projects={ctx.projects} clientId={clientId} projectIds={ctx.projectIds} />;
+    if (path.endsWith('/documents')) return <ClientDocuments clientId={clientId} projectIds={ctx.projectIds} />;
+    if (path.endsWith('/messages')) return <ClientMessages projects={ctx.projects} clientId={clientId} projectIds={ctx.projectIds} viewer={user} />;
+    if (path.endsWith('/profile')) return <ClientProfile client={ctx.client} projects={ctx.projects} viewerId={user?.id ?? ''} />;
     return <ClientOverview client={ctx.client} projects={ctx.projects} pendingDocs={docCount.pending} unreadMessages={docCount.unread} />;
   };
 

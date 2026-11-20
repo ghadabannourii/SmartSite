@@ -20,7 +20,7 @@ import { Can } from '@/components/common/PermissionGate';
 import NavIcon from '@/components/common/NavIcon';
 import { AI_TOOLS, TOOL_CATEGORIES, getTool, type AiTool, type ToolRunResult } from '@/constants/ai-tools';
 import { toolCallingMockService, type ToolCallRecord, type ToolCallRecordStatus, type ToolCallStats } from '@/services/mock/tool-calling.mock-service';
-import { useModulePermissions } from '@/hooks/usePermission';
+import { useEffectivePermissions, useModulePermissions } from '@/hooks/usePermission';
 import { useAuthStore } from '@/stores/auth-store';
 import { ROLE_LABELS } from '@/constants/permissions';
 import { cn } from '@/lib/utils';
@@ -75,6 +75,7 @@ const initials = (name: string) => name.split(' ').map(part => part[0]).join('')
 export function ToolCalling() {
   const { user } = useAuthStore();
   const { can } = useModulePermissions('ai');
+  const permissions = useEffectivePermissions();
   const [tab, setTab] = useState<'tools' | 'history'>('tools');
   const [tool, setTool] = useState<AiTool>(AI_TOOLS[0]);
   const [values, setValues] = useState<Record<string, string>>(() => defaultValues(AI_TOOLS[0]));
@@ -157,17 +158,16 @@ export function ToolCalling() {
     if (!user) return;
     const parameters = toParameters(tool, values);
     setRunning(true);
-    const started = performance.now();
     try {
-      const result = await tool.run(parameters);
-      const executionTimeMs = Math.round(performance.now() - started);
+      const result = await tool.run(parameters, { user, permissions });
+      const executionTimeMs = tool.simulatedDurationMs;
       setExecution({ tool, parameters, result, executionTimeMs });
       setPayloadOpen(false);
       await saveRecord(parameters, 'success', result.summary, result.rowCount, executionTimeMs);
       toast.success(`${tool.label} exécuté en ${executionTimeMs} ms`);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'L\'outil n\'a pas pu être exécuté.';
-      const executionTimeMs = Math.round(performance.now() - started);
+      const executionTimeMs = tool.simulatedDurationMs;
       setExecution(null);
       await saveRecord(parameters, 'error', message, 0, executionTimeMs, message);
       toast.error(message);
@@ -178,6 +178,15 @@ export function ToolCalling() {
   };
 
   const handleExecute = () => {
+    if (!permissions.includes(tool.permission)) {
+      saveRecord(
+        toParameters(tool, values), 'blocked',
+        `Permission « ${tool.permission} » refusée : exécution bloquée avant confirmation.`,
+        0, 0, `Permission ${tool.permission} manquante`,
+      ).then(() => loadStats());
+      toast.error(`Permission « ${tool.permission} » refusée pour cet outil.`);
+      return;
+    }
     if (tool.risk === 'write') {
       confirmedRef.current = false;
       setConfirmOpen(true);
@@ -243,7 +252,7 @@ export function ToolCalling() {
       ),
     },
     { key: 'rowCount', label: 'Lignes', render: r => <span className="text-xs font-mono">{r.rowCount}</span> },
-    { key: 'executionTimeMs', label: 'Durée', render: r => <span className="text-xs font-mono text-muted-foreground">{r.executionTimeMs} ms</span> },
+    { key: 'executionTimeMs', label: 'Durée simulée', render: r => <span className="text-xs font-mono text-muted-foreground">{r.executionTimeMs} ms</span> },
     {
       key: 'userName',
       label: 'Exécuté par',
@@ -319,7 +328,7 @@ export function ToolCalling() {
         <StatCard
           title="Temps moyen"
           value={stats ? `${stats.avgExecutionTimeMs} ms` : '—'}
-          subtitle="mesuré côté navigateur"
+          subtitle="durée simulée (fixe) déterministe"
           icon={<Clock className="w-5 h-5" />}
           color="purple"
         />
@@ -593,8 +602,8 @@ export function ToolCalling() {
         open={confirmOpen}
         onOpenChange={handleConfirmDismiss}
         title={`Confirmer « ${tool.label} »`}
-        description={`Cet outil est classé comme une action sensible. En démonstration, rien n'est écrit en base : l'assistant relit uniquement les données de démonstration, affiche son résultat et consigne l'appel dans l'historique local.`}
-        confirmLabel="Exécuter (simulé)"
+        description={`Cet outil est classé comme une action sensible. Après confirmation, il écrira réellement dans le jeu de démonstration (${tool.name}), consignera l'action dans le journal d'audit et enverra une notification locale. Aucun serveur n'est contacté.`}
+        confirmLabel="Confirmer l'écriture"
         cancelLabel="Annuler"
         onConfirm={handleConfirm}
       />

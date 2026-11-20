@@ -1,19 +1,21 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { AreaChart, Area, BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
-import { Building2, Users, Package, AlertTriangle, TrendingUp, ShoppingCart, DollarSign, Brain, ArrowRight, CheckCircle2, Clock, XCircle } from 'lucide-react';
+import { AreaChart, Area, PieChart, Pie, Cell, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
+import { Building2, Users, Package, AlertTriangle, ClipboardList, Bell, ShoppingCart, DollarSign, Brain, ArrowRight, CheckCircle2, Clock } from 'lucide-react';
 import DashboardLayout from '@/components/dashboard/DashboardLayout';
 import { StatCard } from '@/components/common/StatCard';
 import { MapView, type MapPoint } from '@/components/common/MapView';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { PageSkeleton } from '@/components/common/LoadingSkeleton';
 import { useAuthStore } from '@/stores/auth-store';
+import { usePermission } from '@/hooks/usePermission';
 import { reportsMockService } from '@/services/mock/reports.mock-service';
 import { projectsMockService } from '@/services/mock/projects.mock-service';
 import { notificationsMockService } from '@/services/mock/notifications.mock-service';
-import { incidentsMockService } from '@/services/mock/incidents.mock-service';
-import { MOCK_PREDICTIONS } from '@/mocks/ai-data.mock';
-import type { Project, Notification } from '@/types';
+import { planningMockService } from '@/services/mock/planning.mock-service';
+import { auditMockService } from '@/services/mock/audit.mock-service';
+import { aiMockService } from '@/services/mock/ai.mock-service';
+import type { AIPrediction, Project, Notification } from '@/types';
 
 const CHART_COLORS = {
   primary: 'hsl(122, 39%, 49%)',
@@ -24,17 +26,31 @@ const CHART_COLORS = {
 
 const PIE_COLORS = ['#22c55e', '#f97316', '#ef4444', '#8b5cf6', '#06b6d4'];
 
+interface RoleKpi {
+  title: string;
+  value: string | number;
+  subtitle?: string;
+  icon: ReactNode;
+  color: 'primary' | 'blue' | 'orange' | 'red' | 'purple' | 'cyan';
+}
+
 export default function Dashboard() {
   const { user } = useAuthStore();
   const navigate = useNavigate();
+  const canTasks = usePermission('tasks.read');
+  const canAudit = usePermission('audit.read');
+  const canNotifications = usePermission('notifications.read');
   const [loading, setLoading] = useState(true);
   const [stats, setStats] = useState<Awaited<ReturnType<typeof reportsMockService.getDashboardStats>> | null>(null);
   const [progressData, setProgressData] = useState<Array<{ month: string; planned: number; actual: number }>>([]);
-  const [costData, setCostData] = useState<Array<{ month: string; budget: number; actual: number }>>([]);
   const [statusDist, setStatusDist] = useState<Array<{ name: string; value: number; color: string }>>([]);
   const [recentProjects, setRecentProjects] = useState<Project[]>([]);
   const [allProjects, setAllProjects] = useState<Project[]>([]);
   const [recentNotifs, setRecentNotifs] = useState<Notification[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [taskStats, setTaskStats] = useState<Awaited<ReturnType<typeof planningMockService.getStats>> | null>(null);
+  const [auditEvents, setAuditEvents] = useState(0);
+  const [predictions, setPredictions] = useState<AIPrediction[]>([]);
 
   const mapPoints = useMemo<MapPoint[]>(() => allProjects.map(p => ({
     id: p.id,
@@ -52,21 +68,28 @@ export default function Dashboard() {
   })), [allProjects, navigate]);
 
   useEffect(() => {
+    const lastWeek = new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10);
     Promise.all([
       reportsMockService.getDashboardStats(),
       reportsMockService.getMonthlyProgressData(),
-      reportsMockService.getMonthlyCostData(),
       reportsMockService.getProjectStatusDistribution(),
       projectsMockService.getAll(),
-      user ? notificationsMockService.list(user.id) : Promise.resolve([]),
-    ]).then(([s, prog, cost, dist, projects, notifs]) => {
+      user ? notificationsMockService.list(user.id) : Promise.resolve([] as Notification[]),
+      planningMockService.getStats(),
+      auditMockService.list({ from: lastWeek, pageSize: 1 }),
+      aiMockService.getPredictions(),
+    ]).then(([s, prog, dist, projects, notifs, tasks, audit, preds]) => {
       setStats(s);
       setProgressData(prog);
-      setCostData(cost);
       setStatusDist(dist);
       setAllProjects(projects);
       setRecentProjects(projects.slice(0, 5));
-      setRecentNotifs((notifs as Notification[]).filter(n => !n.read).slice(0, 4));
+      const unread = notifs.filter(n => !n.read);
+      setUnreadCount(unread.length);
+      setRecentNotifs(unread.slice(0, 4));
+      setTaskStats(tasks);
+      setAuditEvents(audit.total);
+      setPredictions(preds);
       setLoading(false);
     });
   }, [user]);
@@ -75,6 +98,44 @@ export default function Dashboard() {
   if (!stats) return null;
 
   const { projStats, matStats, incStats, empStats, poStats } = stats;
+
+  const roleKpis: RoleKpi[] = [];
+  if (canTasks && taskStats) {
+    roleKpis.push(
+      {
+        title: 'Tâches en retard',
+        value: taskStats.overdue,
+        subtitle: `${taskStats.inProgress} en cours · ${taskStats.blocked} bloquées`,
+        icon: <Clock className="w-5 h-5" />,
+        color: 'orange',
+      },
+      {
+        title: 'Tâches terminées',
+        value: taskStats.done,
+        subtitle: `${taskStats.total} tâches au total`,
+        icon: <CheckCircle2 className="w-5 h-5" />,
+        color: 'primary',
+      },
+    );
+  }
+  if (canAudit) {
+    roleKpis.push({
+      title: 'Événements audit (7 j)',
+      value: auditEvents,
+      subtitle: 'Journal local de démonstration',
+      icon: <ClipboardList className="w-5 h-5" />,
+      color: 'purple',
+    });
+  }
+  if (canNotifications) {
+    roleKpis.push({
+      title: 'Alertes non lues',
+      value: unreadCount,
+      subtitle: 'Notifications vous concernant',
+      icon: <Bell className="w-5 h-5" />,
+      color: 'red',
+    });
+  }
 
   return (
     <DashboardLayout>
@@ -88,18 +149,30 @@ export default function Dashboard() {
 
       {/* KPI Row */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-        <StatCard title="Projets actifs" value={projStats.active} icon={<Building2 className="w-5 h-5" />} change={8.3} color="primary" />
-        <StatCard title="Employés" value={empStats.total} subtitle={`${empStats.assigned} assignés`} icon={<Users className="w-5 h-5" />} change={3.1} color="blue" />
-        <StatCard title="Budget total" value={`${(projStats.totalBudget / 1_000_000).toFixed(1)} M DT`} icon={<DollarSign className="w-5 h-5" />} change={12.5} color="cyan" />
-        <StatCard title="Incidents ouverts" value={incStats.open} subtitle={`${incStats.critical} critiques`} icon={<AlertTriangle className="w-5 h-5" />} change={-22} color="red" />
+        <StatCard title="Projets actifs" value={projStats.active} icon={<Building2 className="w-5 h-5" />} color="primary" />
+        <StatCard title="Employés" value={empStats.total} subtitle={`${empStats.assigned} assignés`} icon={<Users className="w-5 h-5" />} color="blue" />
+        <StatCard title="Budget total" value={`${(projStats.totalBudget / 1_000_000).toFixed(1)} M DT`} icon={<DollarSign className="w-5 h-5" />} color="cyan" />
+        <StatCard title="Incidents ouverts" value={incStats.open} subtitle={`${incStats.critical} critiques`} icon={<AlertTriangle className="w-5 h-5" />} color="red" />
       </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
         <StatCard title="Stock matériaux" value={`${(matStats.totalValue / 1000).toFixed(0)} K DT`} subtitle={`${matStats.lowStockCount} en alerte`} icon={<Package className="w-5 h-5" />} color="orange" />
         <StatCard title="Commandes en cours" value={poStats.totalOrders} subtitle={`${poStats.pendingApproval} en approbation`} icon={<ShoppingCart className="w-5 h-5" />} color="purple" />
         <StatCard title="Projets terminés" value={projStats.completed} icon={<CheckCircle2 className="w-5 h-5" />} color="primary" />
-        <StatCard title="Projets retardés" value={projStats.delayed} icon={<Clock className="w-5 h-5" />} color="red" />
+        <StatCard title="Projets retardés" value={projStats.statusCounts.delayed} icon={<Clock className="w-5 h-5" />} color="red" />
       </div>
+
+      {roleKpis.length > 0 && (
+        <div className="mb-6">
+          <div className="flex items-center justify-between mb-2">
+            <h2 className="text-sm font-semibold">Selon vos accès</h2>
+            <span className="text-xs text-muted-foreground">Valeurs calculées sur les données de la démo</span>
+          </div>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            {roleKpis.map(kpi => <StatCard key={kpi.title} {...kpi} />)}
+          </div>
+        </div>
+      )}
 
       {/* Charts Row */}
       <div className="grid lg:grid-cols-3 gap-4 mb-6">
@@ -224,11 +297,14 @@ export default function Dashboard() {
               </div>
               <Link to="/ai-predictions" className="text-xs text-primary hover:underline">Voir tout</Link>
             </div>
+            <p className="px-5 pt-3 text-[10px] text-muted-foreground">
+              Simulation locale · SmartSite-Rules v2.4 (démo) · calculée sur les données de la plateforme
+            </p>
             <div className="divide-y divide-border/50">
-              {MOCK_PREDICTIONS.slice(0, 3).map(pred => (
+              {predictions.slice(0, 3).map(pred => (
                 <div key={pred.id} className="px-4 py-3">
                   <div className="flex items-start gap-2">
-                    <div className={`mt-0.5 w-1.5 h-1.5 rounded-full flex-shrink-0 mt-1.5 ${pred.confidence > 85 ? 'bg-destructive' : pred.confidence > 75 ? 'bg-orange-400' : 'bg-yellow-400'}`} />
+                    <div className={`w-1.5 h-1.5 rounded-full flex-shrink-0 mt-1.5 ${pred.confidence > 85 ? 'bg-destructive' : pred.confidence > 75 ? 'bg-orange-400' : 'bg-yellow-400'}`} />
                     <div className="min-w-0">
                       <p className="text-xs font-medium leading-tight">{pred.title}</p>
                       <p className="text-[10px] text-muted-foreground mt-0.5">Confiance : {pred.confidence}%</p>
@@ -236,6 +312,9 @@ export default function Dashboard() {
                   </div>
                 </div>
               ))}
+              {predictions.length === 0 && (
+                <div className="px-4 py-4 text-xs text-muted-foreground text-center">Aucune prédiction disponible</div>
+              )}
             </div>
           </div>
 

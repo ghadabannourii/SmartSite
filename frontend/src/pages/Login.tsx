@@ -152,8 +152,15 @@ export default function Login() {
     }
   };
 
-  const handleDemoLogin = (acc: typeof DEMO_ACCOUNTS[0]) => {
-    loginAsRole(acc.role);
+  const handleDemoLogin = async (acc: typeof DEMO_ACCOUNTS[0]) => {
+    setError('');
+    setLoading(true);
+    const ok = await loginAsRole(acc.role);
+    setLoading(false);
+    if (!ok) {
+      setError('Ce compte de démonstration est indisponible.');
+      return;
+    }
     navigate(ROLE_DASHBOARD_REDIRECT[acc.role] ?? '/dashboard');
   };
 

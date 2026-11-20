@@ -80,6 +80,8 @@ export interface User {
   lastLogin?: string;
   address?: string;
   jobTitle?: string;
+  /** Direct client binding for CLIENT accounts (optional: can be derived from assigned projects). */
+  clientId?: string;
 }
 
 // ─── Project ────────────────────────────────────────────────
@@ -187,11 +189,14 @@ export interface Supplier {
   deliveryTime: number; // days
   paymentTerms: string;
   certifications: string[];
-  status: 'active' | 'inactive' | 'blacklisted';
+  status: 'active' | 'inactive' | 'suspended' | 'blacklisted';
   notes?: string;
   /** GPS coordinates for proximity sorting */
   latitude?: number;
   longitude?: number;
+  /** UI-only values computed by SupplierProximitySelector (not persisted). */
+  distanceKm?: number;
+  durationMin?: number;
   createdAt: string;
 }
 
@@ -260,7 +265,7 @@ export type MaterialRequestStatus =
   | 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'REJECTED'
   | 'PROCUREMENT' | 'PURCHASE_ORDER' | 'DELIVERY'
   | 'QUALITY_INSPECTION' | 'STOCK_UPDATE' | 'ALLOCATED'
-  | 'CONSUMED' | 'CLOSED';
+  | 'CONSUMED' | 'CLOSED' | 'CANCELLED';
 
 export interface MaterialRequestItem {
   materialId: string;
@@ -286,7 +291,7 @@ export interface MaterialRequest {
 }
 
 // ─── Purchase Order ─────────────────────────────────────────
-export type PurchaseOrderStatus = 'DRAFT' | 'PENDING_APPROVAL' | 'APPROVED' | 'SENT' | 'PARTIALLY_DELIVERED' | 'DELIVERED' | 'CANCELLED';
+export type PurchaseOrderStatus = 'DRAFT' | 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED' | 'SENT' | 'PARTIALLY_DELIVERED' | 'DELIVERED' | 'CLOSED' | 'CANCELLED';
 
 export interface PurchaseOrderItem {
   materialId: string;
@@ -413,7 +418,7 @@ export interface Incident {
 
 // ─── Notification ────────────────────────────────────────────
 export type NotificationPriority = 'low' | 'medium' | 'high' | 'urgent';
-export type NotificationCategory = 'project' | 'material' | 'procurement' | 'incident' | 'task' | 'system' | 'ai';
+export type NotificationCategory = 'project' | 'material' | 'procurement' | 'incident' | 'task' | 'system' | 'ai' | 'quality' | 'security' | 'stock';
 
 export interface Notification {
   id: string;
@@ -428,7 +433,8 @@ export interface Notification {
 }
 
 // ─── Audit Log ──────────────────────────────────────────────
-export type AuditAction = 'CREATE' | 'READ' | 'UPDATE' | 'DELETE' | 'LOGIN' | 'LOGOUT' | 'APPROVE' | 'REJECT' | 'EXPORT';
+export type AuditAction = 'CREATE' | 'READ' | 'UPDATE' | 'DELETE' | 'LOGIN' | 'LOGOUT' | 'APPROVE'
+  | 'REJECT' | 'EXPORT' | 'RECEIVE' | 'TRANSFER' | 'ADJUST' | 'CANCEL' | 'ASSIGN' | 'VALIDATE';
 
 export interface AuditLog {
   id: string;
@@ -438,7 +444,8 @@ export interface AuditLog {
   resourceId?: string;
   resourceType?: string;
   description: string;
-  ipAddress: string;
+  /** Optional at call sites: the audit service fills in the demo source. */
+  ipAddress?: string;
   before?: Record<string, unknown>;
   after?: Record<string, unknown>;
   severity: 'info' | 'warning' | 'critical';

@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Plus, Building2, MapPin, Calendar, Users, Eye, Pencil, Trash2, List, Map as MapIcon } from 'lucide-react';
+import { Plus, Building2, MapPin, Calendar, Users, Eye, Pencil, Trash2, List, Map as MapIcon, RotateCcw, History } from 'lucide-react';
 import DashboardLayout from '@/components/dashboard/DashboardLayout';
 import { PageHeader } from '@/components/common/PageHeader';
 import { SearchFilter } from '@/components/common/SearchFilter';
@@ -9,10 +9,9 @@ import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { EmptyState } from '@/components/common/EmptyState';
 import { MapView, type MapPoint } from '@/components/common/MapView';
 import { Can } from '@/components/common/PermissionGate';
-import { projectsMockService } from '@/services/mock/projects.mock-service';
-import { MOCK_CLIENTS } from '@/mocks/clients.mock';
-import { MOCK_USERS } from '@/mocks/users.mock';
-import type { Project, ProjectStatus } from '@/types';
+import { projectsMockService, type StoredProject } from '@/services/mock/projects.mock-service';
+import { clientsMockService } from '@/services/mock/clients.mock-service';
+import type { Client, Project, ProjectStatus } from '@/types';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 
@@ -25,6 +24,11 @@ const STATUS_OPTIONS = [
   { value: 'planning', label: 'Planification' },
 ];
 
+const VIEW_OPTIONS = [
+  ['list', 'Liste', List],
+  ['map', 'Carte', MapIcon],
+] as const;
+
 function toneOf(status: ProjectStatus): MapPoint['tone'] {
   if (status === 'completed') return 'success';
   if (status === 'delayed') return 'destructive';
@@ -36,6 +40,8 @@ function toneOf(status: ProjectStatus): MapPoint['tone'] {
 export default function Projects() {
   const navigate = useNavigate();
   const [projects, setProjects] = useState<Project[]>([]);
+  const [clients, setClients] = useState<Client[]>([]);
+  const [deletedProjects, setDeletedProjects] = useState<StoredProject[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -43,25 +49,49 @@ export default function Projects() {
   const [page, setPage] = useState(1);
   const [deleteTarget, setDeleteTarget] = useState<Project | null>(null);
   const [view, setView] = useState<'list' | 'map'>('list');
+  const [showDeleted, setShowDeleted] = useState(false);
 
   const load = () => {
     setLoading(true);
-    projectsMockService.list({ page, pageSize: 12, search, status: statusFilter || undefined })
-      .then(r => { setProjects(r.data); setTotal(r.total); })
-      .finally(() => setLoading(false));
+    Promise.all([
+      projectsMockService.list({ page, pageSize: 12, search, status: statusFilter || undefined }),
+      clientsMockService.getAll(),
+      projectsMockService.getDeleted(),
+    ]).then(([result, clientList, deleted]) => {
+      setProjects(result.data);
+      setTotal(result.total);
+      setClients(clientList);
+      setDeletedProjects(deleted);
+    }).catch(() => {
+      toast.error('Chargement des projets impossible');
+    }).finally(() => setLoading(false));
   };
 
   useEffect(() => { load(); }, [page, search, statusFilter]);
 
   const handleDelete = async () => {
     if (!deleteTarget) return;
-    await projectsMockService.delete(deleteTarget.id);
-    toast.success('Projet supprimé');
-    setDeleteTarget(null);
-    load();
+    try {
+      await projectsMockService.delete(deleteTarget.id, 'Suppression demandée depuis la liste des projets');
+      toast.success('Projet masqué. Il peut être restauré depuis la corbeille.');
+      setDeleteTarget(null);
+      load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Suppression impossible');
+    }
   };
 
-  const getClient = (id: string) => MOCK_CLIENTS.find(c => c.id === id);
+  const handleRestore = async (project: Project) => {
+    try {
+      await projectsMockService.restore(project.id);
+      toast.success(`Projet ${project.code} restauré`);
+      load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Restauration impossible');
+    }
+  };
+
+  const getClient = (id: string) => clients.find(c => c.id === id);
   const formatBudget = (n: number) => `${(n / 1_000_000).toFixed(1)} M DT`;
 
   const points = useMemo<MapPoint[]>(
@@ -87,7 +117,7 @@ export default function Projects() {
           onSelect: () => navigate(`/projects/${p.id}`),
         };
       }),
-    [projects], // eslint-disable-line react-hooks/exhaustive-deps
+    [projects, clients, navigate],
   );
 
   return (
@@ -121,8 +151,15 @@ export default function Projects() {
           }]}
         />
 
-        <div className="flex items-center gap-1 p-1 rounded-xl bg-muted/40 border border-border">
-          {([['list', 'Liste', List], ['map', 'Carte', MapIcon]] as const).map(([key, label, Icon]) => (
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setShowDeleted(v => !v)}
+            className="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-border text-sm text-muted-foreground hover:bg-muted/50"
+          >
+            <History className="w-4 h-4" /> Corbeille ({deletedProjects.length})
+          </button>
+          <div className="flex items-center gap-1 p-1 rounded-xl bg-muted/40 border border-border">
+          {VIEW_OPTIONS.map(([key, label, Icon]) => (
             <button
               key={key}
               onClick={() => setView(key)}
@@ -134,8 +171,35 @@ export default function Projects() {
               <Icon className="w-4 h-4" /> {label}
             </button>
           ))}
+          </div>
         </div>
       </div>
+
+      {showDeleted && (
+        <div className="glass-card p-4 mb-5 space-y-3">
+          <h2 className="text-sm font-semibold">Projets supprimés (historique conservé)</h2>
+          {deletedProjects.length === 0 ? (
+            <p className="text-xs text-muted-foreground">Aucun projet dans la corbeille.</p>
+          ) : deletedProjects.map(project => (
+            <div key={project.id} className="flex items-center justify-between gap-3 rounded-lg border border-border/60 px-3 py-2">
+              <div className="min-w-0">
+                <p className="text-sm font-medium truncate">{project.code} · {project.name}</p>
+                <p className="text-[11px] text-muted-foreground">
+                  Supprimé le {project.deletedAt ? new Date(project.deletedAt).toLocaleDateString('fr-FR') : '—'}
+                </p>
+              </div>
+              <Can permission="projects.update">
+                <button
+                  onClick={() => handleRestore(project)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary/10 text-primary text-xs hover:bg-primary/20"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" /> Restaurer
+                </button>
+              </Can>
+            </div>
+          ))}
+        </div>
+      )}
 
       {view === 'map' ? (
         <div className="space-y-3">
@@ -265,7 +329,7 @@ export default function Projects() {
         open={!!deleteTarget}
         onOpenChange={o => !o && setDeleteTarget(null)}
         title="Supprimer le projet"
-        description={`Êtes-vous sûr de vouloir supprimer "${deleteTarget?.name}" ? Cette action est irréversible.`}
+        description={`Masquer "${deleteTarget?.name}" ? Le projet et son historique resteront conservés et pourront être restaurés depuis la corbeille.`}
         confirmLabel="Supprimer"
         variant="destructive"
         onConfirm={handleDelete}

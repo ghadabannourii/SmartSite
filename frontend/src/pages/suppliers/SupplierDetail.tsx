@@ -9,16 +9,27 @@ import { StatusBadge } from '@/components/common/StatusBadge';
 import { PageSkeleton } from '@/components/common/LoadingSkeleton';
 import { Can } from '@/components/common/PermissionGate';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { suppliersMockService } from '@/services/mock/suppliers.mock-service';
-import type { SupplierPerformance } from '@/services/mock/suppliers.mock-service';
+import { isSupplierEligible, supplierBlockReason, suppliersMockService } from '@/services/mock/suppliers.mock-service';
+import type { SupplierPerformance, SupplierWorkflowStatus } from '@/services/mock/suppliers.mock-service';
 import { procurementMockService } from '@/services/mock/procurement.mock-service';
+import { Field, TextArea } from '@/components/common/FormFields';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import SupplierForm from './SupplierForm';
 import type { Supplier, PurchaseOrder } from '@/types';
 import { cn } from '@/lib/utils';
+import { toast } from 'sonner';
 
 const CATEGORY_LABELS: Record<string, string> = {
   concrete: 'Béton', steel: 'Acier', electrical: 'Électricité', plumbing: 'Plomberie',
   equipment: 'Équipement', finishing: 'Finitions', chemicals: 'Chimie', general: 'Général',
+};
+
+type StatusAction = 'suspend' | 'blacklist' | 'reactivate';
+const STATUS_TARGET: Record<StatusAction, SupplierWorkflowStatus> = {
+  suspend: 'suspended', blacklist: 'blacklisted', reactivate: 'active',
+};
+const STATUS_LABEL: Record<StatusAction, string> = {
+  suspend: 'Suspendre', blacklist: 'Blacklister', reactivate: 'Réactiver',
 };
 
 function ScoreBar({ label, value, color = 'bg-primary' }: { label: string; value: number; color?: string }) {
@@ -40,6 +51,8 @@ export default function SupplierDetail() {
   const [loading, setLoading] = useState(true);
   const [editOpen, setEditOpen] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  const [statusAction, setStatusAction] = useState<StatusAction | null>(null);
+  const [statusReason, setStatusReason] = useState('');
 
   useEffect(() => {
     if (!id) return;
@@ -60,6 +73,23 @@ export default function SupplierDetail() {
     });
     return () => { active = false; };
   }, [id, reloadKey]);
+
+  const applyStatusAction = async () => {
+    if (!statusAction || !supplier) return;
+    if (statusAction !== 'reactivate' && !statusReason.trim()) {
+      toast.error('Le motif est obligatoire.');
+      return;
+    }
+    try {
+      const saved = await suppliersMockService.setStatus(supplier.id, STATUS_TARGET[statusAction], statusReason.trim() || undefined);
+      toast.success(`${saved.name} : ${STATUS_LABEL[statusAction].toLowerCase()} enregistré`);
+      setStatusAction(null);
+      setStatusReason('');
+      setReloadKey(k => k + 1);
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : 'Changement de statut impossible');
+    }
+  };
 
   if (loading) return <DashboardLayout><PageSkeleton /></DashboardLayout>;
   if (!supplier) return <DashboardLayout><div className="text-muted-foreground">Fournisseur introuvable</div></DashboardLayout>;
@@ -97,9 +127,24 @@ export default function SupplierDetail() {
                 </div>
               </div>
               <Can permission="suppliers.update">
-                <button onClick={() => setEditOpen(true)} className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-primary/10 text-primary text-xs hover:bg-primary/20">
-                  <Pencil className="w-3.5 h-3.5" /> Modifier
-                </button>
+                <div className="flex flex-col items-end gap-2">
+                  <button onClick={() => setEditOpen(true)} className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-primary/10 text-primary text-xs hover:bg-primary/20">
+                    <Pencil className="w-3.5 h-3.5" /> Modifier
+                  </button>
+                  <div className="flex gap-1.5 flex-wrap justify-end">
+                    {isSupplierEligible(supplier) ? (
+                      <>
+                        <button onClick={() => { setStatusReason(''); setStatusAction('suspend'); }} className="px-2 py-1 rounded-lg bg-orange-500/10 text-orange-400 text-[11px] hover:bg-orange-500/20">Suspendre</button>
+                        <button onClick={() => { setStatusReason(''); setStatusAction('blacklist'); }} className="px-2 py-1 rounded-lg bg-red-500/10 text-red-400 text-[11px] hover:bg-red-500/20">Blacklister</button>
+                      </>
+                    ) : (
+                      <button onClick={() => { setStatusReason(''); setStatusAction('reactivate'); }} className="px-2 py-1 rounded-lg bg-green-500/10 text-green-400 text-[11px] hover:bg-green-500/20">Réactiver (explicite)</button>
+                    )}
+                  </div>
+                  {!isSupplierEligible(supplier) && (
+                    <p className="text-[11px] text-orange-400 max-w-[220px] text-right">{supplierBlockReason(supplier)} Nouvelles commandes bloquées.</p>
+                  )}
+                </div>
               </Can>
             </div>
           </div>
@@ -229,6 +274,25 @@ export default function SupplierDetail() {
           </div>
         </div>
       </div>
+
+      <Dialog open={!!statusAction} onOpenChange={o => { if (!o) { setStatusAction(null); setStatusReason(''); } }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader><DialogTitle>{statusAction ? STATUS_LABEL[statusAction] : ''} · {supplier.name}</DialogTitle></DialogHeader>
+          {statusAction !== 'reactivate' ? (
+            <Field label="Motif" required>
+              <TextArea rows={3} value={statusReason} onChange={e => setStatusReason(e.target.value)} placeholder="Motif de la suspension / du blacklistage…" />
+            </Field>
+          ) : (
+            <p className="text-xs text-muted-foreground">La réactivation est volontaire et tracée ; elle n’est pas une simple bascule.</p>
+          )}
+          <div className="flex gap-2 pt-2">
+            <button type="button" onClick={() => { setStatusAction(null); setStatusReason(''); }}
+              className="flex-1 h-9 rounded-xl border border-border text-sm hover:bg-muted/50">Annuler</button>
+            <button type="button" onClick={() => void applyStatusAction()}
+              className="flex-1 h-9 rounded-xl bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90">Confirmer</button>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <SupplierForm
         open={editOpen}

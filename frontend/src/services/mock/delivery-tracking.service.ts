@@ -5,6 +5,7 @@
 import { storageGet, storageSet, generateId } from './storage.service';
 import { MOCK_SUPPLIERS } from '@/mocks/suppliers.mock';
 import { MOCK_PROJECTS } from '@/mocks/projects.mock';
+import { supplierBlockReason, type StoredSupplier } from './suppliers.mock-service';
 
 export type OrderStatus = 'pending' | 'in_transit' | 'delivered' | 'cancelled';
 export type PaymentStatus = 'unpaid' | 'paid';
@@ -59,6 +60,11 @@ const KEY = 'delivery_orders';
 function getOrders(): DeliveryOrder[] { return storageGet<DeliveryOrder[]>(KEY, []); }
 function saveOrders(d: DeliveryOrder[]): void { storageSet(KEY, d); }
 
+function getStoredSupplier(id: string): StoredSupplier | undefined {
+  const list = storageGet<StoredSupplier[]>('suppliers', MOCK_SUPPLIERS, (value): value is StoredSupplier[] => Array.isArray(value));
+  return list.find(s => s.id === id);
+}
+
 // ── Haversine distance ──────────────────────────────────────
 function haversine(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const R = 6371;
@@ -87,11 +93,14 @@ export interface CreateOrderInput {
 
 export const deliveryTrackingService = {
   createOrder(input: CreateOrderInput): DeliveryOrder {
-    const supplier = MOCK_SUPPLIERS.find(s => s.id === input.supplierId);
+    const supplier = getStoredSupplier(input.supplierId);
     const site = MOCK_PROJECTS.find(p => p.id === input.siteId);
 
+    const blockReason = supplier ? supplierBlockReason(supplier) : 'Fournisseur introuvable.';
+    if (blockReason) throw new Error(`${blockReason} Impossible de créer une commande.`);
     if (!supplier?.latitude || !supplier?.longitude) throw new Error('Fournisseur sans coordonnées GPS.');
     if (!site?.latitude || !site?.longitude) throw new Error('Chantier sans coordonnées GPS.');
+    if (!Number.isFinite(input.quantity) || input.quantity <= 0) throw new Error('Quantité invalide.');
 
     const distanceKm = Math.round(haversine(site.latitude, site.longitude, supplier.latitude, supplier.longitude) * 10) / 10;
     const durationMin = Math.round((distanceKm / 60) * 60); // ~60 km/h
@@ -194,7 +203,7 @@ export const deliveryTrackingService = {
     };
 
     if (arrived && order.status !== 'delivered') {
-      const supplierName = MOCK_SUPPLIERS.find(s => s.id === order.supplierId)?.name.split('–')[0].trim() ?? 'fournisseur';
+      const supplierName = getStoredSupplier(order.supplierId)?.name.split('–')[0].trim() ?? 'fournisseur';
       const msg: ChatMessage = {
         id: generateId('msg'),
         sender: 'system',

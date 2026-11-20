@@ -13,18 +13,18 @@ import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { EmptyState } from '@/components/common/EmptyState';
 import { Can } from '@/components/common/PermissionGate';
 import { useModulePermissions } from '@/hooks/usePermission';
-import { employeesMockService } from '@/services/mock/employees.mock-service';
+import { employeesMockService, type EmployeeHistoryEntry } from '@/services/mock/employees.mock-service';
 import { projectsMockService } from '@/services/mock/projects.mock-service';
-import { auditMockService } from '@/services/mock/audit.mock-service';
 import EmployeeForm from './EmployeeForm';
-import { MOCK_PROJECTS } from '@/mocks/projects.mock';
 import type { Employee, Team, Project } from '@/types';
 import { toast } from 'sonner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Field, SelectInput, TextInput } from '@/components/common/FormFields';
 
-function EmployeeCard({ emp, canUpdate, canDelete, onEdit, onToggle, onDelete, onView }: {
+function EmployeeCard({ emp, projects, canUpdate, canDelete, onEdit, onToggle, onDelete, onView }: {
   emp: Employee;
+  projects: Project[];
   canUpdate: boolean;
   canDelete: boolean;
   onEdit: (e: Employee) => void;
@@ -32,7 +32,7 @@ function EmployeeCard({ emp, canUpdate, canDelete, onEdit, onToggle, onDelete, o
   onDelete: (e: Employee) => void;
   onView: (e: Employee) => void;
 }) {
-  const projectNames = MOCK_PROJECTS.filter(p => emp.projectIds.includes(p.id)).map(p => p.name);
+  const projectNames = projects.filter(p => emp.projectIds.includes(p.id)).map(p => p.name);
   return (
     <div className="glass-card p-5 hover:shadow-lg transition-all group">
       <div className="flex items-start gap-3 mb-3">
@@ -91,9 +91,17 @@ export default function Employees() {
   const [siteFilter, setSiteFilter] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<Employee | null>(null);
   const [selectedEmployee, setSelectedEmployee] = useState<Employee | null>(null);
+  const [employeeHistory, setEmployeeHistory] = useState<EmployeeHistoryEntry[]>([]);
   const [formOpen, setFormOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<Employee | null>(null);
   const [tab, setTab] = useState('employees');
+  const [teamFormOpen, setTeamFormOpen] = useState(false);
+  const [editTeam, setEditTeam] = useState<Team | null>(null);
+  const [teamDraft, setTeamDraft] = useState({
+    name: '', specialty: '', projectId: '', leadId: '', memberIds: [] as string[], status: 'active' as Team['status'],
+  });
+  const [deleteTeamTarget, setDeleteTeamTarget] = useState<Team | null>(null);
+  const [savingTeam, setSavingTeam] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -142,13 +150,9 @@ export default function Employees() {
     if (!deleteTarget) return;
     try {
       await employeesMockService.delete(deleteTarget.id);
-      await auditMockService.log({
-        userId: 'u1', action: 'DELETE', module: 'Employees', resourceId: deleteTarget.id, resourceType: 'Employee',
-        description: `Suppression employé ${deleteTarget.firstName} ${deleteTarget.lastName}`, ipAddress: '192.168.1.10', severity: 'warning',
-      });
       toast.success('Employé supprimé');
-    } catch {
-      toast.error('Suppression impossible');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Suppression impossible');
     }
     setDeleteTarget(null);
     load();
@@ -159,8 +163,66 @@ export default function Employees() {
       const updated = await employeesMockService.toggleStatus(emp.id);
       toast.success(updated.status === 'inactive' ? 'Employé désactivé' : 'Employé réactivé');
       load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Action impossible');
+    }
+  };
+
+  const openTeamForm = (team?: Team) => {
+    setEditTeam(team ?? null);
+    setTeamDraft(team ? {
+      name: team.name, specialty: team.specialty, projectId: team.projectId, leadId: team.leadId,
+      memberIds: [...team.memberIds], status: team.status,
+    } : { name: '', specialty: '', projectId: '', leadId: '', memberIds: [], status: 'active' });
+    setTeamFormOpen(true);
+  };
+
+  const saveTeam = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!teamDraft.name.trim() || !teamDraft.projectId) {
+      toast.error('Le nom et le projet de l\'équipe sont requis');
+      return;
+    }
+    setSavingTeam(true);
+    try {
+      const payload = {
+        name: teamDraft.name.trim(),
+        specialty: teamDraft.specialty.trim() || 'Général',
+        projectId: teamDraft.projectId,
+        leadId: teamDraft.leadId,
+        memberIds: teamDraft.memberIds,
+        status: teamDraft.status,
+      };
+      if (editTeam) await employeesMockService.updateTeam(editTeam.id, payload);
+      else await employeesMockService.createTeam(payload);
+      toast.success(editTeam ? 'Équipe mise à jour' : 'Équipe créée');
+      setTeamFormOpen(false);
+      load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Enregistrement impossible');
+    } finally {
+      setSavingTeam(false);
+    }
+  };
+
+  const deleteTeam = async () => {
+    if (!deleteTeamTarget) return;
+    try {
+      await employeesMockService.deleteTeam(deleteTeamTarget.id);
+      toast.success('Équipe supprimée');
+      setDeleteTeamTarget(null);
+      load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Suppression impossible');
+    }
+  };
+
+  const viewEmployee = async (emp: Employee) => {
+    setSelectedEmployee(emp);
+    try {
+      setEmployeeHistory(await employeesMockService.getHistory(emp.id));
     } catch {
-      toast.error('Action impossible');
+      setEmployeeHistory([]);
     }
   };
 
@@ -233,12 +295,12 @@ export default function Employees() {
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
               {employees.map(emp => (
                 <EmployeeCard
-                  key={emp.id} emp={emp}
+                  key={emp.id} emp={emp} projects={projects}
                   canUpdate={can.update === true} canDelete={can.delete === true}
                   onEdit={e => { setEditTarget(e); setFormOpen(true); }}
                   onToggle={handleToggle}
                   onDelete={e => setDeleteTarget(e)}
-                  onView={e => setSelectedEmployee(e)}
+                  onView={viewEmployee}
                 />
               ))}
             </div>
@@ -246,6 +308,16 @@ export default function Employees() {
         </TabsContent>
 
         <TabsContent value="teams">
+          <div className="flex justify-end mb-4">
+            <Can permission="employees.create">
+              <button onClick={() => openTeamForm()} className="flex items-center gap-2 px-4 py-2 rounded-xl bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90">
+                <Plus className="w-4 h-4" /> Nouvelle équipe
+              </button>
+            </Can>
+          </div>
+          {teams.length === 0 ? (
+            <EmptyState icon={<UsersRound className="w-8 h-8" />} title="Aucune équipe" description="Créez une équipe pour l'affecter à un chantier." />
+          ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {teams.map(team => {
               const lead = allEmployees.find(e => e.id === team.leadId);
@@ -281,10 +353,19 @@ export default function Employees() {
                     })}
                     {memberCount > 5 && <div className="w-7 h-7 rounded-full bg-muted flex items-center justify-center text-[10px] -ml-1 border-2 border-card">+{memberCount - 5}</div>}
                   </div>
+                  <Can permission="employees.update">
+                    <div className="flex gap-2 mt-4">
+                      <button onClick={() => openTeamForm(team)} className="flex-1 flex items-center justify-center gap-1 py-1.5 rounded-lg bg-muted/50 text-xs hover:bg-muted"><Pencil className="w-3 h-3" /> Modifier</button>
+                      <Can permission="employees.delete">
+                        <button onClick={() => setDeleteTeamTarget(team)} className="py-1.5 px-2.5 rounded-lg bg-destructive/10 text-destructive text-xs hover:bg-destructive/20"><Trash2 className="w-3 h-3" /></button>
+                      </Can>
+                    </div>
+                  </Can>
                 </div>
               );
             })}
           </div>
+          )}
         </TabsContent>
       </Tabs>
 
@@ -333,6 +414,16 @@ export default function Employees() {
                   <div className="flex flex-wrap gap-1">{selectedEmployee.certifications.map(c => <span key={c} className="text-xs px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">{c}</span>)}</div>
                 </div>
               )}
+              <div>
+                <p className="text-xs font-medium text-muted-foreground mb-1.5">Historique</p>
+                {employeeHistory.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">Aucun événement enregistré.</p>
+                ) : employeeHistory.slice(0, 5).map(entry => (
+                  <p key={entry.id} className="text-[11px] text-muted-foreground">
+                    {new Date(entry.at).toLocaleDateString('fr-FR')} · {entry.summary}
+                  </p>
+                ))}
+              </div>
               <div className="flex gap-2 pt-1">
                 <Can permission="employees.update">
                   <button onClick={() => { const e = selectedEmployee; setSelectedEmployee(null); setEditTarget(e); setFormOpen(true); }} className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl bg-primary/10 text-primary text-sm hover:bg-primary/20"><Pencil className="w-4 h-4" />Modifier</button>
@@ -345,6 +436,74 @@ export default function Employees() {
           )}
         </DialogContent>
       </Dialog>
+
+      <Dialog open={teamFormOpen} onOpenChange={setTeamFormOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader><DialogTitle>{editTeam ? 'Modifier l’équipe' : 'Nouvelle équipe'}</DialogTitle></DialogHeader>
+          <form onSubmit={saveTeam} className="space-y-4">
+            <Field label="Nom de l'équipe" required>
+              <TextInput value={teamDraft.name} onChange={e => setTeamDraft(d => ({ ...d, name: e.target.value }))} />
+            </Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Spécialité">
+                <TextInput value={teamDraft.specialty} onChange={e => setTeamDraft(d => ({ ...d, specialty: e.target.value }))} />
+              </Field>
+              <Field label="Projet" required>
+                <SelectInput
+                  value={teamDraft.projectId}
+                  onChange={e => setTeamDraft(d => ({ ...d, projectId: e.target.value }))}
+                  placeholder="Choisir…"
+                  options={projects.map(p => ({ value: p.id, label: p.name }))}
+                />
+              </Field>
+            </div>
+            <Field label="Responsable">
+              <SelectInput
+                value={teamDraft.leadId}
+                onChange={e => setTeamDraft(d => ({ ...d, leadId: e.target.value }))}
+                placeholder="Aucun"
+                options={allEmployees.map(e => ({ value: e.id, label: `${e.firstName} ${e.lastName}` }))}
+              />
+            </Field>
+            <Field label={`Membres (${teamDraft.memberIds.length})`}>
+              <div className="max-h-40 overflow-y-auto rounded-xl border border-border bg-muted/20 p-2 grid grid-cols-2 gap-1">
+                {allEmployees.map(emp => {
+                  const on = teamDraft.memberIds.includes(emp.id);
+                  return (
+                    <button
+                      type="button"
+                      key={emp.id}
+                      onClick={() => setTeamDraft(d => ({
+                        ...d,
+                        memberIds: on ? d.memberIds.filter(id => id !== emp.id) : [...d.memberIds, emp.id],
+                      }))}
+                      className={`text-left px-2 py-1.5 rounded-lg text-xs border ${on ? 'border-primary/40 bg-primary/10 text-foreground' : 'border-transparent text-muted-foreground hover:bg-muted/40'}`}
+                    >
+                      {emp.firstName} {emp.lastName}
+                    </button>
+                  );
+                })}
+              </div>
+            </Field>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setTeamFormOpen(false)} className="px-4 py-2 rounded-xl border border-border text-sm">Annuler</button>
+              <button type="submit" disabled={savingTeam} className="px-4 py-2 rounded-xl bg-primary text-primary-foreground text-sm disabled:opacity-60">
+                {savingTeam ? 'Enregistrement…' : 'Enregistrer'}
+              </button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <ConfirmDialog
+        open={!!deleteTeamTarget}
+        onOpenChange={o => !o && setDeleteTeamTarget(null)}
+        title="Supprimer l'équipe"
+        description={`Supprimer l'équipe « ${deleteTeamTarget?.name} » ? Les employés restent affectés à leurs projets.`}
+        confirmLabel="Supprimer"
+        variant="destructive"
+        onConfirm={deleteTeam}
+      />
 
       <EmployeeForm open={formOpen} onOpenChange={setFormOpen} employee={editTarget} onSaved={load} />
 

@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { Building2, MapPin, Calendar, Users, ArrowLeft, TrendingUp, Activity, Trash2, Save, Plus, Loader2 } from 'lucide-react';
+import { Building2, MapPin, Calendar, Users, ArrowLeft, TrendingUp, Activity, Trash2, Save, Plus, Loader2, History, ShieldAlert } from 'lucide-react';
 import DashboardLayout from '@/components/dashboard/DashboardLayout';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { PageSkeleton } from '@/components/common/LoadingSkeleton';
@@ -8,14 +8,13 @@ import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { MapView } from '@/components/common/MapView';
 import { Field, SelectInput, TextInput } from '@/components/common/FormFields';
 import { Can } from '@/components/common/PermissionGate';
-import { projectsMockService } from '@/services/mock/projects.mock-service';
+import { projectsMockService, type ProjectHistoryEntry } from '@/services/mock/projects.mock-service';
 import { planningMockService } from '@/services/mock/planning.mock-service';
 import { incidentsMockService } from '@/services/mock/incidents.mock-service';
+import { clientsMockService } from '@/services/mock/clients.mock-service';
+import { employeesMockService } from '@/services/mock/employees.mock-service';
 import { usersMockService } from '@/services/mock/users.mock-service';
-import { MOCK_CLIENTS } from '@/mocks/clients.mock';
-import { MOCK_USERS } from '@/mocks/users.mock';
-import { MOCK_EMPLOYEES } from '@/mocks/employees.mock';
-import type { Project, ProjectStatus, Task, TaskPriority, Incident } from '@/types';
+import type { Client, Employee, Project, ProjectStatus, Task, TaskPriority, Incident } from '@/types';
 import { toast } from 'sonner';
 
 const STATUS_OPTIONS: Array<{ value: ProjectStatus; label: string }> = [
@@ -40,8 +39,12 @@ export default function ProjectDetail() {
   const navigate = useNavigate();
 
   const [project, setProject] = useState<Project | null>(null);
+  const [clients, setClients] = useState<Client[]>([]);
+  const [employees, setEmployees] = useState<Employee[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [incidents, setIncidents] = useState<Incident[]>([]);
+  const [history, setHistory] = useState<ProjectHistoryEntry[]>([]);
+  const [tab, setTab] = useState<'overview' | 'planning' | 'incidents' | 'history'>('overview');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState<null | 'status' | 'progress' | 'manager' | 'task'>(null);
 
@@ -59,16 +62,25 @@ export default function ProjectDetail() {
       projectsMockService.getById(id),
       planningMockService.getAll(id),
       incidentsMockService.list({ projectId: id }),
-    ]).then(([p, t, i]) => {
+      clientsMockService.getAll(),
+      employeesMockService.getAll(),
+      projectsMockService.getHistory(id),
+    ]).then(([p, t, i, clientList, employeeList, projectHistory]) => {
       setProject(p);
       setTasks(t);
       setIncidents(i.data);
+      setClients(clientList);
+      setEmployees(employeeList);
+      setHistory(projectHistory);
       if (p) {
         setStatusValue(p.status);
         setProgressValue(p.progress);
         setPmValue(p.projectManagerId);
         setSiteValue(p.siteManagerId);
       }
+      setLoading(false);
+    }).catch((error: unknown) => {
+      toast.error(error instanceof Error ? error.message : 'Chargement du projet impossible');
       setLoading(false);
     });
   };
@@ -96,8 +108,8 @@ export default function ProjectDetail() {
   const addTask = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!id) return;
-    if (!taskForm.title.trim() || !taskForm.dueDate) {
-      toast.error('Titre et échéance requis');
+    if (!taskForm.title.trim() || !taskForm.dueDate || !taskForm.assigneeId) {
+      toast.error('Titre, échéance et employé affecté requis');
       return;
     }
     setSaving('task');
@@ -129,18 +141,22 @@ export default function ProjectDetail() {
 
   const handleDelete = async () => {
     if (!id) return;
-    await projectsMockService.delete(id);
-    toast.success('Projet supprimé');
-    navigate('/projects');
+    try {
+      await projectsMockService.delete(id, 'Suppression demandée depuis la fiche projet');
+      toast.success('Projet masqué et conservé dans l\'historique');
+      navigate('/projects');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Suppression impossible');
+    }
   };
 
   if (loading) return <DashboardLayout><PageSkeleton /></DashboardLayout>;
   if (!project) return <DashboardLayout><div className="text-muted-foreground">Projet introuvable</div></DashboardLayout>;
 
-  const client = MOCK_CLIENTS.find(c => c.id === project.clientId);
-  const projectManager = MOCK_USERS.find(u => u.id === project.projectManagerId);
-  const siteManager = MOCK_USERS.find(u => u.id === project.siteManagerId);
-  const teamMembers = MOCK_EMPLOYEES.filter(e => project.employeeIds.includes(e.id));
+  const client = clients.find(c => c.id === project.clientId);
+  const projectManager = users.find(u => u.id === project.projectManagerId);
+  const siteManager = users.find(u => u.id === project.siteManagerId);
+  const teamMembers = employees.filter(e => project.employeeIds.includes(e.id));
   const budgetPct = project.budget > 0 ? Math.round((project.spent / project.budget) * 100) : 0;
   const doneTasks = tasks.filter(t => t.status === 'DONE').length;
 
@@ -158,6 +174,23 @@ export default function ProjectDetail() {
             <Trash2 className="w-4 h-4" /> Supprimer
           </button>
         </Can>
+      </div>
+
+      <div className="flex flex-wrap gap-2 mb-4">
+        {([
+          ['overview', 'Aperçu'],
+          ['planning', 'Planning'],
+          ['incidents', 'Incidents'],
+          ['history', 'Historique'],
+        ] as const).map(([key, label]) => (
+          <button
+            key={key}
+            onClick={() => setTab(key)}
+            className={`px-3 py-1.5 rounded-xl text-sm transition-colors ${tab === key ? 'bg-primary text-primary-foreground' : 'border border-border text-muted-foreground hover:bg-muted/50'}`}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
       <div className="glass-card p-6 mb-6">
@@ -205,6 +238,7 @@ export default function ProjectDetail() {
         </div>
       </div>
 
+      {tab === 'overview' && (<>
       <Can permission="projects.update">
         <div className="grid lg:grid-cols-3 gap-4 mb-6">
           <div className="glass-card p-4 space-y-3">
@@ -280,7 +314,9 @@ export default function ProjectDetail() {
           ))}
         </div>
       </div>
+      </>)}
 
+      {tab === 'planning' && (
       <div className="glass-card p-5">
         <div className="flex items-center justify-between gap-3 mb-4">
           <h3 className="text-sm font-semibold flex items-center gap-2"><Calendar className="w-4 h-4 text-primary" /> Planning ({tasks.length} tâches)</h3>
@@ -326,12 +362,47 @@ export default function ProjectDetail() {
           ))}
         </div>
       </div>
+      )}
+
+      {tab === 'incidents' && (
+        <div className="glass-card p-5 space-y-3">
+          <h3 className="text-sm font-semibold flex items-center gap-2"><ShieldAlert className="w-4 h-4 text-primary" /> Incidents du chantier ({incidents.length})</h3>
+          {incidents.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Aucun incident déclaré sur ce projet.</p>
+          ) : incidents.map(incident => (
+            <div key={incident.id} className="flex items-center justify-between gap-3 rounded-lg border border-border/60 p-3">
+              <div className="min-w-0">
+                <p className="text-xs font-mono text-muted-foreground">{incident.reference}</p>
+                <p className="text-sm font-medium truncate">{incident.title}</p>
+              </div>
+              <StatusBadge status={incident.status} size="sm" />
+            </div>
+          ))}
+        </div>
+      )}
+
+      {tab === 'history' && (
+        <div className="glass-card p-5 space-y-3">
+          <h3 className="text-sm font-semibold flex items-center gap-2"><History className="w-4 h-4 text-primary" /> Historique du projet</h3>
+          {history.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Aucune modification enregistrée.</p>
+          ) : history.map(entry => (
+            <div key={entry.id} className="flex items-start justify-between gap-3 border-b border-border/40 pb-2 last:border-0">
+              <div>
+                <p className="text-sm font-medium">{entry.summary}</p>
+                <p className="text-xs text-muted-foreground">Par {entry.by} · {new Date(entry.at).toLocaleString('fr-FR')}</p>
+              </div>
+              <span className="text-[10px] uppercase text-muted-foreground">{entry.action}</span>
+            </div>
+          ))}
+        </div>
+      )}
 
       <ConfirmDialog
         open={deleteOpen}
         onOpenChange={o => !o && setDeleteOpen(false)}
         title="Supprimer le projet"
-        description={`Supprimer "${project.name}" est définitif. Les tâches et mouvements liés restent dans les autres modules.`}
+        description={`Masquer "${project.name}" ? Le projet et son historique resteront conservés et pourront être restaurés depuis la corbeille.`}
         confirmLabel="Supprimer"
         variant="destructive"
         onConfirm={handleDelete}

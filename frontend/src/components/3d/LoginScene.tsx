@@ -49,7 +49,10 @@ function Building({ position, height, color, delay = 0, width = 1.4 }: {
       bodyRef.current.position.y = (height * eased) / 2 - 0.5;
     }
     if (glowRef.current) {
-      glowRef.current.material.opacity = eased * (0.12 + Math.sin(clock.getElapsedTime() * 1.2 + delay) * 0.04);
+      const material = glowRef.current.material;
+      if (!Array.isArray(material)) {
+        material.opacity = eased * (0.12 + Math.sin(clock.getElapsedTime() * 1.2 + delay) * 0.04);
+      }
     }
   });
 

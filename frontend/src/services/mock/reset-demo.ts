@@ -1,6 +1,7 @@
 // ============================================================
 // SmartSite AI – Demo Data Reset
-// Restores all localStorage data to initial mock state
+// Restores every mock collection while keeping the current session
+// and UI preferences (language/theme) intact.
 // ============================================================
 import { storageClear } from './storage.service';
 import { usePermissionsStore } from '@/stores/permissions-store';
@@ -18,9 +19,13 @@ import { aiMockService } from './ai.mock-service';
 import { auditMockService } from './audit.mock-service';
 import { permissionsMockService } from './permissions.mock-service';
 import { toolCallingMockService } from './tool-calling.mock-service';
+import { settingsMockService } from './settings.mock-service';
+
+/** Keys preserved across a data reset: active demo session + UI preferences only. */
+const PRESERVED_KEYS = ['auth', 'auth_session', 'ui'];
 
 export function resetAllDemoData(): void {
-  storageClear();
+  storageClear(PRESERVED_KEYS);
   usersMockService.resetToDefaults();
   projectsMockService.resetToDefaults();
   employeesMockService.resetToDefaults();
@@ -31,10 +36,12 @@ export function resetAllDemoData(): void {
   planningMockService.resetToDefaults();
   incidentsMockService.resetToDefaults();
   notificationsMockService.resetToDefaults();
+  notificationsMockService.resetPortalMessaging();
   aiMockService.resetToDefaults();
   auditMockService.resetToDefaults();
   permissionsMockService.resetToDefaults();
   toolCallingMockService.resetToDefaults();
+  settingsMockService.resetToDefaults();
   usePermissionsStore.getState().reload();
   console.info('[SmartSite AI] Demo data has been reset to initial state.');
 }

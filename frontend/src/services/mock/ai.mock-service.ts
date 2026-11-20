@@ -1,14 +1,16 @@
 import type {
   Conversation, Message, AIPrediction, RagDocument, CVAnalysis,
-  Project, Task, Material, StockMovement, Incident, PurchaseOrder,
+  Project, Task, Material, StockMovement, Incident, PurchaseOrder, Client, Supplier,
 } from '@/types';
 import { MOCK_CONVERSATIONS, MOCK_RAG_DOCUMENTS, MOCK_CV_ANALYSES } from '@/mocks/ai-data.mock';
 import { sleep, storageGet, storageSet, generateId } from './storage.service';
 import { projectsMockService } from './projects.mock-service';
 import { planningMockService } from './planning.mock-service';
-import { materialsMockService } from './materials.mock-service';
+import { materialsMockService, availableStock } from './materials.mock-service';
 import { incidentsMockService } from './incidents.mock-service';
 import { procurementMockService } from './procurement.mock-service';
+import { clientsMockService } from './clients.mock-service';
+import { suppliersMockService } from './suppliers.mock-service';
 import {
   ragSearch, synthesizeAnswer, ragCorpusStats, RAG_CATEGORY_LABELS, RAG_CORPUS,
   type RagSearchResult, type RagFilters,
@@ -20,6 +22,7 @@ const CV_KEY = 'cv_analyses';
 const CV_REVIEW_KEY = 'cv_reviews';
 const RAG_HISTORY_KEY = 'rag_history';
 const PRED_ACTION_KEY = 'prediction_actions';
+const CV_QUOTA = 12;
 
 function getConversations(): Conversation[] { return storageGet<Conversation[]>(CONV_KEY, MOCK_CONVERSATIONS); }
 function saveConversations(d: Conversation[]): void { storageSet(CONV_KEY, d); }
@@ -86,80 +89,98 @@ const SUGGESTED_PROMPTS = [
   'Recommande des actions d\'approvisionnement urgentes',
 ];
 
-const AI_RESPONSE_TEMPLATES: Record<string, string> = {
-  default: `Je suis **SmartSite AI Copilot**, votre assistant intelligent pour la gestion de chantier.
+/**
+ * Local deterministic answers: every number below is read from the live demo
+ * services at the moment the question is sent. No template stores a figure.
+ */
+function copilotAnswer(question: string, d: Dataset, projectId?: string): string {
+  const msg = question.toLocaleLowerCase('fr-FR');
+  const scoped = projectId ? d.projects.filter(p => p.id === projectId) : d.projects;
+  const project = scoped[0];
+  const scopeLabel = project ? `${project.code} · ${project.name}` : 'l\'ensemble du portefeuille';
+  const ref = (label: string, ids: string[]) => ids.length > 0
+    ? `\n\n_Références : ${label} — ${ids.slice(0, 6).join(', ')}${ids.length > 6 ? '…' : ''}._`
+    : '';
+  const disclaimer = '\n\n_Simulation locale : règles déterministes sur les données de démonstration, aucun appel à un LLM._';
 
-Je peux vous aider à :
-- 📊 **Analyser** l'état de vos projets et anticiper les risques
-- 📦 **Optimiser** votre gestion des stocks et approvisionnements  
-- 🔧 **Coordonner** vos équipes et planifier vos tâches
-- 🛡️ **Prévenir** les incidents et améliorer la sécurité
-- 📈 **Prédire** les tendances grâce au machine learning
-
-**Posez-moi une question sur vos projets pour commencer.**`,
-
-  analyse_projets: `## Analyse des projets en cours
-
-J'ai analysé vos **8 projets actifs** sur la base des données disponibles.
-
-### Résumé exécutif
-
-| Statut | Nombre | Budget |
-|--------|--------|--------|
-| ✅ On-Track | 3 | 35.5 M DT |
-| ⚠️ At-Risk | 2 | 23.5 M DT |
-| 🔴 Delayed | 1 | 6.2 M DT |
-| 📋 Planning | 1 | 5.5 M DT |
-| ✅ Completed | 1 | 3.2 M DT |
-
-### Points critiques nécessitant une attention immédiate
-
-**1. Medina Mall (PRJ-2024-002)** – *At-Risk* ⚠️
-- Avancement : 55% vs 68% planifié → retard de 13%
-- Incident béton non-conforme en investigation
-- Prédiction dépassement budget : +8%
-
-**2. Charguia III (PRJ-2024-004)** – *Delayed* 🔴
-- Avancement : 88% mais délai contractuel dépassé
-- Ressources insuffisantes pour clôture rapide
-
-### Recommandations
-1. Planifier une réunion de crise Medina Mall cette semaine
-2. Mobiliser ressources supplémentaires Charguia III
-3. Revoir le planning détaillé Les Pins Niveaux 6-9`,
-
-  rupture_stock: `## Analyse des risques de rupture de stock
-
-### 🔴 Rupture imminente (< 2 semaines)
-
-**Acier HA Fe500D Ø16** *(MAT-ACI-002)*
-- Stock actuel : **28 tonnes** / Minimum : 8 tonnes
-- Consommation hebdomadaire : ~5 tonnes
-- **Date rupture estimée : 18 novembre 2026**
-- ⚡ Action : Commander 30 tonnes chez TUNISACIER (délai 5j)
-
-### ⚠️ Risque modéré (2-4 semaines)
-
-**Ciment Portland CEM I 42.5** *(MAT-BET-001)*
-- Stock : 1200 sacs / Consommation : ~200 sacs/sem
-- Rupture estimée fin novembre
-- Action : Commander 2000 sacs avant le 15/11
-
-### ✅ Stock correct
-Les 23 autres matériaux du catalogue ont des niveaux satisfaisants.
-
-*Analyse effectuée par SmartSite-ML v2.3.1 – Confiance 91%*`,
-};
-
-function generateMockResponse(userMessage: string): string {
-  const msg = userMessage.toLowerCase();
-  if (msg.includes('projet') || msg.includes('analyse') || msg.includes('état')) {
-    return AI_RESPONSE_TEMPLATES['analyse_projets'];
+  if (/fournisseur|approvisionn|achat|commande/.test(msg)) {
+    const pending = d.orders.filter(o => o.status === 'PENDING_APPROVAL');
+    const ranked = [...d.suppliers]
+      .filter(s => s.status === 'active')
+      .map(s => ({ s, score: Math.round((s.reliabilityScore + s.qualityScore + (100 - s.deliveryTime)) / 3) }))
+      .sort((a, b) => b.score - a.score);
+    const lines = ranked.slice(0, 5).map(({ s, score }, i) =>
+      `${i + 1}. ${s.name} — indice local ${score}/100 (fiabilité ${s.reliabilityScore}, qualité ${s.qualityScore}, délai ${s.deliveryTime} j)`);
+    const summary = pending.length > 0
+      ? `${pending.length} bon(s) de commande attendent une approbation (${fmtMoney(pending.reduce((sum, o) => sum + o.totalAmount, 0))}).`
+      : 'Aucun bon de commande n\'est en attente d\'approbation.';
+    return `## Approvisionnement — ${scopeLabel}\n\n${summary}\n\nFournisseurs actifs classés par règle locale :\n${lines.join('\n') || 'Aucun fournisseur actif.'}${ref('commandes', pending.slice(0, 6).map(o => o.reference))}${disclaimer}`;
   }
-  if (msg.includes('stock') || msg.includes('rupture') || msg.includes('matér')) {
-    return AI_RESPONSE_TEMPLATES['rupture_stock'];
+
+  if (/stock|rupture|matériau|materiau/.test(msg)) {
+    const low = d.materials
+      .map(m => ({ m, available: availableStock(m) }))
+      .filter(({ m, available }) => m.minimumStock > 0 && available <= m.minimumStock * 1.2)
+      .sort((a, b) => a.available - b.available);
+    const lines = low.slice(0, 6).map(({ m, available }) =>
+      `- ${m.name} (${m.code}) : ${available} disponible(s) pour un seuil de ${m.minimumStock} — ${stockoutState(m.id, d)}`);
+    return `## Stocks — ${scopeLabel}\n\n${low.length} référence(s) sous surveillance sur ${d.materials.length} matériaux.\n${lines.join('\n') || '- Aucune alerte de stock.'}\n\nAction proposée : prioriser la commande des références en rupture, puis vérifier les bons de commande en attente.${ref('matériaux', low.slice(0, 6).map(x => x.m.id))}${disclaimer}`;
   }
-  return AI_RESPONSE_TEMPLATES['default'];
+
+  if (/tâche|tache|retard|planning|échéance|echeance/.test(msg)) {
+    const overdue = d.tasks.filter(t =>
+      (!projectId || t.projectId === projectId) &&
+      !['DONE', 'CANCELLED'].includes(t.status) && new Date(t.dueDate).getTime() < d.now);
+    const grouped = new Map<string, number>();
+    overdue.forEach(t => grouped.set(t.projectId, (grouped.get(t.projectId) ?? 0) + 1));
+    const lines = [...grouped.entries()]
+      .map(([id, count]) => `- ${d.projects.find(p => p.id === id)?.name ?? id} : ${count} tâche(s) en retard`)
+      .slice(0, 6);
+    return `## Planning — ${scopeLabel}\n\n${overdue.length} tâche(s) non terminée(s) ont dépassé leur échéance.\n${lines.join('\n') || '- Aucune tâche en retard.'}\n\nAction proposée : examiner d'abord les tâches « BLOCKED », puis rééchelonner les jalons concernés.${ref('tâches', overdue.slice(0, 6).map(t => t.id))}${disclaimer}`;
+  }
+
+  if (/incident|sécurité|securite|qhse|blessure|accident/.test(msg)) {
+    const since = d.now - 30 * DAY;
+    const recent = d.incidents
+      .filter(i => (!projectId || i.projectId === projectId) && new Date(i.reportedAt).getTime() >= since)
+      .sort((a, b) => b.severity.localeCompare(a.severity));
+    const open = recent.filter(i => i.status === 'open' || i.status === 'investigating');
+    return `## QHSE — ${scopeLabel}\n\n${recent.length} incident(s) déclaré(s) sur les 30 derniers jours, dont ${open.length} encore ouvert(s) ou en investigation et ${recent.reduce((s, i) => s + i.injuryCount, 0)} blessure(s).\n${recent.slice(0, 5).map(i => `- ${i.reference} · ${i.title} (${i.severity}, ${i.status})`).join('\n') || '- Aucun incident récent.'}\n\nAction proposée : vérifier les actions correctives en attente et clôturer les investigations anciennes.${ref('incidents', recent.slice(0, 6).map(i => i.id))}${disclaimer}`;
+  }
+
+  if (/budget|coût|cout|dépense|depense|financier/.test(msg)) {
+    const ranked = scoped
+      .map(p => ({ p, rate: p.budget > 0 ? (p.spent / p.budget) * 100 : 0, gap: p.budget > 0 ? (p.spent / p.budget) * 100 - p.progress : 0 }))
+      .sort((a, b) => b.gap - a.gap);
+    return `## Budget — ${scopeLabel}\n\n${fmtMoney(scoped.reduce((s, p) => s + p.budget, 0))} autorisés, ${fmtMoney(scoped.reduce((s, p) => s + p.spent, 0))} engagés.\n${ranked.slice(0, 6).map(({ p, rate, gap }) =>
+      `- ${p.name} : ${Math.round(rate)} % consommés pour ${p.progress} % d'avancement (écart ${Math.round(gap)} pts)`).join('\n') || '- Aucun projet dans le périmètre.'}\n\nAction proposée : instruire d'abord les écarts supérieurs à 10 points.${ref('projets', ranked.slice(0, 6).filter(x => x.gap > 10).map(x => x.p.id))}${disclaimer}`;
+  }
+
+  if (/rapport|synthèse|synthese|bilan|hebdo/.test(msg)) {
+    const active = scoped.filter(isTrackProject);
+    const tasks = d.tasks.filter(t => !projectId || t.projectId === projectId);
+    const overdue = tasks.filter(t => !['DONE', 'CANCELLED'].includes(t.status) && new Date(t.dueDate).getTime() < d.now);
+    const low = d.materials.filter(m => m.minimumStock > 0 && availableStock(m) <= m.minimumStock * 1.2);
+    return `## Synthèse de chantier — ${scopeLabel}\n\n- Chantiers suivis : ${active.length} (${scoped.filter(p => p.status === 'delayed').length} en retard, ${scoped.filter(p => p.status === 'at-risk').length} à risque)\n- Avancement moyen : ${active.length ? Math.round(active.reduce((s, p) => s + p.progress, 0) / active.length) : 0} %\n- Tâches en retard : ${overdue.length} sur ${tasks.length}\n- Matériaux en alerte : ${low.length}\n- Incidents ouverts : ${d.incidents.filter(i => (!projectId || i.projectId === projectId) && ['open', 'investigating'].includes(i.status)).length}\n\nCes indicateurs sont recalculés à partir des services de démonstration ; exportez le rapport depuis la page « Analytiques & Rapports ».${disclaimer}`;
+  }
+
+  if (/projet|chantier|état|etat|analyse|risque/.test(msg)) {
+    const stats = new Map<string, number>();
+    scoped.forEach(p => stats.set(p.status, (stats.get(p.status) ?? 0) + 1));
+    const ranked = [...scoped].sort((a, b) => b.aiRiskScore - a.aiRiskScore).slice(0, 5);
+    const lines = ranked.map(p => {
+      const client = d.clients.find(c => c.id === p.clientId)?.companyName ?? 'Client inconnu';
+      return `- ${p.name} (${p.code}) · ${client} · avancement ${p.progress} % · ${fmtMoney(p.spent)}/${fmtMoney(p.budget)} · risque ${p.aiRiskScore}/100`;
+    });
+    return `## Portefeuille projets — ${scopeLabel}\n\n${scoped.length} chantier(s) : ${[...stats.entries()].map(([status, count]) => `${count} ${status}`).join(', ') || 'aucun'}.\n\nProjets les plus exposés selon la règle locale (score de risque) :\n${lines.join('\n') || '- Aucun projet.'}\n\nAction proposée : examiner les projets « at-risk » et « delayed » en priorité.${ref('projets', ranked.map(p => p.id))}${disclaimer}`;
+  }
+
+  return `## Copilot SmartSite — simulation locale\n\nJe peux calculer une réponse à partir des données de démonstration chargées :\n- ${d.projects.length} projet(s), ${d.tasks.length} tâche(s), ${d.materials.length} matériau(x)\n- ${d.incidents.length} incident(s), ${d.orders.length} bon(s) de commande\n\nEssayez : « quels sont les projets en retard ? », « montre les stocks critiques », « analyse le budget », « liste les incidents récents » ou « compare les fournisseurs ».${disclaimer}`;
+}
+
+function stockoutState(materialId: string, d: Dataset): string {
+  const forecast = stockoutPredictions(d).find(p => p.resourceId === materialId);
+  return forecast ? forecast.prediction : 'à surveiller';
 }
 
 // ============================================================
@@ -197,19 +218,25 @@ interface Dataset {
   movements: StockMovement[];
   incidents: Incident[];
   orders: PurchaseOrder[];
+  clients: Client[];
+  suppliers: Supplier[];
   now: number;
 }
 
 async function loadDataset(): Promise<Dataset> {
-  const [projects, tasks, materials, movements, incPage, orders] = await Promise.all([
+  const [projects, tasks, materials, movements, incPage, orders, clients, suppliers] = await Promise.all([
     projectsMockService.getAll(),
     planningMockService.getAll(),
     materialsMockService.getAll(),
     materialsMockService.getMovements(),
     incidentsMockService.list({ pageSize: 500 }),
     procurementMockService.getAllPOs(),
+    clientsMockService.getAll(),
+    suppliersMockService.getAll(),
   ]);
-  return { projects, tasks, materials, movements, incidents: incPage.data, orders, now: Date.now() };
+  return {
+    projects, tasks, materials, movements, incidents: incPage.data, orders, clients, suppliers, now: Date.now(),
+  };
 }
 
 function delayPredictions(d: Dataset): AIPrediction[] {
@@ -630,11 +657,43 @@ export const aiMockService = {
     saveConversations(getConversations().filter(c => c.id !== id));
   },
 
-  async sendMessage(conversationId: string, content: string): Promise<{ userMsg: Message; assistantMsg: Message }> {
+  async renameConversation(id: string, title: string): Promise<Conversation | null> {
+    await sleep(150);
+    const clean = title.trim();
+    if (!clean) throw new Error('Le titre ne peut pas être vide.');
+    const conversations = getConversations();
+    const idx = conversations.findIndex(c => c.id === id);
+    if (idx === -1) return null;
+    conversations[idx] = { ...conversations[idx], title: clean.slice(0, 80), updatedAt: new Date().toISOString() };
+    saveConversations(conversations);
+    return conversations[idx];
+  },
+
+  async sendMessage(conversationId: string, content: string, projectId?: string): Promise<{ userMsg: Message; assistantMsg: Message }> {
     await sleep(200);
     const conversations = getConversations();
     const idx = conversations.findIndex(c => c.id === conversationId);
     if (idx === -1) throw new Error('Conversation introuvable.');
+
+    const dataset = await loadDataset();
+    const msg = content.toLocaleLowerCase('fr-FR');
+    const toolName = /stock|rupture|matériau|materiau/.test(msg) ? 'getLowStockMaterials'
+      : /fournisseur|approvisionn|commande/.test(msg) ? 'getSupplierPerformance'
+        : /tâche|tache|planning|retard/.test(msg) ? 'getProjectProgress'
+          : /incident|sécurité|securite|qhse/.test(msg) ? 'getProjectDetails'
+            : /budget|coût|cout|dépense/.test(msg) ? 'getBudgetConsumption'
+              : 'getProjectDetails';
+    // Fixed durations: the simulation never depends on Math.random().
+    const toolCalls = [{
+      id: generateId('tc'),
+      name: toolName,
+      parameters: projectId ? { projectId } : { scope: 'portfolio' },
+      status: 'success' as const,
+      result: { simulated: true, rows: toolName === 'getLowStockMaterials'
+        ? dataset.materials.filter(m => m.minimumStock > 0 && availableStock(m) <= m.minimumStock * 1.2).length
+        : toolName === 'getProjectProgress' ? dataset.tasks.length : dataset.projects.length },
+      executionTime: toolName === 'getBudgetConsumption' ? 220 : 140,
+    }];
 
     const userMsg: Message = {
       id: generateId('msg'),
@@ -642,22 +701,22 @@ export const aiMockService = {
       content,
       createdAt: new Date().toISOString(),
     };
-
-    const hasTool = content.toLowerCase().includes('stock') || content.toLowerCase().includes('projet');
-    const toolCalls = hasTool ? [{
-      id: generateId('tc'),
-      name: content.toLowerCase().includes('stock') ? 'get_material_stock' : 'get_project_progress',
-      parameters: { all: true },
-      status: 'success' as const,
-      result: { success: true },
-      executionTime: Math.floor(Math.random() * 300) + 80,
-    }] : undefined;
+    const sources: Message['sources'] = [
+      ...(projectId ? dataset.projects.filter(p => p.id === projectId) : dataset.projects.slice(0, 3)).map(p => ({
+        title: `${p.code} · ${p.name}`, url: `/projects/${p.id}`, relevance: 1,
+      })),
+      ...dataset.materials.filter(m => m.minimumStock > 0 && availableStock(m) <= m.minimumStock * 1.2).slice(0, 2).map(m => ({
+        title: `${m.code} · ${m.name}`, url: '/materials', relevance: 0.9,
+      })),
+      ...dataset.incidents.slice(0, 1).map(i => ({ title: `Incident ${i.reference}`, url: '/incidents', relevance: 0.8 })),
+    ];
 
     const assistantMsg: Message = {
       id: generateId('msg'),
       role: 'assistant',
-      content: generateMockResponse(content),
+      content: copilotAnswer(content, dataset, projectId),
       toolCalls,
+      sources,
       createdAt: new Date(Date.now() + 1500).toISOString(),
     };
 
@@ -865,8 +924,8 @@ export const aiMockService = {
         docs[idx] = {
           ...docs[idx],
           status: 'INDEXED',
-          chunks: Math.floor(Math.random() * 100) + 20,
-          tokens: Math.floor(Math.random() * 40000) + 5000,
+          chunks: 20 + (docs[idx].name.length % 60),
+          tokens: 5000 + (docs[idx].size % 35000),
           indexedAt: new Date().toISOString(),
         };
         saveRagDocs(docs);
@@ -889,8 +948,25 @@ export const aiMockService = {
       .sort((a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime());
   },
 
+  async deleteAnalysis(id: string): Promise<void> {
+    await sleep(200);
+    saveCVAnalyses(getCVAnalyses().filter(a => a.id !== id));
+    saveDetectionReviews(getDetectionReviews().filter(r => r.analysisId !== id));
+  },
+
+  quotaReached(): boolean {
+    return getCVAnalyses().length >= CV_QUOTA;
+  },
+
+  analysisQuota(): number {
+    return CV_QUOTA;
+  },
+
   async analyzeImage(payload: Omit<CVAnalysis, 'id' | 'status' | 'detections' | 'safetyScore' | 'uploadedAt' | 'analyzedAt'>): Promise<CVAnalysis> {
     await sleep(1200);
+    if (getCVAnalyses().length >= CV_QUOTA) {
+      throw new Error(`Quota de démonstration atteint : ${CV_QUOTA} analyses maximum. Supprimez une analyse avant d'en lancer une autre.`);
+    }
     // Detection set per analysis type – boxes are expressed in % of the scene.
     const detectionsByType: Record<CVAnalysis['analysisType'], CVAnalysis['detections']> = {
       ppe: [
@@ -916,18 +992,19 @@ export const aiMockService = {
       ],
     };
 
-    const completed = Math.random() > 0.12;
+    const safetyScoreByType: Record<CVAnalysis['analysisType'], number> = {
+      ppe: 74, site_safety: 82, progress: 88, defect: 68,
+    };
+    const uploadedAt = new Date().toISOString();
     const analysis: CVAnalysis = {
       ...payload,
       id: generateId('cv'),
-      status: completed ? 'completed' : 'failed',
-      detections: completed ? detectionsByType[payload.analysisType] : [],
-      safetyScore: completed ? Math.floor(Math.random() * 30) + 70 : 0,
-      uploadedAt: new Date().toISOString(),
-      analyzedAt: completed ? new Date(Date.now() + 1000).toISOString() : undefined,
-      notes: completed
-        ? 'Détections simulées par le moteur de démonstration – aucune inférence réelle sur le fichier image.'
-        : 'Analyse échouée (file de démonstration saturée) – relancez l\'analyse.',
+      status: 'completed',
+      detections: detectionsByType[payload.analysisType],
+      safetyScore: safetyScoreByType[payload.analysisType],
+      uploadedAt,
+      analyzedAt: new Date(Date.now() + 1000).toISOString(),
+      notes: 'Détections simulées par règles locales sur la miniature – aucune inférence réelle sur le fichier image.',
     };
     saveCVAnalyses([analysis, ...getCVAnalyses()]);
     return analysis;
@@ -941,7 +1018,7 @@ export const aiMockService = {
     analyses[idx] = {
       ...analyses[idx],
       status: 'completed',
-      safetyScore: analyses[idx].safetyScore > 0 ? analyses[idx].safetyScore : Math.floor(Math.random() * 30) + 70,
+      safetyScore: analyses[idx].safetyScore > 0 ? analyses[idx].safetyScore : 76,
       analyzedAt: new Date().toISOString(),
       notes: 'Analyse relancée – résultat simulé par le moteur de démonstration.',
     };

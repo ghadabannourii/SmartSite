@@ -8,6 +8,7 @@ import { ALL_PERMISSIONS } from '@/constants/permission-catalog';
 import { defaultRoleMatrix, DEFAULT_USER_OVERRIDES } from '@/mocks/permissions.mock';
 import { sleep, storageGet, storageSet } from './storage.service';
 import { auditMockService } from './audit.mock-service';
+import { currentUserId } from './current-user';
 
 const MATRIX_KEY = 'permission_matrix';
 const OVERRIDES_KEY = 'permission_overrides';
@@ -15,7 +16,7 @@ const OVERRIDES_KEY = 'permission_overrides';
 const KNOWN = new Set<Permission>(ALL_PERMISSIONS);
 
 function readMatrix(): RolePermissionConfig[] {
-  const stored = storageGet<RolePermissionConfig[]>(MATRIX_KEY, defaultRoleMatrix());
+  const stored = storageGet<RolePermissionConfig[]>(MATRIX_KEY, defaultRoleMatrix(), value => Array.isArray(value));
   const seed = defaultRoleMatrix();
   // Merge so newly introduced permission keys appear without discarding edits.
   return seed.map(cfg => {
@@ -30,7 +31,9 @@ function writeMatrix(matrix: RolePermissionConfig[]): void {
 }
 
 function readOverrides(): UserPermissionOverride[] {
-  return storageGet<UserPermissionOverride[]>(OVERRIDES_KEY, DEFAULT_USER_OVERRIDES);
+  return storageGet<UserPermissionOverride[]>(
+    OVERRIDES_KEY, DEFAULT_USER_OVERRIDES, value => Array.isArray(value)
+  );
 }
 
 function writeOverrides(overrides: UserPermissionOverride[]): void {
@@ -103,7 +106,7 @@ export const permissionsMockService = {
   },
 
   // ── Mutations ──────────────────────────────────────────────
-  async setRolePermissions(role: UserRole, permissions: Permission[], actorId = 'u1'): Promise<RolePermissionConfig> {
+  async setRolePermissions(role: UserRole, permissions: Permission[], actorId = currentUserId()): Promise<RolePermissionConfig> {
     await sleep(250);
     if (role === 'SUPER_ADMIN') throw new Error('Les droits du Super Administrateur ne peuvent pas être réduits.');
     const matrix = readMatrix();
@@ -130,7 +133,7 @@ export const permissionsMockService = {
     return next.find(c => c.role === role)!;
   },
 
-  async toggleRolePermission(role: UserRole, permission: Permission, actorId = 'u1'): Promise<RolePermissionConfig> {
+  async toggleRolePermission(role: UserRole, permission: Permission, actorId = currentUserId()): Promise<RolePermissionConfig> {
     await sleep(150);
     const current = this.rolePermissions(role);
     const next = current.includes(permission)
@@ -139,14 +142,14 @@ export const permissionsMockService = {
     return this.setRolePermissions(role, next, actorId);
   },
 
-  async setGroupForRole(role: UserRole, groupPermissions: Permission[], enabled: boolean, actorId = 'u1'): Promise<RolePermissionConfig> {
+  async setGroupForRole(role: UserRole, groupPermissions: Permission[], enabled: boolean, actorId = currentUserId()): Promise<RolePermissionConfig> {
     const current = this.rolePermissions(role);
     const set = new Set(current);
     groupPermissions.forEach(p => (enabled ? set.add(p) : set.delete(p)));
     return this.setRolePermissions(role, Array.from(set), actorId);
   },
 
-  async setOverride(userId: string, granted: Permission[], revoked: Permission[], actorId = 'u1'): Promise<UserPermissionOverride> {
+  async setOverride(userId: string, granted: Permission[], revoked: Permission[], actorId = currentUserId()): Promise<UserPermissionOverride> {
     await sleep(250);
     const overrides = readOverrides();
     const before = overrides.find(o => o.userId === userId);
@@ -176,7 +179,7 @@ export const permissionsMockService = {
     return record;
   },
 
-  async clearOverride(userId: string, actorId = 'u1'): Promise<void> {
+  async clearOverride(userId: string, actorId = currentUserId()): Promise<void> {
     await sleep(200);
     writeOverrides(readOverrides().filter(o => o.userId !== userId));
     await auditMockService.log({

@@ -33,9 +33,13 @@ function NotificationDropdown({ unreadCount, userId }: { unreadCount: number; us
   const navigate = useNavigate();
 
   useEffect(() => {
+    let active = true;
     if (open) {
-      notificationsMockService.list(userId).then(ns => setNotifications(ns.slice(0, 5)));
+      notificationsMockService.list(userId).then(ns => {
+        if (active) setNotifications(ns.slice(0, 5));
+      });
     }
+    return () => { active = false; };
   }, [open, userId]);
 
   useEffect(() => {
@@ -230,7 +234,7 @@ function UserMenuDropdown({ user, onLogout }: { user: CurrentUser; onLogout: () 
               ))}
             </div>
             <p className="text-[11px] text-muted-foreground">
-              Mot de passe commun : <span className="font-mono text-foreground">{DEMO_PASSWORD}</span>
+              Mot de passe des comptes de démonstration uniquement : <span className="font-mono text-foreground">{DEMO_PASSWORD}</span>
             </p>
           </div>
         </DialogContent>
@@ -404,9 +408,15 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const { user, logout } = useAuthStore();
 
   useEffect(() => {
+    let active = true;
     if (user) {
-      notificationsMockService.getUnreadCount(user.id).then(setUnreadCount);
+      notificationsMockService.getUnreadCount(user.id).then(count => {
+        if (active) setUnreadCount(count);
+      });
+    } else {
+      setUnreadCount(0);
     }
+    return () => { active = false; };
   }, [user, location.pathname]);
 
   // Close mobile menu on navigation

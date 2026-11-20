@@ -6,14 +6,19 @@ import type { Notification } from '@/types';
 import { MOCK_NOTIFICATIONS } from '@/mocks/notifications.mock';
 import { sleep, storageGet, storageSet, generateId } from './storage.service';
 import { projectsMockService } from './projects.mock-service';
+import { usersMockService } from './users.mock-service';
+import type { UserRole } from '@/types';
 
 const KEY = 'notifications';
 const THREAD_KEY = 'portal_threads';
 const MSG_KEY = 'portal_messages';
 const DAY = 86_400_000;
 
-function getNotifications(): Notification[] { return storageGet<Notification[]>(KEY, MOCK_NOTIFICATIONS); }
+function getNotifications(): Notification[] {
+  return storageGet<Notification[]>(KEY, MOCK_NOTIFICATIONS, value => Array.isArray(value));
+}
 function save(d: Notification[]): void { storageSet(KEY, d); }
+const isForUser = (notification: Notification, userId: string): boolean => notification.userId === userId;
 
 // ─── Portail client : messagerie ───────────────────────────────
 export type PortalAuthorRole = 'client' | 'manager';
@@ -60,9 +65,9 @@ export interface PortalThreadDetail {
   unreadCount: number;
 }
 
-const getThreads = (): PortalThread[] => storageGet<PortalThread[]>(THREAD_KEY, []);
+const getThreads = (): PortalThread[] => storageGet<PortalThread[]>(THREAD_KEY, [], value => Array.isArray(value));
 const saveThreads = (t: PortalThread[]): void => storageSet(THREAD_KEY, t);
-const getMessages = (): PortalMessage[] => storageGet<PortalMessage[]>(MSG_KEY, []);
+const getMessages = (): PortalMessage[] => storageGet<PortalMessage[]>(MSG_KEY, [], value => Array.isArray(value));
 const saveMessages = (m: PortalMessage[]): void => storageSet(MSG_KEY, m);
 
 /** Seeds the two demo conversations the first time the portal messaging is opened. */
@@ -143,41 +148,39 @@ async function ensurePortalThreads(clientId: string): Promise<void> {
 export const notificationsMockService = {
   async list(userId: string, unreadOnly = false): Promise<Notification[]> {
     await sleep(200);
-    let data = getNotifications().filter(n => n.userId === userId || n.userId === 'u1');
+    let data = getNotifications().filter(n => isForUser(n, userId));
     if (unreadOnly) data = data.filter(n => !n.read);
     return data.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   },
 
   async getUnreadCount(userId: string): Promise<number> {
     await sleep(100);
-    return getNotifications().filter(n => !n.read && (n.userId === userId || n.userId === 'u1')).length;
+    return getNotifications().filter(n => isForUser(n, userId) && !n.read).length;
   },
 
-  async markAsRead(id: string): Promise<void> {
+  async markAsRead(id: string, userId?: string): Promise<void> {
     await sleep(200);
-    save(getNotifications().map(n => n.id === id ? { ...n, read: true } : n));
+    save(getNotifications().map(n => n.id === id && (!userId || isForUser(n, userId)) ? { ...n, read: true } : n));
   },
 
-  async markAsUnread(id: string): Promise<void> {
+  async markAsUnread(id: string, userId?: string): Promise<void> {
     await sleep(200);
-    save(getNotifications().map(n => n.id === id ? { ...n, read: false } : n));
+    save(getNotifications().map(n => n.id === id && (!userId || isForUser(n, userId)) ? { ...n, read: false } : n));
   },
 
   async markAllAsRead(userId: string): Promise<void> {
     await sleep(300);
-    save(getNotifications().map(n =>
-      (n.userId === userId || n.userId === 'u1') ? { ...n, read: true } : n
-    ));
+    save(getNotifications().map(n => isForUser(n, userId) ? { ...n, read: true } : n));
   },
 
   async deleteAll(userId: string): Promise<void> {
     await sleep(300);
-    save(getNotifications().filter(n => n.userId !== userId && n.userId !== 'u1'));
+    save(getNotifications().filter(n => !isForUser(n, userId)));
   },
 
-  async delete(id: string): Promise<void> {
+  async delete(id: string, userId?: string): Promise<void> {
     await sleep(200);
-    save(getNotifications().filter(n => n.id !== id));
+    save(getNotifications().filter(n => n.id !== id || (userId && !isForUser(n, userId))));
   },
 
   async push(notification: Omit<Notification, 'id' | 'read' | 'createdAt'>): Promise<Notification> {
@@ -189,6 +192,19 @@ export const notificationsMockService = {
     };
     save([newNotif, ...getNotifications()]);
     return newNotif;
+  },
+
+  /** Delivers the same business event to every active user holding one of the roles. */
+  async pushForRoles(
+    roles: UserRole[],
+    notification: Omit<Notification, 'id' | 'read' | 'createdAt' | 'userId'>,
+  ): Promise<Notification[]> {
+    const recipients = usersMockService.peekAll()
+      .filter(u => u.status === 'active' && roles.includes(u.role))
+      .map(u => u.id);
+    return Promise.all(recipients.map(userId =>
+      notificationsMockService.push({ ...notification, userId })
+    ));
   },
 
   // ── Messagerie du portail client ──────────────────────────
@@ -246,12 +262,11 @@ export const notificationsMockService = {
     };
     saveThreads([thread, ...getThreads()]);
     saveMessages([...getMessages(), message]);
-    await notificationsMockService.push({
+    await notificationsMockService.pushForRoles(['PROJECT_MANAGER', 'DIRECTOR'], {
       title: `Nouveau message client – ${thread.subject}`,
       message: `${input.authorName} : ${message.body.slice(0, 110)}${message.body.length > 110 ? '…' : ''}`,
       category: 'task',
       priority: 'medium',
-      userId: 'u3',
       link: '/client/messages',
     });
     return { thread, messages: [message], unreadCount: 0 };
@@ -286,21 +301,31 @@ export const notificationsMockService = {
     };
     saveMessages([...getMessages(), message]);
     saveThreads(threads.map(t => t.id === thread.id ? { ...t, lastActivityAt: message.createdAt } : t));
-    await notificationsMockService.push({
+    const event = {
       title: input.authorRole === 'client'
         ? `Message client – ${thread.subject}`
         : `Réponse direction de projet – ${thread.subject}`,
       message: `${input.authorName} : ${message.body.slice(0, 110)}${message.body.length > 110 ? '…' : ''}`,
-      category: 'task',
-      priority: input.authorRole === 'client' ? 'medium' : 'high',
-      userId: input.authorRole === 'client' ? 'u3' : 'u7',
+      category: 'task' as const,
+      priority: input.authorRole === 'client' ? 'medium' as const : 'high' as const,
       link: '/client/messages',
-    });
+    };
+    if (input.authorRole === 'client') {
+      await notificationsMockService.pushForRoles(['PROJECT_MANAGER', 'DIRECTOR'], event);
+    } else {
+      const clientUsers = usersMockService.peekAll().filter(u =>
+        u.role === 'CLIENT' && u.status === 'active' && (
+          (thread.projectId && u.assignedProjects.includes(thread.projectId)) ||
+          u.id === input.authorId
+        )
+      );
+      await Promise.all(clientUsers.map(u => notificationsMockService.push({ ...event, userId: u.id })));
+    }
     return message;
   },
 
   /** Simulated manager acknowledgement so the demo thread stays alive. */
-  async scheduleManagerReply(threadId: string, clientMessage: string, notifyUserId = 'u7'): Promise<PortalMessage | null> {
+  async scheduleManagerReply(threadId: string, clientMessage: string, notifyUserId?: string): Promise<PortalMessage | null> {
     const threads = getThreads();
     const thread = threads.find(t => t.id === threadId);
     if (!thread) return null;
@@ -323,14 +348,24 @@ export const notificationsMockService = {
     };
     saveMessages([...getMessages(), reply]);
     saveThreads(threads.map(t => t.id === threadId ? { ...t, lastActivityAt: reply.createdAt } : t));
-    await notificationsMockService.push({
+    const event = {
       title: 'Accusé de réception de la direction de projet',
       message: `Un accusé de réception a été posté dans le fil « ${thread.subject} ».`,
-      category: 'task',
-      priority: 'medium',
-      userId: notifyUserId,
+      category: 'task' as const,
+      priority: 'medium' as const,
       link: '/client/messages',
-    });
+    };
+    if (notifyUserId) {
+      await notificationsMockService.push({ ...event, userId: notifyUserId });
+    } else {
+      const clientUsers = usersMockService.peekAll().filter(u =>
+        u.role === 'CLIENT' && u.status === 'active' && (
+          (thread.projectId && u.assignedProjects.includes(thread.projectId)) ||
+          u.id === reply.authorId
+        )
+      );
+      await Promise.all(clientUsers.map(u => notificationsMockService.push({ ...event, userId: u.id })));
+    }
     return reply;
   },
 

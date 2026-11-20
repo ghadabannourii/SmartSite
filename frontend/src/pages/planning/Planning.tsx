@@ -13,11 +13,9 @@ import { EmptyState } from '@/components/common/EmptyState';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { Can } from '@/components/common/PermissionGate';
 import { Field, FieldGrid, FormActions, SelectInput, TextArea, TextInput } from '@/components/common/FormFields';
-import { planningMockService } from '@/services/mock/planning.mock-service';
+import { planningMockService, type StoredTask } from '@/services/mock/planning.mock-service';
 import { projectsMockService } from '@/services/mock/projects.mock-service';
 import { employeesMockService } from '@/services/mock/employees.mock-service';
-import { auditMockService } from '@/services/mock/audit.mock-service';
-import { useAuthStore } from '@/stores/auth-store';
 import type { Task, TaskStatus, TaskPriority, Project, Employee } from '@/types';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
@@ -170,7 +168,8 @@ function KanbanCard({ task, employees, onOpen, onDragStart, onMove }: {
   onDragStart: (id: string) => void; onMove: (task: Task, dir: -1 | 1) => void;
 }) {
   const assignees = employees.filter(e => task.assigneeIds.includes(e.id));
-  const isOverdue = task.status !== 'DONE' && task.status !== 'CANCELLED' && new Date(task.dueDate) < new Date();
+  const isOverdue = (task as StoredTask).isLate === true ||
+    (task.status !== 'DONE' && task.status !== 'CANCELLED' && new Date(task.dueDate) < new Date());
   const idx = STATUS_COLS.indexOf(task.status);
 
   return (
@@ -335,8 +334,7 @@ function GanttView({ tasks, projects, onOpen }: { tasks: Task[]; projects: Proje
 
 // ─── Main page ────────────────────────────────────────────────
 export default function Planning() {
-  const userId = useAuthStore(s => s.user?.id ?? 'u3');
-  const [tasks, setTasks] = useState<Task[]>([]);
+  const [tasks, setTasks] = useState<StoredTask[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [stats, setStats] = useState({ total: 0, todo: 0, inProgress: 0, done: 0, blocked: 0, overdue: 0 });
@@ -407,23 +405,11 @@ export default function Planning() {
     };
     try {
       if (d.id) {
-        const before = tasks.find(t => t.id === d.id);
         await planningMockService.update(d.id, payload);
-        await auditMockService.log({
-          userId, action: 'UPDATE', module: 'Planning', resourceId: d.id, resourceType: 'Task',
-          description: `Modification tâche « ${d.title} »`, ipAddress: '10.0.0.15', severity: 'info',
-          before: before ? { status: before.status, progress: before.progress, dueDate: before.dueDate } : undefined,
-          after: { status: d.status, progress: d.progress, dueDate: d.dueDate },
-        });
         toast.success('Tâche mise à jour');
       } else {
-        const created = await planningMockService.create({
+        await planningMockService.create({
           ...payload, teamId: undefined, parentTaskId: undefined, tags: [], comments: [],
-        });
-        await auditMockService.log({
-          userId, action: 'CREATE', module: 'Planning', resourceId: created.id, resourceType: 'Task',
-          description: `Création tâche « ${created.title} »`, ipAddress: '10.0.0.15', severity: 'info',
-          after: { status: created.status, dueDate: created.dueDate },
         });
         toast.success('Tâche créée');
       }
@@ -436,14 +422,23 @@ export default function Planning() {
 
   const moveTask = async (task: Task, to: TaskStatus) => {
     if (task.status === to) return;
-    const saved = await planningMockService.update(task.id, { status: to });
-    await auditMockService.log({
-      userId, action: 'UPDATE', module: 'Planning', resourceId: task.id, resourceType: 'Task',
-      description: `Déplacement tâche « ${task.title} » : ${STATUS_LABELS[task.status]} → ${STATUS_LABELS[to]}`,
-      ipAddress: '10.0.0.15', severity: 'info', before: { status: task.status }, after: { status: to },
-    });
-    toast.success(`« ${task.title} » → ${STATUS_LABELS[to]}${saved.status === 'DONE' ? ' (100%)' : ''}`);
-    load();
+    try {
+      const saved = await planningMockService.update(task.id, { status: to });
+      toast.success(`« ${task.title} » → ${STATUS_LABELS[to]}${saved.status === 'DONE' ? ' (100%)' : ''}`);
+      load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Changement de statut impossible');
+    }
+  };
+
+  const reopenTask = async (task: Task) => {
+    try {
+      await planningMockService.reopen(task.id);
+      toast.success(`Tâche « ${task.title} » rouverte`);
+      load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Réouverture impossible');
+    }
   };
 
   const onDropCol = (status: TaskStatus) => (e: React.DragEvent) => {
@@ -463,14 +458,14 @@ export default function Planning() {
 
   const handleDelete = async () => {
     if (!deleteTarget) return;
-    await planningMockService.delete(deleteTarget.id);
-    await auditMockService.log({
-      userId, action: 'DELETE', module: 'Planning', resourceId: deleteTarget.id, resourceType: 'Task',
-      description: `Suppression tâche « ${deleteTarget.title} »`, ipAddress: '10.0.0.15', severity: 'warning',
-    });
-    toast.success('Tâche supprimée');
-    setDeleteTarget(null);
-    load();
+    try {
+      await planningMockService.delete(deleteTarget.id);
+      toast.success('Tâche supprimée');
+      setDeleteTarget(null);
+      load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Suppression impossible');
+    }
   };
 
   return (
@@ -568,7 +563,8 @@ export default function Planning() {
         <TabsContent value="list">
           <div className="space-y-2">
             {filtered.map(task => {
-              const isOverdue = task.status !== 'DONE' && new Date(task.dueDate) < new Date();
+              const isOverdue = task.isLate === true ||
+                (task.status !== 'DONE' && task.status !== 'CANCELLED' && new Date(task.dueDate) < new Date());
               return (
                 <div key={task.id} className={cn('glass-card p-4 flex items-center gap-3 border-l-2', PRIORITY_COLORS[task.priority])}>
                   <div className="flex-1 min-w-0">
@@ -582,6 +578,9 @@ export default function Planning() {
                     <div className="w-20"><div className="h-1.5 bg-muted rounded-full overflow-hidden"><div className="h-full bg-primary rounded-full" style={{ width: `${task.progress}%` }} /></div></div>
                     <StatusBadge status={task.status} size="sm" />
                     <Can permission="tasks.update" fallback={null}>
+                      {task.status === 'DONE' && (
+                        <button onClick={() => reopenTask(task)} className="px-2 py-1.5 rounded-lg bg-amber-500/10 text-amber-400 text-[11px] hover:bg-amber-500/20" title="Rouvrir la tâche">Rouvrir</button>
+                      )}
                       <button onClick={() => openEdit(task)} className="p-1.5 rounded hover:bg-muted/50 text-muted-foreground" title="Modifier"><Pencil className="w-3.5 h-3.5" /></button>
                     </Can>
                     <Can permission="tasks.delete" fallback={null}>

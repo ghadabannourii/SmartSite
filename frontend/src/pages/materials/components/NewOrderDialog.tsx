@@ -7,9 +7,10 @@
 import { useState, useMemo, useEffect } from 'react';
 import { X, Bot, Navigation, CheckCircle2, MapPin, Clock, Star, Package, Truck } from 'lucide-react';
 import { deliveryTrackingService } from '@/services/mock/delivery-tracking.service';
-import { MOCK_SUPPLIERS } from '@/mocks/suppliers.mock';
+import { isSupplierEligible, supplierBlockReason, suppliersMockService } from '@/services/mock/suppliers.mock-service';
+import { availableStock } from '@/services/mock/materials.mock-service';
 import { MOCK_PROJECTS } from '@/mocks/projects.mock';
-import type { Material } from '@/types';
+import type { Material, Supplier } from '@/types';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 
@@ -38,22 +39,25 @@ export function NewOrderDialog({ material, onClose, onOrderCreated }: Props) {
   const [supplierId, setSupplierId] = useState('');
   const [quantity, setQuantity] = useState(0);
   const [creating, setCreating] = useState(false);
+  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+
+  useEffect(() => { void suppliersMockService.getAll().then(setSuppliers); }, []);
 
   const site = MOCK_PROJECTS.find(p => p.id === siteId);
 
   // AI-recommended quantity
   const aiQty = useMemo(() => {
     const target = Math.max(material.minimumStock * 2, material.maximumStock * 0.5);
-    return Math.max(Math.ceil(target - material.currentStock), material.minimumStock, 1);
+    return Math.max(Math.ceil(target - availableStock(material)), material.minimumStock, 1);
   }, [material]);
 
   useEffect(() => { setQuantity(aiQty); }, [aiQty]);
 
   // Suppliers sorted by proximity from site
   const sortedSuppliers = useMemo(() => {
-    if (!site?.latitude || !site?.longitude) return MOCK_SUPPLIERS.filter(s => s.status === 'active');
-    return MOCK_SUPPLIERS
-      .filter(s => s.status === 'active')
+    if (!site?.latitude || !site?.longitude) return suppliers.filter(isSupplierEligible);
+    return suppliers
+      .filter(isSupplierEligible)
       .map(s => ({
         ...s,
         distanceKm: (s.latitude && s.longitude)
@@ -64,7 +68,7 @@ export function NewOrderDialog({ material, onClose, onOrderCreated }: Props) {
           : 0,
       }))
       .sort((a, b) => a.distanceKm - b.distanceKm);
-  }, [site]);
+  }, [site, suppliers]);
 
   const nearest = sortedSuppliers.find(s => s.distanceKm !== Infinity);
   const selectedSupplier = sortedSuppliers.find(s => s.id === supplierId) ?? nearest;
@@ -72,7 +76,12 @@ export function NewOrderDialog({ material, onClose, onOrderCreated }: Props) {
   const handleCreate = async () => {
     if (!siteId) { toast.error('Sélectionnez un site de départ'); return; }
     if (quantity <= 0) { toast.error('Quantité invalide'); return; }
-    const sup = MOCK_SUPPLIERS.find(s => s.id === (supplierId || nearest?.id));
+    const sup = suppliers.find(s => s.id === (supplierId || nearest?.id));
+    const blockReason = sup ? supplierBlockReason(sup) : 'Fournisseur introuvable';
+    if (blockReason) {
+      toast.error(`${blockReason} Utilisez un fournisseur actif.`);
+      return;
+    }
     if (!sup?.latitude || !site?.latitude) {
       toast.error('Fournisseur ou chantier sans coordonnées GPS'); return;
     }
@@ -174,7 +183,8 @@ export function NewOrderDialog({ material, onClose, onOrderCreated }: Props) {
                 <span className="font-bold text-blue-400 text-sm">IA recommande : {aiQty} {unitLabel}</span>
               </div>
               <p className="text-[11px] text-muted-foreground mt-0.5">
-                ⚠ Quantité minimale calculée selon la consommation et le stock de sécurité
+                ⚠ Quantité minimale calculée selon la consommation et le stock de sécurité.
+                Stock disponible : {availableStock(material)} {unitLabel} (physique {material.currentStock}, réservé {material.reservedStock}).
               </p>
             </div>
             <div className="flex items-center gap-3">
@@ -255,7 +265,7 @@ export function NewOrderDialog({ material, onClose, onOrderCreated }: Props) {
               <div className="space-y-1.5 text-sm">
                 {[
                   ['🏗️ Site de départ', site?.name?.split('–')[0].trim() ?? '—'],
-                  ['🏭 Fournisseur', MOCK_SUPPLIERS.find(s => s.id === (supplierId || nearest?.id))?.name.split('–')[0].trim() ?? '—'],
+                  ['🏭 Fournisseur', suppliers.find(s => s.id === (supplierId || nearest?.id))?.name.split('–')[0].trim() ?? '—'],
                   ...(selectedSupplier?.distanceKm !== Infinity
                     ? [
                         ['📍 Distance', `${selectedSupplier?.distanceKm} km`],

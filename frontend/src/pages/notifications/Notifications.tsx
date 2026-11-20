@@ -16,7 +16,7 @@ import { useNavigate } from 'react-router-dom';
 
 const CATEGORY_LABELS: Record<string, string> = {
   project: 'Projet', material: 'Matériaux', procurement: 'Achats', incident: 'Incidents',
-  task: 'Tâches', system: 'Système', ai: 'IA',
+  task: 'Tâches', system: 'Système', ai: 'IA', stock: 'Stocks', quality: 'Qualité', security: 'Sécurité',
 };
 
 const CATEGORY_COLORS: Record<string, string> = {
@@ -27,6 +27,9 @@ const CATEGORY_COLORS: Record<string, string> = {
   task: 'bg-blue-500/10 text-blue-400',
   system: 'bg-muted/50 text-muted-foreground',
   ai: 'bg-purple-500/10 text-purple-400',
+  stock: 'bg-orange-500/10 text-orange-400',
+  quality: 'bg-red-500/10 text-red-400',
+  security: 'bg-red-500/10 text-red-400',
 };
 
 const PRIORITY_DOT: Record<string, string> = {
@@ -68,7 +71,8 @@ export default function Notifications() {
   useEffect(() => { load(); }, [load]);
 
   const markRead = async (id: string) => {
-    await notificationsMockService.markAsRead(id);
+    if (!user) return;
+    await notificationsMockService.markAsRead(id, user.id);
     setNotifications(prev => prev.map(n => n.id === id ? { ...n, read: true } : n));
   };
 
@@ -80,18 +84,23 @@ export default function Notifications() {
   };
 
   const deleteNotif = async (id: string) => {
-    await notificationsMockService.delete(id);
+    if (!user) return;
+    await notificationsMockService.delete(id, user.id);
     setNotifications(prev => prev.filter(n => n.id !== id));
     toast.success('Notification supprimée');
   };
 
-  const filtered = notifications.filter(n => {
+  const visible = notifications.filter(n => !isCategoryMuted(prefs, n.category));
+  const filtered = visible.filter(n => {
     if (filter === 'unread' && n.read) return false;
     if (categoryFilter && n.category !== categoryFilter) return false;
     return true;
   });
 
-  const unreadCount = notifications.filter(n => !n.read).length;
+  const unreadCount = visible.filter(n => !n.read).length;
+  const pageSize = prefs?.pageSize ?? DEFAULT_PREFERENCES.pageSize;
+  const pageItems = filtered.slice(0, pages * pageSize);
+  const quiet = prefs ? isWithinQuietHours(prefs) : false;
 
   return (
     <DashboardLayout>
@@ -112,7 +121,7 @@ export default function Notifications() {
         <div className="flex gap-1 glass-card p-1 rounded-xl">
           {['all', 'unread'].map(f => (
             <button key={f} onClick={() => setFilter(f as 'all' | 'unread')} className={cn('px-3 py-1.5 text-xs rounded-lg transition-colors', filter === f ? 'bg-primary text-primary-foreground font-medium' : 'text-muted-foreground hover:text-foreground')}>
-              {f === 'all' ? `Toutes (${notifications.length})` : `Non lues (${unreadCount})`}
+              {f === 'all' ? `Toutes (${visible.length})` : `Non lues (${unreadCount})`}
             </button>
           ))}
         </div>
@@ -122,6 +131,17 @@ export default function Notifications() {
         </select>
       </div>
 
+      {quiet && (
+        <div className="mb-4 flex items-center gap-2 rounded-xl border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+          <VolumeX className="w-4 h-4" /> Heures calmes actives : les nouvelles alertes restent visibles ici mais les envois sont suspendus.
+        </div>
+      )}
+      {prefs && MUTABLE_CATEGORIES.some(c => isCategoryMuted(prefs, c)) && (
+        <p className="mb-4 text-xs text-muted-foreground">
+          Catégories masquées selon vos préférences : {MUTABLE_CATEGORIES.filter(c => isCategoryMuted(prefs, c)).join(', ')}.
+        </p>
+      )}
+
       {loading ? (
         <div className="space-y-2">
           {Array.from({ length: 5 }).map((_, i) => <div key={i} className="glass-card p-4 h-16 animate-pulse" />)}
@@ -130,7 +150,7 @@ export default function Notifications() {
         <EmptyState icon={<Bell className="w-8 h-8" />} title="Aucune notification" description="Vous êtes à jour !" />
       ) : (
         <div className="space-y-2">
-          {filtered.map(n => (
+          {pageItems.map(n => (
             <div
               key={n.id}
               className={cn('glass-card p-4 flex items-start gap-3 transition-all', !n.read ? 'border-l-2 border-l-primary/50' : 'opacity-70')}
@@ -164,6 +184,14 @@ export default function Notifications() {
               </div>
             </div>
           ))}
+          {pageItems.length < filtered.length && (
+            <button
+              onClick={() => setPages(p => p + 1)}
+              className="w-full rounded-xl border border-border py-2 text-sm text-muted-foreground hover:bg-muted/50"
+            >
+              Afficher plus ({filtered.length - pageItems.length} restantes)
+            </button>
+          )}
         </div>
       )}
     </DashboardLayout>

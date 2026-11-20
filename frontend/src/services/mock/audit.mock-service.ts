@@ -5,11 +5,23 @@
 import type { AuditLog, AuditAction, PaginatedResult } from '@/types';
 import { MOCK_AUDIT_LOGS } from '@/mocks/audit-logs.mock';
 import { sleep, storageGet, storageSet, generateId } from './storage.service';
+import { currentUserId } from './current-user';
 
 const KEY = 'audit_logs';
 
-function getLogs(): AuditLog[] { return storageGet<AuditLog[]>(KEY, MOCK_AUDIT_LOGS); }
+function getLogs(): AuditLog[] {
+  return storageGet<AuditLog[]>(KEY, MOCK_AUDIT_LOGS, value => Array.isArray(value));
+}
 function saveLogs(logs: AuditLog[]): void { storageSet(KEY, logs); }
+
+/** Never attribute an event to a hard-coded demo account or an invented IP. */
+function withDefaults(entry: Omit<AuditLog, 'id' | 'createdAt'>): Omit<AuditLog, 'id' | 'createdAt'> {
+  return {
+    ...entry,
+    userId: entry.userId || currentUserId(),
+    ipAddress: entry.ipAddress || 'demo-local',
+  };
+}
 
 export interface AuditQuery {
   userId?: string;
@@ -67,14 +79,14 @@ export const auditMockService = {
   },
 
   async log(entry: Omit<AuditLog, 'id' | 'createdAt'>): Promise<AuditLog> {
-    const record: AuditLog = { ...entry, id: generateId('al'), createdAt: new Date().toISOString() };
+    const record: AuditLog = { ...withDefaults(entry), id: generateId('al'), createdAt: new Date().toISOString() };
     saveLogs([record, ...getLogs()]);
     return record;
   },
 
   /** Synchronous write for fire-and-forget traces inside other services. */
   logSync(entry: Omit<AuditLog, 'id' | 'createdAt'>): AuditLog {
-    const record: AuditLog = { ...entry, id: generateId('al'), createdAt: new Date().toISOString() };
+    const record: AuditLog = { ...withDefaults(entry), id: generateId('al'), createdAt: new Date().toISOString() };
     saveLogs([record, ...getLogs()]);
     return record;
   },

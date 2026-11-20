@@ -23,7 +23,7 @@ import { SearchFilter } from '@/components/common/SearchFilter';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { EmptyState } from '@/components/common/EmptyState';
 import { StatusBadge } from '@/components/common/StatusBadge';
-import { materialsMockService } from '@/services/mock/materials.mock-service';
+import { availableStock, materialsMockService, type StockAlert } from '@/services/mock/materials.mock-service';
 import { MOCK_SUPPLIERS } from '@/mocks/suppliers.mock';
 import { MOCK_WAREHOUSES } from '@/mocks/warehouses.mock';
 import { MOCK_PROJECTS } from '@/mocks/projects.mock';
@@ -52,9 +52,10 @@ const UNIT_LABELS: Record<MaterialUnit, string> = {
 type StockStatus = 'ok' | 'low' | 'critical' | 'out';
 function stockStatus(m: Material): StockStatus {
   if (m.minimumStock <= 0) return 'ok';
-  if (m.currentStock === 0) return 'out';
-  if (m.currentStock <= m.minimumStock) return 'critical';
-  if (m.currentStock <= m.minimumStock * 1.2) return 'low';
+  const available = availableStock(m);
+  if (available === 0) return 'out';
+  if (available <= m.minimumStock) return 'critical';
+  if (available <= m.minimumStock * 1.2) return 'low';
   return 'ok';
 }
 const STATUS_LABEL: Record<StockStatus, string> = { ok: 'In Stock', low: 'Low Stock', critical: 'Critical', out: 'Out of Stock' };
@@ -69,7 +70,7 @@ const STATUS_CLS: Record<StockStatus, string> = {
 function StockBar({ current, min, max }: { current: number; min: number; max: number }) {
   if (min === 0) return <span className="text-sm text-muted-foreground">{current}</span>;
   const pct = max > 0 ? Math.min((current / max) * 100, 100) : 100;
-  const s = stockStatus({ currentStock: current, minimumStock: min } as Material);
+  const s = stockStatus({ currentStock: current, reservedStock: 0, minimumStock: min } as Material);
   const barCls = s === 'ok' ? 'bg-primary' : s === 'low' ? 'bg-yellow-400' : 'bg-destructive';
   return (
     <div className="flex items-center gap-2">
@@ -105,7 +106,7 @@ function MaterialDetailModal({ m, onClose, onOrder }: { m: Material; onClose: ()
   }, []);
 
   const daysLeft = s !== 'ok'
-    ? Math.max(0, Math.round(m.currentStock / Math.max(1, m.minimumStock / 7)))
+    ? Math.max(0, Math.round(availableStock(m) / Math.max(1, m.minimumStock / 7)))
     : null;
   const aiStatus = s === 'ok' ? 'SÉCURISÉ' : s === 'low' ? 'ATTENTION' : 'CRITIQUE';
   const aiCls = s === 'ok' ? 'bg-primary/10 text-primary border-primary/20' : s === 'low' ? 'bg-yellow-500/10 text-yellow-400 border-yellow-500/20' : 'bg-destructive/10 text-destructive border-destructive/20';
@@ -133,7 +134,7 @@ function MaterialDetailModal({ m, onClose, onOrder }: { m: Material; onClose: ()
             </div>
             <div className="bg-muted/20 rounded-xl p-3 border border-border">
               <p className="text-[10px] text-muted-foreground mb-0.5">Quantité</p>
-              <p className="font-bold text-foreground text-sm">{m.currentStock} {UNIT_LABELS[m.unit]}</p>
+              <p className="font-bold text-foreground text-sm">{availableStock(m)} {UNIT_LABELS[m.unit]}</p>
               <StockBadge m={m} />
             </div>
             <div className="bg-muted/20 rounded-xl p-3 border border-border">
@@ -152,7 +153,13 @@ function MaterialDetailModal({ m, onClose, onOrder }: { m: Material; onClose: ()
           {/* Stock levels */}
           <div className="bg-muted/20 rounded-xl p-3 border border-border space-y-2 text-sm">
             <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Niveaux de stock</p>
-            {[['Actuel', m.currentStock, ''], ['Minimum', m.minimumStock, 'text-yellow-400'], ['Maximum', m.maximumStock, ''], ['Réservé', m.reservedStock, 'text-blue-400']].map(([l, v, c]) => (
+            {[
+              ['Actuel (physique)', m.currentStock, ''],
+              ['Réservé', m.reservedStock, 'text-blue-400'],
+              ['Disponible', availableStock(m), 'text-primary'],
+              ['Minimum', m.minimumStock, 'text-yellow-400'],
+              ['Maximum', m.maximumStock, ''],
+            ].map(([l, v, c]) => (
               <div key={String(l)} className="flex justify-between">
                 <span className="text-muted-foreground">{l}</span>
                 <span className={cn('font-semibold', String(c))}>{v} {UNIT_LABELS[m.unit]}</span>
@@ -214,11 +221,11 @@ function MaterialDetailModal({ m, onClose, onOrder }: { m: Material; onClose: ()
                 )}
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Consommation/j:</span>
-                  <span className="font-medium">{(Math.max(1, m.currentStock / Math.max(1, m.minimumStock))).toFixed(1)} {UNIT_LABELS[m.unit]}</span>
+                  <span className="font-medium">{(Math.max(1, availableStock(m) / Math.max(1, m.minimumStock))).toFixed(1)} {UNIT_LABELS[m.unit]}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">À commander:</span>
-                  <span className="font-bold text-primary">{Math.max(0, m.minimumStock * 2 - m.currentStock)} {UNIT_LABELS[m.unit]}</span>
+                  <span className="font-bold text-primary">{Math.max(0, m.minimumStock * 2 - availableStock(m))} {UNIT_LABELS[m.unit]}</span>
                 </div>
               </div>
             )}
@@ -253,7 +260,7 @@ function AutoOrdersTab({ materials, onOrder }: { materials: Material[]; onOrder:
 
   const getRateStr = () => '1.35/h';
   const getStockoutStr = (m: Material) => {
-    const h = m.currentStock === 0 ? 0 : Math.max(1, Math.round(m.currentStock / 1.35));
+    const h = availableStock(m) === 0 ? 0 : Math.max(1, Math.round(availableStock(m) / 1.35));
     return h === 0 ? 'Rupture maintenant' : `dans ${h}h`;
   };
   const getRecommendedQty = (m: Material) => Math.max(m.minimumStock * 2, 50);
@@ -278,7 +285,7 @@ function AutoOrdersTab({ materials, onOrder }: { materials: Material[]; onOrder:
                         <span className="text-xs text-muted-foreground font-mono">({m.code})</span>
                         <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-destructive/10 text-destructive border border-destructive/20 font-bold">Imminent stockout!</span>
                       </div>
-                      <p className="text-xs text-muted-foreground">Stock: {m.currentStock} {UNIT_LABELS[m.unit]} · Consommation: {getRateStr()}</p>
+                      <p className="text-xs text-muted-foreground">Stock: {availableStock(m)} {UNIT_LABELS[m.unit]} · Consommation: {getRateStr()}</p>
                       <p className="text-[11px] text-destructive">Stock critique: {m.minimumStock} {UNIT_LABELS[m.unit]} restants</p>
                     </div>
                     <div className="flex items-center gap-2 flex-shrink-0">
@@ -314,7 +321,7 @@ function AutoOrdersTab({ materials, onOrder }: { materials: Material[]; onOrder:
                         <span className="text-xs text-muted-foreground font-mono">({m.code})</span>
                       </div>
                       <p className="text-xs text-muted-foreground">
-                        Stock: {m.currentStock} {UNIT_LABELS[m.unit]} · Seuil: {qty} recommandé · Délai: {supplier?.deliveryTime ?? 7}j
+                        Stock: {availableStock(m)} {UNIT_LABELS[m.unit]} · Seuil: {qty} recommandé · Délai: {supplier?.deliveryTime ?? 7}j
                       </p>
                     </div>
                     <div className="flex items-center gap-2 flex-shrink-0">
@@ -519,7 +526,7 @@ function ConsumptionTab({ materials, movements }: { materials: Material[]; movem
 // ANOMALIES TAB
 // ══════════════════════════════════════════════════════════════
 function AnomaliesTab({ materials }: { materials: Material[] }) {
-  const overstock = materials.filter(m => m.currentStock > m.maximumStock && m.maximumStock > 0);
+  const overstock = materials.filter(m => availableStock(m) > m.maximumStock && m.maximumStock > 0);
   const overReserved = materials.filter(m => m.reservedStock > m.currentStock);
   const unusualRate = MOCK_FLOW_LOG.filter(e => e.type === 'ANOMALY');
 
@@ -569,7 +576,7 @@ function AnomaliesTab({ materials }: { materials: Material[] }) {
                 <span className="font-semibold text-foreground">{m.name}</span>
                 <span className="text-[10px] bg-yellow-500/10 text-yellow-400 border border-yellow-500/20 px-1.5 py-0.5 rounded-full">Sur-stock</span>
               </div>
-              <p className="text-xs text-muted-foreground">Stock actuel ({m.currentStock}) dépasse le maximum ({m.maximumStock})</p>
+              <p className="text-xs text-muted-foreground">Stock disponible ({availableStock(m)}) dépasse le maximum ({m.maximumStock})</p>
             </div>
           ))}
           {overReserved.map(m => (
@@ -579,7 +586,7 @@ function AnomaliesTab({ materials }: { materials: Material[] }) {
                 <span className="font-semibold text-foreground">{m.name}</span>
                 <span className="text-[10px] bg-orange-500/10 text-orange-400 border border-orange-500/20 px-1.5 py-0.5 rounded-full">Réservation &gt; Disponible</span>
               </div>
-              <p className="text-xs text-muted-foreground">Réservé ({m.reservedStock}) dépasse le stock disponible ({m.currentStock})</p>
+              <p className="text-xs text-muted-foreground">Réservé ({m.reservedStock}) dépasse le stock disponible ({availableStock(m)})</p>
             </div>
           ))}
         </div>
@@ -629,13 +636,13 @@ function ForecastTab({ materials }: { materials: Material[] }) {
           : <div className="space-y-2">
             {predictions.map(m => {
               const s = stockStatus(m);
-              const daysLeft = Math.max(0, Math.round(m.currentStock / Math.max(1, m.minimumStock / 7)));
+              const daysLeft = Math.max(0, Math.round(availableStock(m) / Math.max(1, m.minimumStock / 7)));
               return (
                 <div key={m.id} className="flex items-center gap-3 p-3 rounded-xl bg-muted/20 border border-border">
                   <AlertTriangle className={cn('w-4 h-4 flex-shrink-0', s === 'out' ? 'text-destructive' : 'text-orange-400')} />
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-medium text-foreground">{m.name}</p>
-                    <p className="text-xs text-muted-foreground">Rupture dans ~{daysLeft}j · Stock: {m.currentStock} {UNIT_LABELS[m.unit]}</p>
+                    <p className="text-xs text-muted-foreground">Rupture dans ~{daysLeft}j · Stock: {availableStock(m)} {UNIT_LABELS[m.unit]}</p>
                   </div>
                   <StockBadge m={m} />
                 </div>
@@ -880,7 +887,7 @@ function MLTrainingTab({ materials }: { materials: Material[] }) {
           setPhase('done');
           // Compute prediction
           const avgRate = history.reduce((s, d) => s + d.consumption, 0) / Math.max(1, history.length);
-          const lastStock = history[history.length - 1]?.stock ?? (mat?.currentStock ?? 0);
+          const lastStock = history[history.length - 1]?.stock ?? (mat ? availableStock(mat) : 0);
           const predicted = Math.max(0, lastStock - avgRate * 24);
           const status = predicted <= (mat?.minimumStock ?? 10)
             ? `⚠️ Imminent stockout!`
@@ -938,7 +945,7 @@ function MLTrainingTab({ materials }: { materials: Material[] }) {
           {phase === 'training' ? <><div className="w-4 h-4 border-2 border-purple-400 border-t-transparent rounded-full animate-spin" />Training… {epochs} ep</> : <><Cpu className="w-4 h-4" />Train</>}
         </button>
         <button
-          onClick={() => { if (phase === 'done') setPrediction({ stockIn24h: mat ? Math.max(0, mat.currentStock - 24 * 2.8) : 0, rate: 2.8, status: mat && (mat.currentStock - 24 * 2.8) <= (mat.minimumStock ?? 10) ? '⚠️ Imminent stockout!' : 'Stock OK' }); }}
+          onClick={() => { if (phase === 'done') setPrediction({ stockIn24h: mat ? Math.max(0, availableStock(mat) - 24 * 2.8) : 0, rate: 2.8, status: mat && (availableStock(mat) - 24 * 2.8) <= (mat.minimumStock ?? 10) ? '⚠️ Imminent stockout!' : 'Stock OK' }); }}
           disabled={phase !== 'done'}
           className="flex items-center gap-2 px-4 py-2 rounded-xl bg-primary/10 border border-primary/20 text-primary text-sm hover:bg-primary/20 disabled:opacity-50"
         >
@@ -1006,9 +1013,10 @@ function MLTrainingTab({ materials }: { materials: Material[] }) {
 // MAIN PAGE
 // ══════════════════════════════════════════════════════════════
 export default function MaterialsEnhanced() {
-  // Use MOCK_MATERIALS_EXTENDED as primary data source for richer demo
-  const [materials, setMaterials] = useState<Material[]>(MOCK_MATERIALS_EXTENDED);
+  // Service data is authoritative; the extended mock only enriches demo-only fields.
+  const [materials, setMaterials] = useState<Material[]>([]);
   const [movements, setMovements] = useState<StockMovement[]>([]);
+  const [alerts, setAlerts] = useState<StockAlert[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [activeTab, setActiveTab] = useState('materials');
@@ -1020,19 +1028,18 @@ export default function MaterialsEnhanced() {
 
   const load = useCallback(async () => {
     setLoading(true);
-    // Merge: start with extended mock, then overlay service data
-    const [serviceMats, movs] = await Promise.all([
+    const [serviceMats, movs, stockAlerts] = await Promise.all([
       materialsMockService.getAll(),
       materialsMockService.getMovements(),
+      materialsMockService.listAlerts(),
     ]);
-    // Use extended mock when available, fill rest from service
-    const merged = MOCK_MATERIALS_EXTENDED.map(m => {
-      const srv = serviceMats.find(s => s.id === m.id);
-      return srv ? { ...m, currentStock: srv.currentStock, reservedStock: srv.reservedStock } : m;
-    });
-    const extras = serviceMats.filter(s => !merged.find(m => m.id === s.id));
+    const extendedById = new Map(MOCK_MATERIALS_EXTENDED.map(m => [m.id, m]));
+    // Service wins on every canonical field (stock, reservations, prices…).
+    const merged = serviceMats.map(srv => ({ ...(extendedById.get(srv.id) ?? {}), ...srv }));
+    const extras = MOCK_MATERIALS_EXTENDED.filter(m => !serviceMats.some(s => s.id === m.id));
     setMaterials([...merged, ...extras]);
     setMovements(movs);
+    setAlerts(stockAlerts);
     setLoading(false);
   }, []);
 
@@ -1045,11 +1052,11 @@ export default function MaterialsEnhanced() {
   }, [materials, search]);
 
   // Derived stats
-  const totalQty = materials.reduce((s, m) => s + m.currentStock, 0);
+  const totalQty = materials.reduce((s, m) => s + availableStock(m), 0);
   const lowCount = materials.filter(m => stockStatus(m) === 'low').length;
   const outCount = materials.filter(m => stockStatus(m) === 'out').length;
   const criticalCount = materials.filter(m => stockStatus(m) === 'critical').length;
-  const alertCount = lowCount + outCount + criticalCount;
+  const alertCount = Math.max(alerts.length, lowCount + outCount + criticalCount);
   const expiringCount = materials.filter(m => m.expirationDate && new Date(m.expirationDate) < new Date(Date.now() + 30 * 86400000)).length;
   const categories = new Set(materials.map(m => m.category)).size;
 
@@ -1185,7 +1192,7 @@ export default function MaterialsEnhanced() {
                 const warehouse = MOCK_WAREHOUSES.find(w => w.id === m.warehouseId);
                 const project = MOCK_PROJECTS.find(p => p.id === warehouse?.projectId);
                 const daysLeft = s !== 'ok'
-                  ? Math.max(0, Math.round(m.currentStock / Math.max(1, m.minimumStock / 7)))
+                  ? Math.max(0, Math.round(availableStock(m) / Math.max(1, m.minimumStock / 7)))
                   : null;
                 const outageDate = daysLeft !== null
                   ? new Date(Date.now() + daysLeft * 86400000).toLocaleString('fr-FR', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
@@ -1201,7 +1208,7 @@ export default function MaterialsEnhanced() {
                           <StockBadge m={m} />
                         </div>
                         <div className="flex items-center gap-4 text-xs text-muted-foreground flex-wrap">
-                          <span>Qty: <strong className="text-foreground">{m.currentStock} {UNIT_LABELS[m.unit]}</strong></span>
+                          <span>Qty: <strong className="text-foreground">{availableStock(m)} {UNIT_LABELS[m.unit]}</strong></span>
                           <span>Min: <strong className="text-foreground">{m.minimumStock}</strong></span>
                           <span>Max: <strong className="text-foreground">{m.maximumStock}</strong></span>
                           {project && (
@@ -1254,7 +1261,29 @@ export default function MaterialsEnhanced() {
         </div>
       )}
 
-      {activeTab === 'alerts' && <AutoOrdersTab materials={materials} onOrder={setOrderMat} />}
+      {activeTab === 'alerts' && (
+        <div className="space-y-4">
+          <div className="glass-card p-4">
+            <h3 className="font-semibold text-foreground mb-3">🔴 Alertes de stock générées par les mouvements ({alerts.length})</h3>
+            {alerts.length === 0 ? (
+              <p className="text-xs text-muted-foreground">Aucune alerte persistée pour le moment. Les mouvements (IN/OUT/TRANSFER…) génèrent automatiquement les alertes de rupture, de stock faible et de dépassement du maximum.</p>
+            ) : (
+              <div className="space-y-2">
+                {alerts.map(a => (
+                  <div key={a.id} className="flex items-start justify-between gap-3 p-3 rounded-xl border border-border bg-muted/20">
+                    <div>
+                      <p className="text-sm font-medium text-foreground">{a.materialName} · {a.type.replace('_', ' ')}</p>
+                      <p className="text-xs text-muted-foreground">{a.message}</p>
+                    </div>
+                    <StatusBadge status={a.severity} size="sm" />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+          <AutoOrdersTab materials={materials} onOrder={setOrderMat} />
+        </div>
+      )}
 
       {activeTab === 'expiring' && (
         <div>
@@ -1267,7 +1296,7 @@ export default function MaterialsEnhanced() {
                   <div className="flex justify-between gap-3">
                     <div>
                       <p className="font-bold text-foreground">{m.name} <span className="font-normal text-xs text-muted-foreground">({m.code})</span></p>
-                      <p className="text-xs text-muted-foreground">Stock: {m.currentStock} {UNIT_LABELS[m.unit]}</p>
+                      <p className="text-xs text-muted-foreground">Stock: {availableStock(m)} {UNIT_LABELS[m.unit]}</p>
                     </div>
                     <p className="text-xs text-orange-400 font-semibold">Expire: {m.expirationDate ? new Date(m.expirationDate).toLocaleDateString('fr-FR') : '—'}</p>
                   </div>

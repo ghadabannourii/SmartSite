@@ -14,8 +14,9 @@ import { useModulePermissions } from '@/hooks/usePermission';
 import { Slider } from '@/components/ui/slider';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { suppliersMockService } from '@/services/mock/suppliers.mock-service';
-import { auditMockService } from '@/services/mock/audit.mock-service';
+import type { SupplierWorkflowStatus } from '@/services/mock/suppliers.mock-service';
 import type { SupplierPerformance, SupplierRecommendation } from '@/services/mock/suppliers.mock-service';
+import { Field, TextArea } from '@/components/common/FormFields';
 import SupplierForm from './SupplierForm';
 import type { Supplier } from '@/types';
 import { toast } from 'sonner';
@@ -35,6 +36,16 @@ const CATEGORY_COLORS: Record<string, string> = {
   finishing: 'bg-purple-500/10 text-purple-400 border-purple-400/20',
   chemicals: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20',
   general: 'bg-muted/50 text-muted-foreground border-border',
+};
+
+type SupplierStatusAction = 'suspend' | 'blacklist' | 'reactivate';
+interface StatusTarget { supplier: Supplier; action: SupplierStatusAction; }
+
+const STATUS_ACTION_LABELS: Record<SupplierStatusAction, string> = {
+  suspend: 'Suspendre', blacklist: 'Blacklister', reactivate: 'Réactiver',
+};
+const STATUS_ACTION_TARGET: Record<SupplierStatusAction, SupplierWorkflowStatus> = {
+  suspend: 'suspended', blacklist: 'blacklisted', reactivate: 'active',
 };
 
 function StarRating({ value }: { value: number }) {
@@ -58,6 +69,8 @@ export default function Suppliers() {
   const [categoryFilter, setCategoryFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<Supplier | null>(null);
+  const [statusTarget, setStatusTarget] = useState<StatusTarget | null>(null);
+  const [statusReason, setStatusReason] = useState('');
   const [compareIds, setCompareIds] = useState<string[]>([]);
   const [formOpen, setFormOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<Supplier | null>(null);
@@ -82,16 +95,33 @@ export default function Suppliers() {
     if (!deleteTarget) return;
     try {
       await suppliersMockService.delete(deleteTarget.id);
-      await auditMockService.log({
-        userId: 'u1', action: 'DELETE', module: 'Suppliers', resourceId: deleteTarget.id, resourceType: 'Supplier',
-        description: `Suppression fournisseur ${deleteTarget.name}`, ipAddress: '192.168.1.10', severity: 'warning',
-      });
       toast.success('Fournisseur supprimé');
     } catch {
       toast.error('Suppression impossible');
     }
     setDeleteTarget(null);
     load();
+  };
+
+  const handleStatusAction = async () => {
+    if (!statusTarget) return;
+    if (statusTarget.action !== 'reactivate' && !statusReason.trim()) {
+      toast.error('Le motif est obligatoire pour cette action.');
+      return;
+    }
+    try {
+      const saved = await suppliersMockService.setStatus(
+        statusTarget.supplier.id,
+        STATUS_ACTION_TARGET[statusTarget.action],
+        statusReason.trim() || undefined,
+      );
+      toast.success(`${saved.name} : ${STATUS_ACTION_LABELS[statusTarget.action].toLowerCase()} enregistré`);
+      setStatusTarget(null);
+      setStatusReason('');
+      load();
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : 'Changement de statut impossible');
+    }
   };
 
   const toggleCompare = (id: string) => {
@@ -140,7 +170,10 @@ export default function Suppliers() {
         <SearchFilter value={search} onChange={setSearch} placeholder="Rechercher un fournisseur..."
           filters={[
             { key: 'category', label: 'Catégorie', value: categoryFilter, onChange: setCategoryFilter, options: Object.entries(CATEGORY_LABELS).map(([v, l]) => ({ value: v, label: l })) },
-            { key: 'status', label: 'Statut', value: statusFilter, onChange: setStatusFilter, options: [{ value: 'active', label: 'Actif' }, { value: 'inactive', label: 'Inactif' }, { value: 'blacklisted', label: 'Blacklisté' }] },
+            { key: 'status', label: 'Statut', value: statusFilter, onChange: setStatusFilter, options: [
+              { value: 'active', label: 'Actif' }, { value: 'inactive', label: 'Inactif' },
+              { value: 'suspended', label: 'Suspendu' }, { value: 'blacklisted', label: 'Blacklisté' },
+            ] },
           ]}
         />
       </div>
@@ -207,6 +240,18 @@ export default function Suppliers() {
                   <button onClick={() => setDeleteTarget(sup)} className="py-1.5 px-2.5 rounded-lg bg-destructive/10 text-destructive text-xs hover:bg-destructive/20"><Trash2 className="w-3 h-3" /></button>
                 )}
               </div>
+              {can.update && (
+                <div className="flex gap-2 mt-2 flex-wrap">
+                  {sup.status !== 'suspended' && sup.status !== 'blacklisted' ? (
+                    <>
+                      <button onClick={() => { setStatusReason(''); setStatusTarget({ supplier: sup, action: 'suspend' }); }} className="px-2 py-1 rounded-lg bg-orange-500/10 text-orange-400 text-[11px] hover:bg-orange-500/20">Suspendre</button>
+                      <button onClick={() => { setStatusReason(''); setStatusTarget({ supplier: sup, action: 'blacklist' }); }} className="px-2 py-1 rounded-lg bg-red-500/10 text-red-400 text-[11px] hover:bg-red-500/20">Blacklister</button>
+                    </>
+                  ) : (
+                    <button onClick={() => { setStatusReason(''); setStatusTarget({ supplier: sup, action: 'reactivate' }); }} className="px-2 py-1 rounded-lg bg-green-500/10 text-green-400 text-[11px] hover:bg-green-500/20">Réactiver (explicite)</button>
+                  )}
+                </div>
+              )}
             </div>
           ))}
         </div>
@@ -282,7 +327,7 @@ export default function Suppliers() {
             </div>
             <div className="flex items-center justify-between mt-4 gap-3">
               <p className="text-[11px] text-muted-foreground/70 flex-1">
-                Recommandation = calcul déterministe (normalisation coût/délai/qualité sur les données réelles des commandes et livraisons). Aucun appel IA réel.
+                Recommandation = calcul déterministe (coût/délai/qualité à partir des commandes et livraisons). Les fournisseurs suspendus, blacklistés ou inactifs sont exclus. Aucun appel IA réel.
               </p>
               <button onClick={runRecommend} disabled={loadingCompare} className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-primary text-primary-foreground text-xs font-medium hover:bg-primary/90 disabled:opacity-60">
                 <Sparkles className="w-3.5 h-3.5" /> Recommander
@@ -327,6 +372,30 @@ export default function Suppliers() {
               </div>
             </div>
           )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!statusTarget} onOpenChange={o => { if (!o) { setStatusTarget(null); setStatusReason(''); } }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>{statusTarget ? STATUS_ACTION_LABELS[statusTarget.action] : ''} · {statusTarget?.supplier.name}</DialogTitle>
+          </DialogHeader>
+          {statusTarget?.action !== 'reactivate' && (
+            <Field label="Motif" required>
+              <TextArea rows={3} value={statusReason} onChange={e => setStatusReason(e.target.value)} placeholder="Motif de la suspension / du blacklistage…" />
+            </Field>
+          )}
+          {statusTarget?.action === 'reactivate' && (
+            <p className="text-xs text-muted-foreground">
+              La réactivation est une action explicite : elle ne peut pas résulter d’une simple bascule de statut.
+            </p>
+          )}
+          <div className="flex gap-2 pt-2">
+            <button type="button" onClick={() => { setStatusTarget(null); setStatusReason(''); }}
+              className="flex-1 h-9 rounded-xl border border-border text-sm hover:bg-muted/50">Annuler</button>
+            <button type="button" onClick={() => void handleStatusAction()}
+              className="flex-1 h-9 rounded-xl bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90">Confirmer</button>
+          </div>
         </DialogContent>
       </Dialog>
 

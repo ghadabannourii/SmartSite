@@ -168,30 +168,42 @@ export default function Users() {
   useEffect(() => { load(); }, [page, search, roleFilter, statusFilter]);
 
   const handleSave = async (data: Partial<User>) => {
-    if (editUser) {
-      await usersMockService.update(editUser.id, data);
-      toast.success('Utilisateur modifié');
-    } else {
-      await usersMockService.create(data as Omit<User, 'id' | 'createdAt' | 'permissions'>);
-      toast.success('Utilisateur créé');
+    try {
+      if (editUser) {
+        await usersMockService.update(editUser.id, data);
+        toast.success('Utilisateur modifié');
+      } else {
+        await usersMockService.create(data as Omit<User, 'id' | 'createdAt' | 'permissions'>);
+        toast.success('Utilisateur créé');
+      }
+      setEditUser(null);
+      setFormOpen(false);
+      load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Enregistrement impossible');
     }
-    setEditUser(null);
-    setFormOpen(false);
-    load();
   };
 
   const handleToggleStatus = async (u: User) => {
-    await usersMockService.toggleStatus(u.id);
-    toast.success(`Compte ${u.status === 'active' ? 'désactivé' : 'activé'}`);
-    load();
+    try {
+      await usersMockService.toggleStatus(u.id);
+      toast.success(`Compte ${u.status === 'active' ? 'désactivé' : 'activé'}`);
+      load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Action impossible');
+    }
   };
 
   const handleDelete = async () => {
     if (!deleteTarget) return;
-    await usersMockService.delete(deleteTarget.id);
-    toast.success('Utilisateur supprimé');
-    setDeleteTarget(null);
-    load();
+    try {
+      await usersMockService.delete(deleteTarget.id);
+      toast.success('Utilisateur supprimé');
+      setDeleteTarget(null);
+      load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Suppression impossible');
+    }
   };
 
   const handleResetPassword = async (u: User) => {

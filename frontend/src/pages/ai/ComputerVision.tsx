@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  AlertTriangle, Ban, Camera, CheckCircle2, Eye, Flag, Layers, Loader2,
-  MapPin, RefreshCw, Shield, ShieldAlert, Upload, XCircle,
+  AlertTriangle, Ban, Camera, CheckCircle2, Download, Eye, FileJson, Flag, Layers, Loader2,
+  MapPin, RefreshCw, Shield, ShieldAlert, Trash2, Upload, XCircle,
 } from 'lucide-react';
 import DashboardLayout from '@/components/dashboard/DashboardLayout';
 import { PageHeader } from '@/components/common/PageHeader';
@@ -44,6 +44,32 @@ const RISK_KEYWORDS = ['sans', 'absence', 'risque', 'non conforme', 'anomalie', 
 
 const THUMB_MAX_EDGE = 480;
 const THUMB_QUALITY = 0.65;
+const MAX_FILE_BYTES = 5 * 1024 * 1024;
+const ACCEPTED_MIME = ['image/jpeg', 'image/png', 'image/webp'];
+
+interface PendingUpload {
+  file: File;
+  imageUrl: string;
+}
+
+/** Client-side guardrails before any simulated analysis. */
+function validateImage(file: File): string | null {
+  if (!ACCEPTED_MIME.includes(file.type)) return 'Format non accepté : utilisez une image JPEG, PNG ou WebP.';
+  if (file.size === 0) return 'Le fichier est vide.';
+  if (file.size > MAX_FILE_BYTES) return 'Image trop volumineuse : 5 Mo maximum (la miniature est ensuite réduite localement).';
+  return null;
+}
+
+function downloadFile(content: string, filename: string, type: string): void {
+  const url = URL.createObjectURL(new Blob([content], { type }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
 
 const isRisky = (label: string) => RISK_KEYWORDS.some(keyword => label.toLowerCase().includes(keyword));
 const keyOf = (analysisId: string, index: number) => `${analysisId}#${index}`;
@@ -164,9 +190,10 @@ interface AnalysisCardProps {
   reanalyzing: boolean;
   onOpen: () => void;
   onReanalyze: () => void;
+  onDelete: () => void;
 }
 
-function AnalysisCard({ analysis, projectName, reviewedCount, incidentCount, reanalyzing, onOpen, onReanalyze }: AnalysisCardProps) {
+function AnalysisCard({ analysis, projectName, reviewedCount, incidentCount, reanalyzing, onOpen, onReanalyze, onDelete }: AnalysisCardProps) {
   const [imgError, setImgError] = useState(false);
   const src = useMemo(() => resolveImageSrc(analysis.imageUrl), [analysis.imageUrl]);
   const pending = analysis.detections.length - reviewedCount;
@@ -263,9 +290,18 @@ function AnalysisCard({ analysis, projectName, reviewedCount, incidentCount, rea
           </div>
         )}
 
-        <div className="mt-2 text-[10px] text-muted-foreground">
-          {new Date(analysis.uploadedAt).toLocaleDateString('fr-FR')}
-          {analysis.analyzedAt && ` · Analysé en ${Math.round((new Date(analysis.analyzedAt).getTime() - new Date(analysis.uploadedAt).getTime()) / 1000)}s`}
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+          <span className="text-[10px] text-muted-foreground">
+            {new Date(analysis.uploadedAt).toLocaleDateString('fr-FR')}
+            {analysis.analyzedAt && ` · Analysé en ${Math.round((new Date(analysis.analyzedAt).getTime() - new Date(analysis.uploadedAt).getTime()) / 1000)}s`}
+          </span>
+          <button
+            onClick={e => { e.stopPropagation(); onDelete(); }}
+            title="Supprimer l'analyse et libérer une place dans le quota"
+            className="flex items-center gap-1 px-2 py-1 rounded-lg border border-border text-[10px] text-muted-foreground hover:text-destructive hover:border-destructive/40 hover:bg-destructive/5 transition-colors"
+          >
+            <Trash2 className="w-3 h-3" /> Supprimer
+          </button>
         </div>
       </div>
     </div>
@@ -296,6 +332,9 @@ export default function ComputerVision() {
   const [incidentIndex, setIncidentIndex] = useState<number | null>(null);
   const [incidentForm, setIncidentForm] = useState<{ severity: IncidentSeverity; location: string; projectId: string }>({ severity: 'high', location: '', projectId: '' });
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [pendingUpload, setPendingUpload] = useState<PendingUpload | null>(null);
+  const [quotaError, setQuotaError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const [analysesData, reviewsData, projectsData] = await Promise.all([
@@ -306,6 +345,9 @@ export default function ComputerVision() {
     setAnalyses(analysesData);
     setReviews(reviewsData);
     setProjects(projectsData);
+    setQuotaError(aiMockService.quotaReached()
+      ? `Quota de démonstration atteint (${aiMockService.analysisQuota()} analyses). Supprimez une analyse pour en lancer une nouvelle.`
+      : null);
   }, []);
 
   useEffect(() => {
@@ -356,28 +398,69 @@ export default function ComputerVision() {
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !user) return;
+    if (fileInputRef.current) fileInputRef.current.value = '';
+    const invalid = validateImage(file);
+    if (invalid) {
+      toast.error(invalid);
+      return;
+    }
+    if (aiMockService.quotaReached()) {
+      setQuotaError(`Quota de démonstration atteint (${aiMockService.analysisQuota()} analyses). Supprimez une analyse pour en lancer une nouvelle.`);
+      return;
+    }
     setUploading(true);
     try {
       const imageUrl = await downscaleToDataUrl(file);
+      setPendingUpload({ file, imageUrl });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Image illisible');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const confirmUpload = async () => {
+    if (!pendingUpload || !user) return;
+    setUploading(true);
+    try {
       const result = await aiMockService.analyzeImage({
-        imageUrl,
-        imageName: file.name,
+        imageUrl: pendingUpload.imageUrl,
+        imageName: pendingUpload.file.name,
         analysisType,
         projectId: uploadProjectId || undefined,
         uploadedById: user.id,
       });
-      if (result.status === 'completed') {
-        toast.success(`Analyse terminée · ${result.detections.length} détection(s) à valider`);
-      } else {
-        toast.error('Analyse échouée : relancez-la depuis la carte.');
-      }
+      toast.success(`Analyse simulée terminée · ${result.detections.length} détection(s) à valider`);
+      setPendingUpload(null);
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Erreur lors de l\'analyse');
+      const message = error instanceof Error ? error.message : 'Erreur lors de l\'analyse';
+      setQuotaError(message);
+      toast.error(message);
+      setPendingUpload(null);
     } finally {
       setUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
     }
+  };
+
+  const exportAnalyses = (format: 'json' | 'csv') => {
+    const rows = analyses.map(a => ({
+      id: a.id, image: a.imageName, projet: projectName(a.projectId),
+      type: ANALYSIS_TYPE_LABELS[a.analysisType], statut: STATUS_META[a.status].label,
+      score: a.safetyScore, detections: a.detections.length,
+      validees: reviews.filter(r => r.analysisId === a.id && r.status === 'accepted').length,
+      incidents: reviews.filter(r => r.analysisId === a.id && r.incidentReference).length,
+      date: a.uploadedAt,
+    }));
+    if (format === 'json') {
+      downloadFile(JSON.stringify({ generatedAt: new Date().toISOString(), simulation: true, analyses: rows }, null, 2),
+        `vision-analyses-${new Date().toISOString().slice(0, 10)}.json`, 'application/json');
+    } else {
+      const columns = ['id', 'image', 'projet', 'type', 'statut', 'score', 'detections', 'validees', 'incidents', 'date'] as const;
+      const csv = [columns.join(';'), ...rows.map(r => columns.map(c => `"${String(r[c]).replace(/"/g, '""')}"`).join(';'))].join('\n');
+      downloadFile(`\uFEFF${csv}`, `vision-analyses-${new Date().toISOString().slice(0, 10)}.csv`, 'text/csv;charset=utf-8');
+    }
+    toast.success(`Export ${format.toUpperCase()} généré (simulation)`);
   };
 
   const handleReanalyze = async (analysisId: string) => {
@@ -391,6 +474,22 @@ export default function ComputerVision() {
       toast.error('La relance a échoué');
     } finally {
       setReanalyzingId(null);
+    }
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteId) return;
+    setBusy(true);
+    try {
+      await aiMockService.deleteAnalysis(deleteId);
+      if (openId === deleteId) setOpenId(null);
+      toast.success('Analyse supprimée · place libérée dans le quota');
+      await load();
+    } catch {
+      toast.error('La suppression a échoué');
+    } finally {
+      setBusy(false);
+      setDeleteId(null);
     }
   };
 
@@ -479,10 +578,24 @@ export default function ComputerVision() {
     <DashboardLayout>
       <PageHeader
         title="Vision par Ordinateur"
-        subtitle="Analyse automatique des images de chantier et validation humaine des détections"
+        subtitle="Analyse simulée d'images de chantier et validation humaine des détections"
         icon={<Eye className="w-5 h-5" />}
         actions={
           <div className="flex items-center gap-2">
+            <button
+              onClick={() => exportAnalyses('csv')}
+              className="flex items-center gap-1.5 h-9 px-3 rounded-xl border border-border text-xs hover:bg-muted/50"
+              title="Exporter les analyses en CSV"
+            >
+              <Download className="w-3.5 h-3.5" /> CSV
+            </button>
+            <button
+              onClick={() => exportAnalyses('json')}
+              className="flex items-center gap-1.5 h-9 px-3 rounded-xl border border-border text-xs hover:bg-muted/50"
+              title="Exporter les analyses en JSON"
+            >
+              <FileJson className="w-3.5 h-3.5" /> JSON
+            </button>
             <select
               value={uploadProjectId}
               onChange={e => setUploadProjectId(e.target.value)}
@@ -499,14 +612,15 @@ export default function ComputerVision() {
                 <option key={v} value={v}>{l}</option>
               ))}
             </select>
-            <input ref={fileInputRef} type="file" accept="image/*" onChange={handleUpload} className="hidden" />
+            <input ref={fileInputRef} type="file" accept="image/jpeg,image/png,image/webp" onChange={handleUpload} className="hidden" />
             <button
               onClick={() => fileInputRef.current?.click()}
-              disabled={uploading || projects.length === 0}
+              disabled={uploading || projects.length === 0 || aiMockService.quotaReached()}
               className="flex items-center gap-2 px-4 py-2 rounded-xl bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 disabled:opacity-60"
+              title="JPEG, PNG ou WebP · 5 Mo maximum"
             >
               {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
-              {uploading ? 'Analyse...' : 'Analyser image'}
+              {uploading ? 'Préparation...' : 'Analyser image'}
             </button>
           </div>
         }
@@ -520,6 +634,24 @@ export default function ComputerVision() {
           après rechargement. Chaque détection doit être acceptée ou refusée avant déclaration d'un incident.
         </p>
       </div>
+
+      {quotaError && (
+        <div className="flex items-start gap-3 p-3 mb-5 rounded-xl bg-destructive/5 border border-destructive/20">
+          <Ban className="w-4 h-4 text-destructive flex-shrink-0 mt-0.5" />
+          <div className="flex-1">
+            <p className="text-xs text-destructive">{quotaError}</p>
+            <p className="text-[10px] text-muted-foreground mt-1">
+              Le quota est de {aiMockService.analysisQuota()} analyses dans cette démonstration. Supprimez une analyse existante pour en lancer une nouvelle.
+            </p>
+          </div>
+          <button
+            onClick={() => setQuotaError(null)}
+            className="text-[10px] text-muted-foreground hover:text-foreground underline underline-offset-2"
+          >
+            Masquer
+          </button>
+        </div>
+      )}
 
       <div className="grid grid-cols-2 lg:grid-cols-3 gap-4 mb-6">
         <StatCard title="Images analysées" value={completedAnalyses.length} subtitle={`sur ${visibleAnalyses.length} analyse(s) filtrée(s)`} icon={<Camera className="w-5 h-5" />} color="primary" />
@@ -616,6 +748,7 @@ export default function ComputerVision() {
                 reanalyzing={reanalyzingId === analysis.id}
                 onOpen={() => { setOpenId(analysis.id); setIncidentIndex(null); setHoverIndex(null); }}
                 onReanalyze={() => handleReanalyze(analysis.id)}
+                onDelete={() => setDeleteId(analysis.id)}
               />
             );
           })}
@@ -809,6 +942,55 @@ export default function ComputerVision() {
           </DialogContent>
         )}
       </Dialog>
+
+      <Dialog open={pendingUpload !== null} onOpenChange={open => { if (!open) setPendingUpload(null); }}>
+        {pendingUpload && (
+          <DialogContent className="max-w-lg">
+            <DialogHeader>
+              <DialogTitle>Confirmer l'analyse simulée</DialogTitle>
+              <DialogDescription>
+                L'image « {pendingUpload.file.name} » sera réduite en miniature puis analysée par le moteur de démonstration.
+                Aucun modèle réel ni service distant n'est utilisé.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="rounded-xl border border-border bg-muted/20 overflow-hidden flex items-center justify-center">
+              <img src={pendingUpload.imageUrl} alt="Aperçu de l'image à analyser" className="max-h-64 w-full object-contain" />
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[10px] text-muted-foreground">
+                {analysisType ? ANALYSIS_TYPE_LABELS[analysisType] : ''} · {projectName(uploadProjectId)}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setPendingUpload(null)}
+                  className="px-3 py-2 rounded-xl border border-border text-xs text-muted-foreground hover:bg-muted/50"
+                >
+                  Annuler
+                </button>
+                <button
+                  onClick={() => void confirmUpload()}
+                  disabled={uploading}
+                  className="flex items-center gap-2 px-3 py-2 rounded-xl bg-primary text-primary-foreground text-xs font-medium hover:bg-primary/90 disabled:opacity-60"
+                >
+                  {uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Camera className="w-3.5 h-3.5" />}
+                  Lancer l'analyse simulée
+                </button>
+              </div>
+            </div>
+          </DialogContent>
+        )}
+      </Dialog>
+
+      <ConfirmDialog
+        open={deleteId !== null}
+        onOpenChange={open => { if (!open) setDeleteId(null); }}
+        variant="destructive"
+        title="Supprimer cette analyse ?"
+        description="L'analyse, sa miniature et ses revues locales seront retirées du jeu de démonstration. Cette action libère une place dans le quota."
+        confirmLabel="Supprimer l'analyse"
+        cancelLabel="Annuler"
+        onConfirm={confirmDelete}
+      />
 
       <ConfirmDialog
         open={confirmOpen}

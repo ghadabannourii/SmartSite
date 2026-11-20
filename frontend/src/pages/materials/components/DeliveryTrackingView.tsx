@@ -347,7 +347,7 @@ export function DeliveryTrackingView({ orderId, onBack }: Props) {
 
         // Progress milestones — chat auto-messages
         if (step === Math.round(STEPS * 0.25)) {
-          deliveryTrackingService.sendMessage(order.id, `📍 Progression 25% – ${updated.distanceKm * 0.25.toFixed(1)} km parcourus.`, 'system', 'Système');
+          deliveryTrackingService.sendMessage(order.id, `📍 Progression 25% – ${((updated.distanceKm ?? 0) * 0.25).toFixed(1)} km parcourus.`, 'system', 'Système');
         }
         if (step === Math.round(STEPS * 0.5)) {
           deliveryTrackingService.sendMessage(order.id, `📍 Mi-parcours – ${(updated.distanceKm * 0.5).toFixed(1)} km / ${updated.distanceKm} km.`, 'system', 'Système');

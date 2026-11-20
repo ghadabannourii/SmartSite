@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import {
   ShoppingCart, Plus, CheckCircle, Clock, DollarSign, Truck, FileText, Trash2,
   PackageCheck, Scale, ArrowUpDown, X,
@@ -14,23 +14,34 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { Field, FieldGrid, FormActions, SelectInput, TextArea, TextInput } from '@/components/common/FormFields';
 import { Can } from '@/components/common/PermissionGate';
-import { procurementMockService } from '@/services/mock/procurement.mock-service';
-import { materialsMockService } from '@/services/mock/materials.mock-service';
-import { suppliersMockService } from '@/services/mock/suppliers.mock-service';
+import { procurementMockService, type DeliveryWithReceipts } from '@/services/mock/procurement.mock-service';
+import { availableStock, materialsMockService } from '@/services/mock/materials.mock-service';
+import { isSupplierEligible, suppliersMockService } from '@/services/mock/suppliers.mock-service';
 import { SupplierProximitySelector } from '@/components/common/SupplierProximitySelector';
-import { auditMockService } from '@/services/mock/audit.mock-service';
 import { projectsMockService } from '@/services/mock/projects.mock-service';
 import { useAuthStore } from '@/stores/auth-store';
 import type {
-  PurchaseOrder, Delivery, MaterialRequest, Material, Supplier, Project, PurchaseOrderItem,
+  PurchaseOrder, Delivery, MaterialRequest, MaterialRequestStatus, Material, Supplier, Project,
+  PurchaseOrderItem, Permission,
 } from '@/types';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
-import { cn } from '@/lib/utils';
 
 const PO_STATUS_LABELS: Record<string, string> = {
   DRAFT: 'Brouillon', PENDING_APPROVAL: 'En approbation', APPROVED: 'Approuvé', SENT: 'Envoyé',
-  PARTIALLY_DELIVERED: 'Livraison partielle', DELIVERED: 'Livré', CANCELLED: 'Annulé',
+  PARTIALLY_DELIVERED: 'Livraison partielle', DELIVERED: 'Livré', CLOSED: 'Clôturé',
+  REJECTED: 'Rejeté', CANCELLED: 'Annulé',
+};
+
+/** Single "next step" per request status; SUBMITTED is handled explicitly (approve/reject). */
+const REQ_NEXT: Partial<Record<MaterialRequestStatus, { status: MaterialRequestStatus; label: string; permission: Permission }>> = {
+  DRAFT: { status: 'SUBMITTED', label: 'Soumettre', permission: 'orders.create' },
+  PURCHASE_ORDER: { status: 'DELIVERY', label: 'En livraison', permission: 'deliveries.receive' },
+  DELIVERY: { status: 'QUALITY_INSPECTION', label: 'Contrôle qualité', permission: 'materials.receive' },
+  QUALITY_INSPECTION: { status: 'STOCK_UPDATE', label: 'Mise en stock', permission: 'materials.receive' },
+  STOCK_UPDATE: { status: 'ALLOCATED', label: 'Allouer', permission: 'materials.update' },
+  ALLOCATED: { status: 'CONSUMED', label: 'Consommer', permission: 'materials.update' },
+  CONSUMED: { status: 'CLOSED', label: 'Clôturer', permission: 'orders.create' },
 };
 const REQ_STATUS_LABELS: Record<string, string> = {
   DRAFT: 'Brouillon', SUBMITTED: 'Soumise', APPROVED: 'Approuvée', REJECTED: 'Rejetée',
@@ -52,21 +63,14 @@ interface LineDraft { materialId: string; quantity: number; unitPrice: number; }
 interface PODraft {
   supplierId: string; projectId: string; expectedDeliveryDate: string;
   status: 'DRAFT' | 'PENDING_APPROVAL'; taxRate: number; notes: string; lines: LineDraft[];
+  /** Set when the PO is created from an approved material request. */
+  requestId?: string;
 }
 
 const EMPTY_DRAFT: PODraft = {
   supplierId: '', projectId: '', expectedDeliveryDate: '', status: 'DRAFT', taxRate: 19, notes: '',
   lines: [{ materialId: '', quantity: 1, unitPrice: 0 }],
 };
-
-function nextReference(orders: PurchaseOrder[]): string {
-  const year = new Date().getFullYear();
-  const nums = orders
-    .map(o => Number(/BC-\d{4}-(\d+)/.exec(o.reference)?.[1]))
-    .filter(n => Number.isFinite(n));
-  const max = nums.length ? Math.max(...nums) : 37;
-  return `BC-${year}-${String(max + 1).padStart(3, '0')}`;
-}
 
 // ─── Create / convert Purchase Order dialog ───────────────────
 function CreatePODialog({ open, onOpenChange, initial, suppliers, projects, materials, onCreated }: {
@@ -76,7 +80,7 @@ function CreatePODialog({ open, onOpenChange, initial, suppliers, projects, mate
   suppliers: Supplier[];
   projects: Project[];
   materials: Material[];
-  onCreated: (po: PurchaseOrder, requestRef?: string) => void;
+  onCreated: (po: PurchaseOrder, requestId?: string) => void;
 }) {
   const [draft, setDraft] = useState<PODraft>(initial);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -117,17 +121,18 @@ function CreatePODialog({ open, onOpenChange, initial, suppliers, projects, mate
       }));
       const subtotal = items.reduce((s, i) => s + i.totalPrice, 0);
       const taxAmount = subtotal * (draft.taxRate / 100);
+      // The service generates the reference, recomputes totals and logs the creation.
       const po = await procurementMockService.createPO({
-        reference: '', // replaced by caller via updatePO? -> we set here
+        reference: '',
         supplierId: draft.supplierId,
         projectId: draft.projectId,
         status: draft.status,
         items, subtotal, taxRate: draft.taxRate, taxAmount, totalAmount: subtotal + taxAmount,
         expectedDeliveryDate: draft.expectedDeliveryDate,
         notes: draft.notes || undefined,
-        materialRequestId: undefined,
+        materialRequestId: draft.requestId,
       });
-      onCreated(po);
+      onCreated(po, draft.requestId);
     } catch (error: unknown) {
       toast.error(error instanceof Error ? error.message : 'Création impossible');
     } finally {
@@ -147,7 +152,7 @@ function CreatePODialog({ open, onOpenChange, initial, suppliers, projects, mate
             <Field label="Fournisseur" required error={errors.supplierId}>
               <SelectInput
                 value={draft.supplierId} onChange={e => set('supplierId', e.target.value)} placeholder="Choisir…"
-                options={suppliers.filter(s => s.status !== 'blacklisted').map(s => ({ value: s.id, label: s.name.split('–')[0].trim() }))}
+                options={suppliers.filter(isSupplierEligible).map(s => ({ value: s.id, label: s.name.split('–')[0].trim() }))}
                 invalid={!!errors.supplierId}
               />
             </Field>
@@ -172,7 +177,7 @@ function CreatePODialog({ open, onOpenChange, initial, suppliers, projects, mate
           {draft.supplierId && (
             <div className="mt-1">
               <SupplierProximitySelector
-                suppliers={suppliers}
+                suppliers={suppliers.filter(isSupplierEligible)}
                 siteLat={projects.find(p => p.id === draft.projectId)?.latitude}
                 siteLng={projects.find(p => p.id === draft.projectId)?.longitude}
                 siteName={projects.find(p => p.id === draft.projectId)?.name ?? 'Chantier'}
@@ -200,7 +205,8 @@ function CreatePODialog({ open, onOpenChange, initial, suppliers, projects, mate
                     }}
                     options={materials.map(m => ({ value: m.id, label: `${m.name} (${m.unit})` }))}
                   />
-                  <TextInput type="number" min={0} step="any" value={line.quantity} onChange={e => setLine(i, { quantity: Number(e.target.value) })} placeholder="Qté" />
+                  <TextInput type="number" min={0} step="any" value={line.quantity} onChange={e => setLine(i, { quantity: Number(e.target.value) })} placeholder="Qté"
+                    title={(() => { const mat = materials.find(m => m.id === line.materialId); return mat ? `Stock disponible : ${availableStock(mat)} ${mat.unit}` : ''; })()} />
                   <TextInput type="number" min={0} step="any" value={line.unitPrice} onChange={e => setLine(i, { unitPrice: Number(e.target.value) })} placeholder="PU HT" />
                   <button type="button" onClick={() => removeLine(i)} disabled={draft.lines.length === 1}
                     className="h-9 rounded-xl border border-border flex items-center justify-center text-muted-foreground hover:text-destructive disabled:opacity-40">
@@ -230,62 +236,69 @@ function CreatePODialog({ open, onOpenChange, initial, suppliers, projects, mate
 }
 
 // ─── Delivery reception dialog ────────────────────────────────
+type ReceiveQtyKey = 'received' | 'accepted' | 'rejected' | 'damaged';
+interface ReceiveRow {
+  materialId: string;
+  received: number;
+  accepted: number;
+  rejected: number;
+  damaged: number;
+  remaining: number;
+}
+
 function ReceiveDialog({ delivery, materials, onClose, onDone }: {
-  delivery: Delivery | null;
+  delivery: DeliveryWithReceipts | null;
   materials: Material[];
   onClose: () => void;
   onDone: () => void;
 }) {
   const userId = useAuthStore(s => s.user?.id ?? 'u5');
-  const [rows, setRows] = useState(Array<{ qty: number; state: 'conforme' | 'endommagé' | 'partiel' }>());
+  const [rows, setRows] = useState<ReceiveRow[]>([]);
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (delivery) {
-      setRows(delivery.items.map(i => ({ qty: i.orderedQuantity, state: 'conforme' })));
-      setNotes('');
-    }
+    if (!delivery) return;
+    setRows(delivery.items.map(i => {
+      const remaining = Math.max(0, i.orderedQuantity - (i.deliveredQuantity ?? 0));
+      return { materialId: i.materialId, received: remaining, accepted: remaining, rejected: 0, damaged: 0, remaining };
+    }));
+    setNotes('');
   }, [delivery]);
 
   if (!delivery) return null;
   const name = (id: string) => materials.find(m => m.id === id)?.name ?? id;
+  const patch = (index: number, key: ReceiveQtyKey, value: number) => {
+    setRows(current => current.map((row, i) => (i === index ? { ...row, [key]: Math.max(0, value) } : row)));
+  };
 
   const submit = async () => {
+    const invalid = rows.find(r => r.received > r.remaining || r.accepted + r.rejected + r.damaged !== r.received);
+    if (invalid) {
+      toast.error('Vérifiez les quantités : reçu ≤ restant et reçu = accepté + rejeté + endommagé.');
+      return;
+    }
+    if (!rows.some(r => r.received > 0)) {
+      toast.error('Saisissez au moins une quantité reçue.');
+      return;
+    }
     setSaving(true);
     try {
+      // Quantities are incremental for this receipt; the service recomputes cumulated values.
       const items: Delivery['items'] = delivery.items.map((it, idx) => {
         const row = rows[idx];
-        const accepted = row.state === 'endommagé' ? 0 : Math.min(row.qty, it.orderedQuantity);
-        const damaged = row.state === 'endommagé' ? row.qty : 0;
-        return { ...it, deliveredQuantity: row.qty, acceptedQuantity: accepted, rejectedQuantity: 0, damagedQuantity: damaged };
+        return {
+          ...it,
+          deliveredQuantity: row.received,
+          acceptedQuantity: row.accepted,
+          rejectedQuantity: row.rejected,
+          damagedQuantity: row.damaged,
+        };
       });
-      await procurementMockService.receiveDelivery(delivery.id, userId, items, notes || undefined);
-      for (const it of items) {
-        if (it.acceptedQuantity > 0) {
-          await materialsMockService.recordMovement({
-            materialId: it.materialId, movementType: 'IN', quantity: it.acceptedQuantity,
-            previousStock: 0, newStock: 0, warehouseId: delivery.warehouseId, userId,
-            reason: `Réception livraison ${delivery.reference}`, reference: delivery.reference,
-          });
-        }
-        if (it.damagedQuantity > 0) {
-          try {
-            await materialsMockService.recordMovement({
-              materialId: it.materialId, movementType: 'DAMAGE', quantity: it.damagedQuantity,
-              previousStock: 0, newStock: 0, warehouseId: delivery.warehouseId, userId,
-              reason: `Marchandises endommagées – ${delivery.reference}`, reference: delivery.reference,
-            });
-          } catch (err: unknown) {
-            toast.warning(err instanceof Error ? err.message : 'Mouvement endommagé non enregistré');
-          }
-        }
-      }
-      await auditMockService.log({
-        userId, action: 'UPDATE', module: 'Achats', resourceId: delivery.id, resourceType: 'Delivery',
-        description: `Réception livraison ${delivery.reference}`, ipAddress: '192.168.1.30', severity: 'info',
-      });
-      toast.success(`Livraison ${delivery.reference} réceptionnée`);
+      const saved = await procurementMockService.receiveDelivery(delivery.id, userId, items, notes || undefined);
+      toast.success(
+        `Réception ${saved.status === 'PARTIALLY_DELIVERED' ? 'partielle' : 'complète'} enregistrée pour ${delivery.reference}.`,
+      );
       onDone();
       onClose();
     } catch (error: unknown) {
@@ -295,31 +308,46 @@ function ReceiveDialog({ delivery, materials, onClose, onDone }: {
     }
   };
 
+  const qtyFields: Array<[ReceiveQtyKey, string]> = [
+    ['received', 'Reçu'], ['accepted', 'Accepté'], ['rejected', 'Rejeté'], ['damaged', 'Endommagé'],
+  ];
+
   return (
     <Dialog open={!!delivery} onOpenChange={o => !o && onClose()}>
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Réceptionner la livraison {delivery.reference}</DialogTitle>
-          <DialogDescription>Quantité reçue vs commandée, état des marchandises. Le stock est mis à jour.</DialogDescription>
+          <DialogDescription>
+            Saisissez les quantités de cette réception. Seules les quantités acceptées créditent le stock ; les quantités rejetées/endommagées sont tracées.
+          </DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
+          {(delivery.receipts?.length ?? 0) > 0 && (
+            <p className="text-[11px] text-muted-foreground">
+              {delivery.receipts?.length} réception(s) déjà enregistrée(s) · reste {rows.reduce((s, r) => s + r.remaining, 0)} unité(s) à recevoir.
+            </p>
+          )}
           {delivery.items.map((it, idx) => {
             const row = rows[idx];
-            const ecart = it.orderedQuantity - (row?.qty ?? 0);
+            const already = it.deliveredQuantity ?? 0;
             return (
               <div key={it.materialId} className="rounded-xl border border-border p-3 space-y-2">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span className="text-sm font-medium">{name(it.materialId)}</span>
-                  <span className="text-xs text-muted-foreground">Commandé : {it.orderedQuantity}</span>
+                  <span className="text-xs text-muted-foreground">
+                    Commandé : {it.orderedQuantity} · Déjà reçu : {already} · Restant : {row?.remaining ?? 0}
+                  </span>
                 </div>
                 {row && (
-                  <div className="grid grid-cols-[110px_1fr_auto] gap-2 items-center">
-                    <TextInput type="number" min={0} max={it.orderedQuantity} value={row.qty}
-                      onChange={e => setRows(r => r.map((x, i) => i === idx ? { ...x, qty: Number(e.target.value) } : x))} />
-                    <SelectInput value={row.state}
-                      onChange={e => setRows(r => r.map((x, i) => i === idx ? { ...x, state: e.target.value as typeof x.state } : x))}
-                      options={[{ value: 'conforme', label: 'Conforme' }, { value: 'endommagé', label: 'Endommagé' }, { value: 'partiel', label: 'Partiel' }]} />
-                    <span className={cn('text-xs whitespace-nowrap', ecart > 0 ? 'text-orange-400' : 'text-muted-foreground')}>Écart : {ecart}</span>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {qtyFields.map(([key, label]) => (
+                      <label key={key} className="text-[11px] text-muted-foreground space-y-1">
+                        {label}
+                        <TextInput type="number" min={0} step="any"
+                          max={key === 'received' ? row.remaining : row.received}
+                          value={row[key]} onChange={e => patch(idx, key, Number(e.target.value))} />
+                      </label>
+                    ))}
                   </div>
                 )}
               </div>
@@ -337,7 +365,7 @@ export default function Procurement() {
   const actor = useAuthStore(s => s.user);
   const userId = actor?.id ?? 'u5';
   const [orders, setOrders] = useState<PurchaseOrder[]>([]);
-  const [deliveries, setDeliveries] = useState<Delivery[]>([]);
+  const [deliveries, setDeliveries] = useState<DeliveryWithReceipts[]>([]);
   const [requests, setRequests] = useState<MaterialRequest[]>([]);
   const [materials, setMaterials] = useState<Material[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
@@ -348,12 +376,12 @@ export default function Procurement() {
   const [statusFilter, setStatusFilter] = useState('');
   const [selectedPO, setSelectedPO] = useState<PurchaseOrder | null>(null);
   const [cancelTarget, setCancelTarget] = useState<PurchaseOrder | null>(null);
-  const [rejectTarget, setRejectTarget] = useState<PurchaseOrder | null>(null);
   const [approveTarget, setApproveTarget] = useState<PurchaseOrder | null>(null);
-  const [receiveTarget, setReceiveTarget] = useState<Delivery | null>(null);
+  const [rejectTarget, setRejectTarget] = useState<{ type: 'po' | 'request'; id: string; reference: string } | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [receiveTarget, setReceiveTarget] = useState<DeliveryWithReceipts | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [draft, setDraft] = useState<PODraft>(EMPTY_DRAFT);
-  const pendingRequestRef = useRef<string | undefined>(undefined);
 
   const load = async () => {
     setLoading(true);
@@ -379,23 +407,18 @@ export default function Procurement() {
 
   const openCreate = (preset?: PODraft) => { setDraft(preset ?? EMPTY_DRAFT); setCreateOpen(true); };
 
-  const onPOCreated = async (po: PurchaseOrder, requestRef?: string) => {
-    const reference = nextReference(orders);
-    const saved = await procurementMockService.updatePO(po.id, { reference });
-    await auditMockService.log({
-      userId, action: 'CREATE', module: 'Achats', resourceId: saved.id, resourceType: 'PurchaseOrder',
-      description: `Création bon de commande ${reference} – ${supplierName(saved.supplierId)} – ${saved.totalAmount.toFixed(0)} DT`,
-      ipAddress: '192.168.1.30', severity: 'info',
-      after: { reference, status: saved.status, totalAmount: saved.totalAmount },
-    });
-    if (requestRef) {
-      const req = requests.find(r => r.reference === requestRef);
-      if (req) await materialsMockService.updateRequest(req.id, { status: 'PURCHASE_ORDER', purchaseOrderId: saved.id });
+  const onPOCreated = async (po: PurchaseOrder, requestId?: string) => {
+    try {
+      // createPO generated the reference, recomputed totals and wrote the audit entry.
+      if (requestId) {
+        await materialsMockService.transitionRequest(requestId, 'PURCHASE_ORDER', { purchaseOrderId: po.id });
+      }
+      toast.success(`Bon de commande ${po.reference} créé`);
+      setCreateOpen(false);
+      load();
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : 'Création impossible');
     }
-    pendingRequestRef.current = undefined;
-    toast.success(`Bon de commande ${reference} créé`);
-    setCreateOpen(false);
-    load();
   };
 
   const convertRequest = (req: MaterialRequest) => {
@@ -410,47 +433,87 @@ export default function Procurement() {
       status: 'PENDING_APPROVAL',
       notes: req.justification,
       lines: lines.length ? lines : EMPTY_DRAFT.lines,
+      requestId: req.id,
     };
     setDraft(preset);
     setCreateOpen(true);
-    // remember the request to link once created
-    pendingRequestRef.current = req.reference;
   };
 
   const handleApprove = async () => {
     if (!approveTarget) return;
-    const saved = await procurementMockService.approvePO(approveTarget.id, userId);
-    await auditMockService.log({
-      userId, action: 'APPROVE', module: 'Achats', resourceId: saved.id, resourceType: 'PurchaseOrder',
-      description: `Approbation bon de commande ${saved.reference} – ${saved.totalAmount.toFixed(0)} DT`,
-      ipAddress: '192.168.1.30', severity: 'info', before: { status: approveTarget.status }, after: { status: 'APPROVED' },
-    });
-    toast.success(`BC ${saved.reference} approuvé`);
-    setApproveTarget(null); load();
+    try {
+      const saved = await procurementMockService.approvePO(approveTarget.id, userId);
+      toast.success(`BC ${saved.reference} approuvé`);
+      setApproveTarget(null);
+      load();
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : 'Approbation impossible');
+    }
   };
 
   const handleReject = async () => {
     if (!rejectTarget) return;
-    const saved = await procurementMockService.updatePO(rejectTarget.id, { status: 'CANCELLED' });
-    await auditMockService.log({
-      userId, action: 'REJECT', module: 'Achats', resourceId: saved.id, resourceType: 'PurchaseOrder',
-      description: `Refus bon de commande ${saved.reference}`, ipAddress: '192.168.1.30', severity: 'warning',
-      before: { status: rejectTarget.status }, after: { status: 'CANCELLED' },
-    });
-    toast.success(`BC ${saved.reference} refusé`);
-    setRejectTarget(null); load();
+    const reason = rejectReason.trim();
+    if (!reason) {
+      toast.error('Le motif du refus est obligatoire.');
+      return;
+    }
+    try {
+      if (rejectTarget.type === 'po') {
+        const saved = await procurementMockService.rejectPO(rejectTarget.id, reason, userId);
+        toast.success(`BC ${saved.reference} refusé`);
+      } else {
+        const saved = await materialsMockService.rejectRequest(rejectTarget.id, userId, reason);
+        toast.success(`Demande ${saved.reference} rejetée`);
+      }
+      setRejectTarget(null);
+      setRejectReason('');
+      load();
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : 'Refus impossible');
+    }
   };
 
   const handleCancel = async () => {
     if (!cancelTarget) return;
-    const saved = await procurementMockService.cancelPO(cancelTarget.id);
-    await auditMockService.log({
-      userId, action: 'UPDATE', module: 'Achats', resourceId: saved.id, resourceType: 'PurchaseOrder',
-      description: `Annulation bon de commande ${saved.reference}`, ipAddress: '192.168.1.30', severity: 'warning',
-      before: { status: cancelTarget.status }, after: { status: 'CANCELLED' },
-    });
-    toast.success('Commande annulée');
-    setCancelTarget(null); load();
+    try {
+      const saved = await procurementMockService.cancelPO(cancelTarget.id, userId);
+      toast.success(`BC ${saved.reference} annulé`);
+      setCancelTarget(null);
+      load();
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : 'Annulation impossible');
+    }
+  };
+
+  const runPOTransition = async (action: () => Promise<PurchaseOrder>, verb: string) => {
+    try {
+      const saved = await action();
+      toast.success(`BC ${saved.reference} : ${verb}`);
+      load();
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : 'Action impossible');
+    }
+  };
+
+  const runRequestTransition = async (req: MaterialRequest, status: MaterialRequestStatus) => {
+    try {
+      const saved = await materialsMockService.transitionRequest(req.id, status, { actorId: userId });
+      toast.success(`Demande ${saved.reference} → ${REQ_STATUS_LABELS[status]}`);
+      load();
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : 'Transition impossible');
+    }
+  };
+
+  const handleRequestApprove = async (req: MaterialRequest) => {
+    try {
+      const saved = await materialsMockService.approveRequest(req.id, userId);
+      toast.success(`Demande ${saved.reference} approuvée`);
+      load();
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : 'Approbation impossible');
+    }
   };
 
   const filteredOrders = orders.filter(o => {
@@ -469,19 +532,34 @@ export default function Procurement() {
     {
       key: 'actions', label: '',
       render: o => (
-        <div className="flex gap-1">
+        <div className="flex gap-1 flex-wrap">
           <button onClick={() => setSelectedPO(o)} className="p-1.5 rounded hover:bg-muted/50 text-muted-foreground" title="Voir détail"><FileText className="w-3.5 h-3.5" /></button>
+          {o.status === 'DRAFT' && (
+            <Can permission="orders.create" disabledHint="Soumission requise">
+              <button onClick={() => void runPOTransition(() => procurementMockService.submitPO(o.id), 'soumis')} className="px-2 py-1 rounded bg-primary/10 text-primary text-xs hover:bg-primary/20">Soumettre</button>
+            </Can>
+          )}
           {o.status === 'PENDING_APPROVAL' && (
             <>
               <Can permission="orders.approve" disabledHint="Approbation requise">
                 <button onClick={() => setApproveTarget(o)} className="px-2 py-1 rounded bg-green-500/10 text-green-400 text-xs hover:bg-green-500/20">Approuver</button>
               </Can>
               <Can permission="orders.approve" disabledHint="Approbation requise">
-                <button onClick={() => setRejectTarget(o)} className="px-2 py-1 rounded bg-orange-500/10 text-orange-400 text-xs hover:bg-orange-500/20">Refuser</button>
+                <button onClick={() => { setRejectReason(''); setRejectTarget({ type: 'po', id: o.id, reference: o.reference }); }} className="px-2 py-1 rounded bg-orange-500/10 text-orange-400 text-xs hover:bg-orange-500/20">Refuser</button>
               </Can>
             </>
           )}
-          {(o.status === 'DRAFT' || o.status === 'PENDING_APPROVAL' || o.status === 'APPROVED' || o.status === 'SENT') && (
+          {o.status === 'APPROVED' && (
+            <Can permission="orders.create" disabledHint="Envoi requis">
+              <button onClick={() => void runPOTransition(() => procurementMockService.sendPO(o.id, userId), 'envoyé')} className="px-2 py-1 rounded bg-blue-500/10 text-blue-400 text-xs hover:bg-blue-500/20">Envoyer</button>
+            </Can>
+          )}
+          {o.status === 'DELIVERED' && (
+            <Can permission="orders.create" disabledHint="Clôture requise">
+              <button onClick={() => void runPOTransition(() => procurementMockService.closePO(o.id, userId), 'clôturé')} className="px-2 py-1 rounded bg-green-500/10 text-green-400 text-xs hover:bg-green-500/20">Clôturer</button>
+            </Can>
+          )}
+          {['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'SENT', 'PARTIALLY_DELIVERED'].includes(o.status) && (
             <Can permission="orders.cancel" disabledHint="Annulation requise">
               <button onClick={() => setCancelTarget(o)} className="p-1.5 rounded hover:bg-destructive/10 text-destructive" title="Annuler"><X className="w-3.5 h-3.5" /></button>
             </Can>
@@ -518,13 +596,39 @@ export default function Procurement() {
     { key: 'status', label: 'Statut', render: r => <StatusBadge status={r.status} /> },
     {
       key: 'actions', label: '',
-      render: r => (
-        (r.status === 'APPROVED' || r.status === 'PROCUREMENT') && !r.purchaseOrderId ? (
-          <Can permission="orders.create" disabledHint="Création BC requise">
-            <button onClick={() => convertRequest(r)} className="px-2 py-1 rounded bg-primary/10 text-primary text-xs hover:bg-primary/20 flex items-center gap-1"><ShoppingCart className="w-3.5 h-3.5" /> Convertir en BC</button>
-          </Can>
-        ) : <span className="text-xs text-muted-foreground">{r.purchaseOrderId ? 'BC créé' : '—'}</span>
-      ),
+      render: r => {
+        const next = REQ_NEXT[r.status];
+        return (
+          <div className="flex gap-1 flex-wrap">
+            {r.status === 'SUBMITTED' && (
+              <>
+                <Can permission="materials.approve" disabledHint="Approbation requise">
+                  <button onClick={() => void handleRequestApprove(r)} className="px-2 py-1 rounded bg-green-500/10 text-green-400 text-xs hover:bg-green-500/20">Approuver</button>
+                </Can>
+                <Can permission="materials.approve" disabledHint="Approbation requise">
+                  <button onClick={() => { setRejectReason(''); setRejectTarget({ type: 'request', id: r.id, reference: r.reference }); }} className="px-2 py-1 rounded bg-orange-500/10 text-orange-400 text-xs hover:bg-orange-500/20">Rejeter</button>
+                </Can>
+              </>
+            )}
+            {(r.status === 'APPROVED' || r.status === 'PROCUREMENT') && !r.purchaseOrderId && (
+              <Can permission="orders.create" disabledHint="Création BC requise">
+                <button onClick={() => convertRequest(r)} className="px-2 py-1 rounded bg-primary/10 text-primary text-xs hover:bg-primary/20 flex items-center gap-1"><ShoppingCart className="w-3.5 h-3.5" /> Convertir en BC</button>
+              </Can>
+            )}
+            {next && (
+              <Can permission={next.permission} disabledHint="Action non autorisée">
+                <button onClick={() => void runRequestTransition(r, next.status)} className="px-2 py-1 rounded bg-muted text-foreground text-xs hover:bg-muted/70">{next.label}</button>
+              </Can>
+            )}
+            {!['REJECTED', 'CANCELLED', 'CLOSED'].includes(r.status) && (
+              <Can permission="orders.cancel" disabledHint="Annulation requise">
+                <button onClick={() => void runRequestTransition(r, 'CANCELLED')} className="p-1.5 rounded hover:bg-destructive/10 text-destructive" title="Annuler"><X className="w-3.5 h-3.5" /></button>
+              </Can>
+            )}
+            {r.purchaseOrderId && <span className="text-[11px] text-muted-foreground self-center">BC lié</span>}
+          </div>
+        );
+      },
     },
   ];
 
@@ -680,7 +784,7 @@ export default function Procurement() {
         open={createOpen} onOpenChange={setCreateOpen}
         initial={{ ...draft, notes: draft.notes }}
         suppliers={suppliers} projects={projects} materials={materials}
-        onCreated={(po) => onPOCreated(po, pendingRequestRef.current)}
+        onCreated={(po, requestId) => void onPOCreated(po, requestId)}
       />
       <ReceiveDialog delivery={receiveTarget} materials={materials} onClose={() => setReceiveTarget(null)} onDone={load} />
 
@@ -689,11 +793,23 @@ export default function Procurement() {
         title="Approuver la commande" description={`Approuver le bon de commande ${approveTarget?.reference} (${approveTarget?.totalAmount.toLocaleString('fr-FR')} DT) ?`}
         confirmLabel="Approuver" onConfirm={handleApprove}
       />
-      <ConfirmDialog
-        open={!!rejectTarget} onOpenChange={o => !o && setRejectTarget(null)}
-        title="Refuser la commande" description={`Refuser le bon de commande ${rejectTarget?.reference} ? Il sera annulé.`}
-        confirmLabel="Refuser" variant="destructive" onConfirm={handleReject}
-      />
+      <Dialog open={!!rejectTarget} onOpenChange={o => { if (!o) { setRejectTarget(null); setRejectReason(''); } }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>{rejectTarget?.type === 'request' ? 'Rejeter la demande' : 'Refuser la commande'}</DialogTitle>
+            <DialogDescription>Le motif du refus est obligatoire et sera conservé dans l’historique.</DialogDescription>
+          </DialogHeader>
+          <Field label="Motif du refus" required>
+            <TextArea value={rejectReason} onChange={e => setRejectReason(e.target.value)} rows={3} placeholder="Expliquez la raison du refus…" />
+          </Field>
+          <div className="flex gap-2 pt-2">
+            <button type="button" onClick={() => { setRejectTarget(null); setRejectReason(''); }}
+              className="flex-1 h-9 rounded-xl border border-border text-sm hover:bg-muted/50">Annuler</button>
+            <button type="button" onClick={() => void handleReject()}
+              className="flex-1 h-9 rounded-xl bg-destructive text-destructive-foreground text-sm font-medium hover:bg-destructive/90">Confirmer le refus</button>
+          </div>
+        </DialogContent>
+      </Dialog>
       <ConfirmDialog
         open={!!cancelTarget} onOpenChange={o => !o && setCancelTarget(null)}
         title="Annuler la commande" description={`Annuler le bon de commande ${cancelTarget?.reference} ?`}

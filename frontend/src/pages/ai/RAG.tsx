@@ -1,13 +1,20 @@
-import { useState, useEffect, useRef } from 'react';
-import { FileSearch, Upload, Trash2, FileText, CheckCircle2, Loader2, AlertCircle, Search, Database, ChevronRight } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  CheckCircle2, ChevronRight, Clock, Database, FileSearch, FileText, History,
+  Loader2, Search, Trash2, Upload,
+} from 'lucide-react';
 import DashboardLayout from '@/components/dashboard/DashboardLayout';
 import { PageHeader } from '@/components/common/PageHeader';
 import { StatCard } from '@/components/common/StatCard';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { EmptyState } from '@/components/common/EmptyState';
-import { aiMockService } from '@/services/mock/ai.mock-service';
+import {
+  aiMockService, type RagHistoryEntry, type RagKnowledgeResponse,
+} from '@/services/mock/ai.mock-service';
+import type { RagCategory, RagFilters, RagSourceType } from '@/services/mock/rag.mock';
+import { projectsMockService } from '@/services/mock/projects.mock-service';
 import { useAuthStore } from '@/stores/auth-store';
-import type { RagDocument } from '@/types';
+import type { Project, RagDocument } from '@/types';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 
@@ -25,7 +32,7 @@ function ProcessingPipeline({ status }: { status: RagDocument['status'] }) {
           <div key={step} className="flex items-center gap-1">
             <div className={cn(
               'w-2 h-2 rounded-full transition-colors',
-              isFailed ? 'bg-destructive' : done ? 'bg-green-400' : active ? 'bg-yellow-400 animate-pulse' : 'bg-muted'
+              isFailed ? 'bg-destructive' : done ? 'bg-green-400' : active ? 'bg-yellow-400 animate-pulse' : 'bg-muted',
             )} />
             {i < STATUS_STEPS.length - 1 && <div className={cn('w-3 h-px', done ? 'bg-green-400' : 'bg-muted')} />}
           </div>
@@ -42,39 +49,55 @@ function formatSize(bytes: number): string {
   return `${(bytes / 1048576).toFixed(1)} MB`;
 }
 
-const MOCK_SEARCH_RESULTS = [
-  { title: 'CCTP Lot 1 – Les Pins', excerpt: 'Les fondations profondes devront être réalisées conformément aux prescriptions du rapport géotechnique référence GEO-2024-042...', relevance: 0.94, doc: 'CCTP_Lot1_Les_Pins_2024.pdf', page: 18 },
-  { title: 'Norme NF EN 206 – Béton', excerpt: 'La classe d\'exposition XC2 correspond à un environnement humide, rarément sec. Les ouvrages en contact avec le sol ou l\'eau...', relevance: 0.87, doc: 'Norme_NF_EN_206_Beton.pdf', page: 45 },
-  { title: 'Notice Technique SOTUBEMA', excerpt: 'Le superplastifiant HRWR doit être incorporé après au moins 50% de l\'eau de gâchage. Ne jamais mélanger avec d\'autres adjuvants...', relevance: 0.81, doc: 'Notice_Technique_Adjuvants_SOTUBEMA.pdf', page: 7 },
-];
+const toggle = <T extends string>(list: T[], value: T): T[] =>
+  list.includes(value) ? list.filter(item => item !== value) : [...list, value];
 
 export default function RAG() {
   const { user } = useAuthStore();
-  const [documents, setDocuments] = useState<RagDocument[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [uploading, setUploading] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState<typeof MOCK_SEARCH_RESULTS>([]);
-  const [searching, setSearching] = useState(false);
-  const [activeTab, setActiveTab] = useState<'library' | 'search'>('library');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const load = async () => {
-    setLoading(true);
-    const docs = await aiMockService.listDocuments();
+  const [documents, setDocuments] = useState<RagDocument[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [uploading, setUploading] = useState(false);
+  const [activeTab, setActiveTab] = useState<'library' | 'search'>('library');
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searching, setSearching] = useState(false);
+  const [response, setResponse] = useState<RagKnowledgeResponse | null>(null);
+  const [history, setHistory] = useState<RagHistoryEntry[]>([]);
+  const [topK, setTopK] = useState(5);
+  const [categories, setCategories] = useState<RagCategory[]>([]);
+  const [sourceTypes, setSourceTypes] = useState<RagSourceType[]>([]);
+  const [projectId, setProjectId] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+
+  const stats = aiMockService.ragStats();
+  const passages = aiMockService.ragPassages();
+  const categoryLabels = stats.categoryLabels as Record<RagCategory, string>;
+  const sourceTypeOptions = Array.from(new Set(passages.map(p => p.sourceType)));
+
+  const load = useCallback(async () => {
+    const [docs, projectList] = await Promise.all([
+      aiMockService.listDocuments(),
+      projectsMockService.getAll(),
+    ]);
     setDocuments(docs);
+    setProjects(projectList);
+    if (user) setHistory(await aiMockService.listSearchHistory(user.id));
     setLoading(false);
-  };
+  }, [user]);
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); }, [load]);
 
-  // Poll for status changes on processing docs
+  // Refresh the simulated pipeline state while documents are being indexed.
   useEffect(() => {
     const processing = documents.some(d => ['UPLOADED', 'PROCESSING', 'CHUNKING', 'EMBEDDING'].includes(d.status));
     if (!processing) return;
     const timer = setInterval(() => { load(); }, 3000);
     return () => clearInterval(timer);
-  }, [documents]);
+  }, [documents, load]);
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -87,10 +110,10 @@ export default function RAG() {
         size: file.size,
         uploadedById: user.id,
       });
-      toast.success(`${file.name} téléchargé — traitement en cours`);
-      load();
+      toast.success(`${file.name} importé — indexation locale simulée en cours`);
+      await load();
     } catch {
-      toast.error('Erreur lors du téléchargement');
+      toast.error('Erreur lors de l\'import du document');
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -100,18 +123,34 @@ export default function RAG() {
   const handleDelete = async (id: string, name: string) => {
     await aiMockService.deleteDocument(id);
     toast.success(`${name} supprimé`);
-    load();
+    await load();
   };
 
   const handleSearch = async () => {
     if (!searchQuery.trim()) return;
     setSearching(true);
-    await new Promise(r => setTimeout(r, 800));
-    setSearchResults(MOCK_SEARCH_RESULTS.filter(r =>
-      r.excerpt.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      r.title.toLowerCase().includes(searchQuery.toLowerCase())
-    ).length > 0 ? MOCK_SEARCH_RESULTS : MOCK_SEARCH_RESULTS.slice(0, 2));
-    setSearching(false);
+    try {
+      const filters: RagFilters = {
+        categories, sourceTypes, projectIds: projectId ? [projectId] : [],
+        ...(from ? { from } : {}), ...(to ? { to } : {}),
+      };
+      const searchResponse = await aiMockService.searchKnowledge({
+        query: searchQuery, topK, filters, userId: user?.id,
+      });
+      setResponse(searchResponse);
+      if (user) setHistory(await aiMockService.listSearchHistory(user.id));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Recherche impossible');
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const clearHistory = async () => {
+    if (!user) return;
+    await aiMockService.clearSearchHistory(user.id);
+    setHistory([]);
+    toast.success('Historique de recherche effacé');
   };
 
   const indexedCount = documents.filter(d => d.status === 'INDEXED').length;
@@ -122,7 +161,7 @@ export default function RAG() {
     <DashboardLayout>
       <PageHeader
         title="Document Intelligence (RAG)"
-        subtitle="Recherche sémantique dans vos documents de construction"
+        subtitle="Recherche lexicale simulée dans une base documentaire locale — aucun moteur vectoriel"
         icon={<FileSearch className="w-5 h-5" />}
         actions={
           <>
@@ -133,7 +172,7 @@ export default function RAG() {
               className="flex items-center gap-2 px-4 py-2 rounded-xl bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 disabled:opacity-60"
             >
               {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
-              {uploading ? 'Téléchargement...' : 'Importer document'}
+              {uploading ? 'Import...' : 'Importer document'}
             </button>
           </>
         }
@@ -142,18 +181,22 @@ export default function RAG() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
         <StatCard title="Documents" value={documents.length} icon={<FileText className="w-5 h-5" />} color="primary" />
         <StatCard title="Indexés" value={indexedCount} icon={<Database className="w-5 h-5" />} color="blue" />
-        <StatCard title="Fragments" value={totalChunks.toLocaleString()} icon={<FileSearch className="w-5 h-5" />} color="cyan" />
-        <StatCard title="Tokens" value={(totalTokens / 1000).toFixed(0) + ' K'} icon={<Database className="w-5 h-5" />} color="purple" />
+        <StatCard title="Fragments simulés" value={totalChunks.toLocaleString('fr-FR')} icon={<FileSearch className="w-5 h-5" />} color="cyan" />
+        <StatCard title="Passages du corpus" value={passages.length} icon={<Database className="w-5 h-5" />} color="purple" />
       </div>
 
       <div className="flex items-center gap-1 mb-5 glass-card p-1 w-fit rounded-xl">
-        {(['library', 'search'] as const).map(tab => (
+        {([
+          { key: 'library' as const, label: `Bibliothèque (${documents.length})`, icon: <FileText className="w-3.5 h-3.5" /> },
+          { key: 'search' as const, label: 'Recherche lexicale', icon: <Search className="w-3.5 h-3.5" /> },
+        ]).map(tab => (
           <button
-            key={tab}
-            onClick={() => setActiveTab(tab)}
-            className={cn('px-4 py-2 text-xs rounded-lg transition-colors', activeTab === tab ? 'bg-primary text-primary-foreground font-medium' : 'text-muted-foreground hover:text-foreground')}
+            key={tab.key}
+            onClick={() => setActiveTab(tab.key)}
+            className={cn('px-4 py-2 text-xs rounded-lg transition-colors flex items-center gap-1.5',
+              activeTab === tab.key ? 'bg-primary text-primary-foreground font-medium' : 'text-muted-foreground hover:text-foreground')}
           >
-            {tab === 'library' ? `Bibliothèque (${documents.length})` : 'Recherche sémantique'}
+            {tab.icon}{tab.label}
           </button>
         ))}
       </div>
@@ -163,7 +206,7 @@ export default function RAG() {
           {loading ? (
             Array.from({ length: 4 }).map((_, i) => <div key={i} className="glass-card h-16 animate-pulse" />)
           ) : documents.length === 0 ? (
-            <EmptyState icon={<FileText className="w-8 h-8" />} title="Aucun document importé" description="Importez vos documents pour activer la recherche intelligente." action={<button onClick={() => fileInputRef.current?.click()} className="px-4 py-2 rounded-xl bg-primary text-primary-foreground text-sm">Importer</button>} />
+            <EmptyState icon={<FileText className="w-8 h-8" />} title="Aucun document importé" description="Importez vos documents pour activer la recherche locale simulée." action={<button onClick={() => fileInputRef.current?.click()} className="px-4 py-2 rounded-xl bg-primary text-primary-foreground text-sm">Importer</button>} />
           ) : (
             documents.map(doc => (
               <div key={doc.id} className="glass-card p-4 flex items-center gap-3">
@@ -172,28 +215,32 @@ export default function RAG() {
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-medium truncate">{doc.name}</p>
-                  <div className="flex items-center gap-3 mt-1">
+                  <div className="flex items-center gap-3 mt-1 flex-wrap">
                     <ProcessingPipeline status={doc.status} />
                     <span className="text-[10px] text-muted-foreground">{formatSize(doc.size)}</span>
                     {doc.chunks && <span className="text-[10px] text-muted-foreground">{doc.chunks} fragments</span>}
+                    {doc.tokens && <span className="text-[10px] text-muted-foreground">{doc.tokens.toLocaleString('fr-FR')} tokens simulés</span>}
                     {doc.error && <span className="text-[10px] text-destructive">{doc.error}</span>}
                   </div>
                 </div>
                 <div className="flex items-center gap-2 flex-shrink-0">
                   <StatusBadge status={doc.status} size="sm" />
-                  <button onClick={() => handleDelete(doc.id, doc.name)} className="p-1.5 rounded-lg hover:bg-destructive/10 text-destructive">
+                  <button onClick={() => handleDelete(doc.id, doc.name)} className="p-1.5 rounded-lg hover:bg-destructive/10 text-destructive" title="Supprimer">
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 </div>
               </div>
             ))
           )}
+          <p className="text-[11px] text-muted-foreground px-1">
+            Le corpus de démonstration contient {passages.length} passages répartis sur {stats.documents} documents. L'indexation affichée est une simulation locale déterministe.
+          </p>
         </div>
       )}
 
       {activeTab === 'search' && (
         <div className="space-y-4">
-          <div className="glass-card p-4">
+          <div className="glass-card p-4 space-y-3">
             <div className="flex gap-2">
               <div className="relative flex-1">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
@@ -201,7 +248,7 @@ export default function RAG() {
                   value={searchQuery}
                   onChange={e => setSearchQuery(e.target.value)}
                   onKeyDown={e => e.key === 'Enter' && handleSearch()}
-                  placeholder="Recherche sémantique dans vos documents... ex: résistance béton C25/30"
+                  placeholder="Rechercher dans le corpus… ex: résistance béton C25/30"
                   className="w-full h-10 pl-9 pr-4 rounded-xl bg-muted/40 border border-border text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary/40"
                 />
               </div>
@@ -214,55 +261,138 @@ export default function RAG() {
                 Rechercher
               </button>
             </div>
-            <p className="text-xs text-muted-foreground mt-2">
-              Recherche vectorielle dans {indexedCount} documents indexés ({totalChunks.toLocaleString()} fragments)
+
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div>
+                <p className="text-[10px] uppercase tracking-wide text-muted-foreground mb-1">Catégories</p>
+                <div className="flex flex-wrap gap-1">
+                  {(Object.entries(categoryLabels) as Array<[RagCategory, string]>).map(([key, label]) => (
+                    <button key={key} onClick={() => setCategories(prev => toggle(prev, key))}
+                      className={cn('text-[10px] px-2 py-1 rounded-full border transition-colors',
+                        categories.includes(key) ? 'bg-primary/15 border-primary/30 text-primary' : 'border-border text-muted-foreground hover:text-foreground')}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <p className="text-[10px] uppercase tracking-wide text-muted-foreground mb-1">Type de source</p>
+                <div className="flex flex-wrap gap-1">
+                  {sourceTypeOptions.map(type => (
+                    <button key={type} onClick={() => setSourceTypes(prev => toggle(prev, type as RagSourceType))}
+                      className={cn('text-[10px] px-2 py-1 rounded-full border transition-colors',
+                        sourceTypes.includes(type as RagSourceType) ? 'bg-primary/15 border-primary/30 text-primary' : 'border-border text-muted-foreground hover:text-foreground')}>
+                      {type}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="space-y-2">
+                <select value={projectId} onChange={e => setProjectId(e.target.value)}
+                  className="w-full h-9 px-2 rounded-xl bg-muted/40 border border-border text-xs">
+                  <option value="">Tous les chantiers</option>
+                  {projects.map(p => <option key={p.id} value={p.id}>{p.code} · {p.name}</option>)}
+                </select>
+                <input type="number" min={1} max={10} value={topK} onChange={e => setTopK(Math.max(1, Math.min(10, Number(e.target.value))))}
+                  className="w-full h-9 px-2 rounded-xl bg-muted/40 border border-border text-xs" title="Nombre de passages" />
+              </div>
+              <div className="space-y-2">
+                <input type="date" value={from} onChange={e => setFrom(e.target.value)}
+                  className="w-full h-9 px-2 rounded-xl bg-muted/40 border border-border text-xs" title="Date de début" />
+                <input type="date" value={to} onChange={e => setTo(e.target.value)}
+                  className="w-full h-9 px-2 rounded-xl bg-muted/40 border border-border text-xs" title="Date de fin" />
+              </div>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Moteur : {response?.meta.engine ?? 'scoring lexical local (TF-IDF + couverture + fraîcheur)'} — simulation déterministe, sans embeddings ni service distant.
             </p>
           </div>
 
-          {searchResults.length > 0 && (
+          {response && (
+            <div className="glass-card p-4 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <h3 className="text-sm font-semibold flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-primary" /> Réponse synthétisée (simulation)</h3>
+                <span className="text-[10px] text-muted-foreground">
+                  {response.results.length} passage(s) · {response.meta.tookMs} ms · {response.meta.filteredOut} filtré(s)
+                </span>
+              </div>
+              <p className="text-sm text-foreground whitespace-pre-wrap">{response.answer}</p>
+              {response.terms.length > 0 && (
+                <div className="flex flex-wrap gap-1">
+                  <span className="text-[10px] text-muted-foreground mr-1">Termes pondérés :</span>
+                  {response.terms.map(term => <span key={term} className="text-[10px] px-1.5 py-0.5 rounded-full border border-border text-muted-foreground">{term}</span>)}
+                </div>
+              )}
+            </div>
+          )}
+
+          {response && response.results.length > 0 && (
             <div className="space-y-3">
-              <p className="text-xs text-muted-foreground">{searchResults.length} résultats pour « {searchQuery} »</p>
-              {searchResults.map((r, i) => (
-                <div key={i} className="glass-card p-4 hover:shadow-md transition-all">
+              <p className="text-xs text-muted-foreground">{response.results.length} passage(s) pour « {searchQuery} »</p>
+              {response.results.map((r, i) => (
+                <div key={r.passage.id} className="glass-card p-4 hover:shadow-md transition-all">
                   <div className="flex items-start justify-between gap-3 mb-2">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
                       <FileText className="w-3.5 h-3.5 text-primary flex-shrink-0" />
-                      <span className="text-sm font-medium">{r.title}</span>
+                      <span className="text-sm font-medium truncate">{r.passage.title}</span>
                     </div>
                     <div className="flex items-center gap-2 flex-shrink-0">
-                      <div className="flex items-center gap-1">
-                        <div className="w-12 h-1.5 bg-muted rounded-full overflow-hidden">
-                          <div className="h-full bg-primary rounded-full" style={{ width: `${r.relevance * 100}%` }} />
-                        </div>
-                        <span className="text-[10px] text-muted-foreground">{Math.round(r.relevance * 100)}%</span>
+                      <div className="w-12 h-1.5 bg-muted rounded-full overflow-hidden">
+                        <div className="h-full bg-primary rounded-full" style={{ width: `${Math.round(r.relevance * 100)}%` }} />
                       </div>
+                      <span className="text-[10px] text-muted-foreground">{Math.round(r.relevance * 100)}%</span>
                     </div>
                   </div>
-                  <p className="text-xs text-muted-foreground italic border-l-2 border-primary/30 pl-3 leading-relaxed">"{r.excerpt}"</p>
-                  <div className="flex items-center gap-3 mt-2 text-[10px] text-muted-foreground">
-                    <span>📄 {r.doc}</span>
-                    <span>Page {r.page}</span>
+                  <p className="text-xs text-muted-foreground italic border-l-2 border-primary/30 pl-3 leading-relaxed">« {r.excerpt} »</p>
+                  <div className="flex flex-wrap items-center gap-3 mt-2 text-[10px] text-muted-foreground">
+                    <span>📄 {r.passage.docName}</span>
+                    <span>Page {r.passage.page}</span>
+                    <span>{categoryLabels[r.passage.category]}</span>
+                    {r.matchedTerms.length > 0 && <span>Termes : {r.matchedTerms.join(', ')}</span>}
+                    {r.passage.projectId && <span>{projects.find(p => p.id === r.passage.projectId)?.code ?? r.passage.projectId}</span>}
                   </div>
                 </div>
               ))}
             </div>
           )}
 
-          {searchResults.length === 0 && searchQuery && !searching && (
-            <EmptyState icon={<Search className="w-8 h-8" />} title="Aucun résultat" description="Essayez une autre requête ou importez plus de documents." />
+          {response && response.results.length === 0 && (
+            <EmptyState icon={<Search className="w-8 h-8" />} title="Aucun passage correspondant" description="Élargissez les filtres ou reformulez la requête." />
           )}
 
-          {!searchQuery && (
+          {!response && (
             <div className="glass-card p-6 text-center">
               <Database className="w-10 h-10 text-muted-foreground mx-auto mb-3" />
-              <p className="text-sm text-muted-foreground">Tapez une requête pour rechercher dans vos documents</p>
+              <p className="text-sm text-muted-foreground">Tapez une requête pour interroger le corpus documentaire simulé</p>
               <div className="flex flex-wrap justify-center gap-2 mt-4">
                 {['résistance béton', 'sécurité travaux en hauteur', 'procédure coffrage', 'classe d\'exposition XC2'].map(q => (
-                  <button key={q} onClick={() => { setSearchQuery(q); }} className="text-xs px-3 py-1.5 rounded-full border border-border hover:border-primary/30 text-muted-foreground hover:text-foreground">{q}</button>
+                  <button key={q} onClick={() => setSearchQuery(q)} className="text-xs px-3 py-1.5 rounded-full border border-border hover:border-primary/30 text-muted-foreground hover:text-foreground">{q}</button>
                 ))}
               </div>
             </div>
           )}
+
+          <div className="glass-card p-4">
+            <div className="flex items-center justify-between mb-2">
+              <h3 className="text-xs font-semibold flex items-center gap-2"><History className="w-3.5 h-3.5" /> Historique des recherches ({history.length})</h3>
+              {history.length > 0 && <button onClick={clearHistory} className="text-[10px] text-muted-foreground hover:text-destructive flex items-center gap-1"><Trash2 className="w-3 h-3" /> Effacer</button>}
+            </div>
+            {history.length === 0 ? (
+              <p className="text-[11px] text-muted-foreground">Aucune recherche enregistrée pour votre profil.</p>
+            ) : (
+              <div className="divide-y divide-border/50">
+                {history.slice(0, 8).map(entry => (
+                  <button key={entry.id} onClick={() => { setSearchQuery(entry.query); setCategories(entry.filters.categories as RagCategory[]); setSourceTypes(entry.filters.sourceTypes as RagSourceType[]); setProjectId(entry.filters.projectIds[0] ?? ''); }}
+                    className="w-full flex items-center gap-2 py-2 text-left hover:bg-muted/20">
+                    <Clock className="w-3 h-3 text-muted-foreground flex-shrink-0" />
+                    <span className="text-xs truncate flex-1">{entry.query}</span>
+                    <span className="text-[10px] text-muted-foreground">{entry.results} résultat(s)</span>
+                    <ChevronRight className="w-3 h-3 text-muted-foreground" />
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       )}
     </DashboardLayout>

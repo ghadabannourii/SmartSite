@@ -325,9 +325,9 @@ export default function Settings() {
               <div className="glass-card p-5">
                 <h3 className="font-semibold mb-1">Changer le mot de passe</h3>
                 <p className="text-xs text-muted-foreground mb-4">
-                  La maquette garde le mot de passe associé à votre email dans le stockage local de ce navigateur.
-                  Le sésame de démonstration <span className="text-foreground font-medium">{DEMO_PASSWORD}</span> reste accepté
-                  pour les comptes pré-alimentés.
+                  La maquette ne conserve qu'une empreinte (SHA-256 avec sel) du mot de passe des comptes inscrits dans ce navigateur.
+                  Le sésame de démonstration <span className="text-foreground font-medium">{DEMO_PASSWORD}</span> n'est accepté
+                  que pour les comptes pré-alimentés ; il n'est pas valable pour un compte inscrit.
                 </p>
                 <form onSubmit={handleChangePassword} className="space-y-3 max-w-sm">
                   <Field label="Mot de passe actuel" required error={passwordErrors.current}>

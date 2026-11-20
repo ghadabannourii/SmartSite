@@ -7,7 +7,6 @@ import { z } from 'zod';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Field, FieldGrid, FormActions, SelectInput, TextArea, TextInput } from '@/components/common/FormFields';
 import { suppliersMockService } from '@/services/mock/suppliers.mock-service';
-import { auditMockService } from '@/services/mock/audit.mock-service';
 import type { Supplier, SupplierCategory } from '@/types';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
@@ -23,10 +22,10 @@ export const CATEGORY_OPTIONS: Array<{ value: SupplierCategory; label: string }>
   { value: 'general', label: 'Général' },
 ];
 
+/** Suspended/blacklisted statuses are only reachable through the explicit status actions. */
 const STATUS_OPTIONS = [
   { value: 'active', label: 'Actif' },
   { value: 'inactive', label: 'Inactif' },
-  { value: 'blacklisted', label: 'Blacklisté' },
 ];
 
 const PAYMENT_OPTIONS = ['Comptant', '30 jours', '30 jours fin de mois', '45 jours', '60 jours'].map(v => ({ value: v, label: v }));
@@ -48,14 +47,14 @@ const schema = z.object({
   qualityScore: z.coerce.number().min(0, '0 minimum').max(100, '100 maximum'),
   deliveryTime: z.coerce.number().min(0, 'Délai invalide').max(120, 'Délai max 120 j'),
   paymentTerms: z.string().min(1, 'Conditions de paiement requises'),
-  status: z.enum(['active', 'inactive', 'blacklisted']),
+  status: z.enum(['active', 'inactive']),
   notes: z.string().optional(),
 });
 
 type FormValues = {
   name: string; contactPerson: string; email: string; phone: string; address: string; city: string;
   country: string; taxId: string; category: SupplierCategory; rating: number; reliabilityScore: number;
-  qualityScore: number; deliveryTime: number; paymentTerms: string; status: Supplier['status']; notes: string;
+  qualityScore: number; deliveryTime: number; paymentTerms: string; status: 'active' | 'inactive'; notes: string;
 };
 type FieldErrors = Partial<Record<keyof FormValues, string>>;
 
@@ -76,6 +75,7 @@ interface Props {
 
 export default function SupplierForm({ open, onOpenChange, supplier, onSaved }: Props) {
   const isEdit = Boolean(supplier);
+  const isBlocked = Boolean(supplier && supplier.status !== 'active' && supplier.status !== 'inactive');
   const [form, setForm] = useState<FormValues>(EMPTY);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [categories, setCategories] = useState<SupplierCategory[]>(['general']);
@@ -91,7 +91,7 @@ export default function SupplierForm({ open, onOpenChange, supplier, onSaved }: 
         address: supplier.address, city: supplier.city, country: supplier.country, taxId: supplier.taxId,
         category: supplier.category, rating: supplier.rating, reliabilityScore: supplier.reliabilityScore,
         qualityScore: supplier.qualityScore, deliveryTime: supplier.deliveryTime, paymentTerms: supplier.paymentTerms,
-        status: supplier.status, notes: supplier.notes ?? '',
+        status: supplier.status === 'inactive' ? 'inactive' : 'active', notes: supplier.notes ?? '',
       });
       setCategories(supplier.categories);
       setCertsRaw(supplier.certifications.join(', '));
@@ -129,23 +129,18 @@ export default function SupplierForm({ open, onOpenChange, supplier, onSaved }: 
     try {
       const payload: Omit<Supplier, 'id' | 'createdAt'> = {
         ...form,
+        // Keep a blocked status untouched here; only the explicit status actions can change it.
+        status: (isBlocked && supplier ? supplier.status : form.status) as Supplier['status'],
         categories,
         certifications: toList(certsRaw),
       };
       if (isEdit && supplier) {
         const updated = await suppliersMockService.update(supplier.id, payload);
-        await auditMockService.log({
-          userId: 'u1', action: 'UPDATE', module: 'Suppliers', resourceId: updated.id, resourceType: 'Supplier',
-          description: `Modification fournisseur ${updated.name}`, ipAddress: '192.168.1.10', severity: 'info',
-        });
         toast.success('Fournisseur mis à jour');
         onSaved?.(updated);
       } else {
-        const created = await suppliersMockService.create(payload);
-        await auditMockService.log({
-          userId: 'u1', action: 'CREATE', module: 'Suppliers', resourceId: created.id, resourceType: 'Supplier',
-          description: `Création fournisseur ${created.name}`, ipAddress: '192.168.1.10', severity: 'info',
-        });
+        // New suppliers always start active/inactive; blocked states require a dedicated action.
+        const created = await suppliersMockService.create({ ...payload, status: form.status });
         toast.success('Fournisseur créé');
         onSaved?.(created);
       }
@@ -171,8 +166,14 @@ export default function SupplierForm({ open, onOpenChange, supplier, onSaved }: 
             <Field label="Interlocuteur" required error={errors.contactPerson}>
               <TextInput value={form.contactPerson} onChange={e => set('contactPerson', e.target.value)} placeholder="Hichem Dridi" invalid={!!errors.contactPerson} />
             </Field>
-            <Field label="Statut" required>
-              <SelectInput value={form.status} onChange={e => set('status', e.target.value as Supplier['status'])} options={STATUS_OPTIONS} />
+            <Field label="Statut" required hint={isBlocked ? 'Statut bloqué : utilisez les actions dédiées depuis la liste.' : undefined}>
+              {isBlocked ? (
+                <div className="h-9 flex items-center rounded-xl border border-border px-3 text-sm text-muted-foreground">
+                  {supplier?.status === 'suspended' ? 'Suspendu' : 'Blacklisté'}
+                </div>
+              ) : (
+                <SelectInput value={form.status} onChange={e => set('status', e.target.value as FormValues['status'])} options={STATUS_OPTIONS} />
+              )}
             </Field>
           </FieldGrid>
           <FieldGrid>

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { ShieldCheck, Plus, AlertTriangle, Trash2, CalendarClock } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { z } from 'zod';
@@ -13,12 +13,11 @@ import { Field, FieldGrid, FormActions, SelectInput, TextArea, TextInput } from 
 import { Can } from '@/components/common/PermissionGate';
 import { MapView } from '@/components/common/MapView';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
-import { incidentsMockService } from '@/services/mock/incidents.mock-service';
+import { incidentsMockService, type IncidentOverdueAlert } from '@/services/mock/incidents.mock-service';
 import { projectsMockService } from '@/services/mock/projects.mock-service';
-import { employeesMockService } from '@/services/mock/employees.mock-service';
-import { auditMockService } from '@/services/mock/audit.mock-service';
-import { useAuthStore } from '@/stores/auth-store';
-import type { Incident, IncidentCategory, IncidentSeverity, Project, Employee } from '@/types';
+import { usersMockService } from '@/services/mock/users.mock-service';
+import { currentUserId } from '@/services/mock/current-user';
+import type { Incident, IncidentCategory, IncidentSeverity, Project, User } from '@/types';
 import { toast } from 'sonner';
 
 const CATEGORY_LABELS: Record<IncidentCategory, string> = {
@@ -64,15 +63,15 @@ function nextReference(incidents: Incident[]): string {
 }
 
 // ─── Declare incident dialog ──────────────────────────────────
-function DeclareIncidentDialog({ open, onOpenChange, projects, employees, allIncidents, onCreated }: {
+function DeclareIncidentDialog({ open, onOpenChange, projects, actors, allIncidents, onCreated }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
   projects: Project[];
-  employees: Employee[];
+  actors: User[];
   allIncidents: Incident[];
   onCreated: (incident: Incident) => void;
 }) {
-  const userId = useAuthStore(s => s.user?.id ?? 'u1');
+  const userId = currentUserId();
   const [draft, setDraft] = useState<IncidentDraft>(emptyDraft(userId));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
@@ -128,11 +127,6 @@ function DeclareIncidentDialog({ open, onOpenChange, projects, employees, allInc
         correctiveActions,
         photos: [],
       }, coords);
-      await auditMockService.log({
-        userId, action: 'CREATE', module: 'Incidents', resourceId: incident.id, resourceType: 'Incident',
-        description: `Déclaration incident ${incident.reference} – ${incident.title}`, severity: 'warning',
-        ipAddress: '192.168.1.30', after: { status: 'open', severity: incident.severity, category: incident.category },
-      });
       onCreated(incident);
     } catch (error: unknown) {
       toast.error(error instanceof Error ? error.message : 'Déclaration impossible');
@@ -196,7 +190,7 @@ function DeclareIncidentDialog({ open, onOpenChange, projects, employees, allInc
             </Field>
             <Field label="Assignée à">
               <SelectInput value={draft.immediateAssigneeId} onChange={e => set('immediateAssigneeId', e.target.value)} placeholder="Choisir…"
-                options={employees.map(emp => ({ value: emp.id, label: `${emp.firstName} ${emp.lastName}` }))} />
+                options={actors.map(actor => ({ value: actor.id, label: `${actor.firstName} ${actor.lastName}` }))} />
             </Field>
           </FieldGrid>
 
@@ -219,14 +213,15 @@ function DeclareIncidentDialog({ open, onOpenChange, projects, employees, allInc
 
 export default function Incidents() {
   const navigate = useNavigate();
-  const userId = useAuthStore(s => s.user?.id ?? 'u1');
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [allIncidents, setAllIncidents] = useState<Incident[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
-  const [employees, setEmployees] = useState<Employee[]>([]);
-  const [stats, setStats] = useState({ total: 0, open: 0, critical: 0, investigating: 0, resolved: 0, totalInjuries: 0 });
+  const [actors, setActors] = useState<User[]>([]);
+  const [alerts, setAlerts] = useState<IncidentOverdueAlert[]>([]);
+  const [stats, setStats] = useState({ total: 0, open: 0, critical: 0, investigating: 0, resolved: 0, totalInjuries: 0, overdue: 0 });
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [severityFilter, setSeverityFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -235,25 +230,42 @@ export default function Incidents() {
   const [page, setPage] = useState(1);
   const [deleteTarget, setDeleteTarget] = useState<Incident | null>(null);
   const [declareOpen, setDeclareOpen] = useState(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => () => { mountedRef.current = false; }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
-    const [result, s, all] = await Promise.all([
-      incidentsMockService.list({ page, pageSize: 10, search, severity: severityFilter || undefined, status: statusFilter || undefined, category: categoryFilter || undefined, projectId: projectFilter || undefined }),
-      incidentsMockService.getStats(),
-      incidentsMockService.list({ pageSize: 500 }).then(r => r.data),
-    ]);
-    setIncidents(result.data);
-    setAllIncidents(all);
-    setTotal(result.total);
-    setStats(s);
-    setLoading(false);
+    setError(null);
+    try {
+      const [result, s, all, overdue] = await Promise.all([
+        incidentsMockService.list({ page, pageSize: 10, search, severity: severityFilter || undefined, status: statusFilter || undefined, category: categoryFilter || undefined, projectId: projectFilter || undefined }),
+        incidentsMockService.getStats(),
+        incidentsMockService.list({ pageSize: 500 }).then(r => r.data),
+        incidentsMockService.notifyOverdueAlerts(),
+      ]);
+      if (!mountedRef.current) return;
+      setIncidents(result.data);
+      setAllIncidents(all);
+      setTotal(result.total);
+      setStats(s);
+      setAlerts(overdue);
+    } catch (err: unknown) {
+      if (!mountedRef.current) return;
+      setError(err instanceof Error ? err.message : 'Chargement des incidents impossible');
+    } finally {
+      if (mountedRef.current) setLoading(false);
+    }
   }, [page, search, severityFilter, statusFilter, categoryFilter, projectFilter]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void load(); }, [load]);
   useEffect(() => {
-    Promise.all([projectsMockService.getAll(), employeesMockService.getAll()])
-      .then(([ps, es]) => { setProjects(ps); setEmployees(es); });
+    let active = true;
+    projectsMockService.getAll()
+      .then(list => { if (active) setProjects(list); })
+      .catch(() => { if (active) setProjects([]); });
+    setActors(usersMockService.peekAll().filter(u => u.status === 'active'));
+    return () => { active = false; };
   }, []);
 
   const closureRate = stats.total ? Math.round((stats.resolved / stats.total) * 100) : 0;
@@ -267,15 +279,14 @@ export default function Incidents() {
 
   const handleDelete = async () => {
     if (!deleteTarget) return;
-    await incidentsMockService.delete(deleteTarget.id);
-    await auditMockService.log({
-      userId, action: 'DELETE', module: 'Incidents', resourceId: deleteTarget.id, resourceType: 'Incident',
-      description: `Suppression incident ${deleteTarget.reference}`, severity: 'warning',
-      ipAddress: '192.168.1.30', before: { reference: deleteTarget.reference },
-    });
-    toast.success('Incident supprimé');
-    setDeleteTarget(null);
-    load();
+    try {
+      await incidentsMockService.delete(deleteTarget.id);
+      toast.success('Incident supprimé');
+      setDeleteTarget(null);
+      load();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Suppression impossible');
+    }
   };
 
   const columns: Column<Incident>[] = [
@@ -324,14 +335,33 @@ export default function Incidents() {
         }
       />
 
-      <div className="grid grid-cols-2 lg:grid-cols-6 gap-3 mb-6">
+      <div className="grid grid-cols-2 lg:grid-cols-7 gap-3 mb-6">
         <StatCard title="Total" value={stats.total} icon={<ShieldCheck className="w-4 h-4" />} color="primary" />
         <StatCard title="Ouverts" value={stats.open} icon={<AlertTriangle className="w-4 h-4" />} color="red" />
+        <StatCard title="Actions en retard" value={stats.overdue} icon={<CalendarClock className="w-4 h-4" />} color="orange" />
         <StatCard title="Graves" value={graveCount} icon={<AlertTriangle className="w-4 h-4" />} color="red" />
         <StatCard title="Investigation" value={stats.investigating} icon={<AlertTriangle className="w-4 h-4" />} color="orange" />
         <StatCard title="Taux clôture" value={`${closureRate}%`} icon={<ShieldCheck className="w-4 h-4" />} color="primary" />
         <StatCard title="Jours sans accident" value={daysWithoutAccident === null ? '—' : daysWithoutAccident} icon={<CalendarClock className="w-4 h-4" />} color="blue" />
       </div>
+
+      {alerts.length > 0 && (
+        <div className="mb-4 rounded-xl border border-orange-500/30 bg-orange-500/5 p-3 text-xs text-orange-300">
+          <p className="font-medium mb-1">{alerts.length} action(s) corrective(s) en retard – le responsable QHSE a été notifié.</p>
+          <ul className="space-y-0.5 text-orange-200/80">
+            {alerts.slice(0, 4).map(alert => (
+              <li key={alert.actionId} className="truncate">• {alert.incidentReference} : {alert.description} ({alert.daysLate} j)</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {error && (
+        <div className="mb-4 rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive">
+          <span>{error}</span>{' '}
+          <button onClick={load} className="underline">Réessayer</button>
+        </div>
+      )}
 
       <div className="mb-4">
         <SearchFilter value={search} onChange={v => { setSearch(v); setPage(1); }} placeholder="Rechercher un incident..."
@@ -346,7 +376,7 @@ export default function Incidents() {
 
       <DataTable columns={columns} data={incidents} loading={loading} rowKey={i => i.id} page={page} pageSize={10} total={total} onPageChange={setPage} emptyMessage="Aucun incident trouvé" />
 
-      <DeclareIncidentDialog open={declareOpen} onOpenChange={setDeclareOpen} projects={projects} employees={employees} allIncidents={allIncidents}
+      <DeclareIncidentDialog open={declareOpen} onOpenChange={setDeclareOpen} projects={projects} actors={actors} allIncidents={allIncidents}
         onCreated={() => { setDeclareOpen(false); toast.success('Incident déclaré'); load(); }} />
 
       <ConfirmDialog open={!!deleteTarget} onOpenChange={o => !o && setDeleteTarget(null)} title="Supprimer l’incident" description={`Supprimer l’incident « ${deleteTarget?.title} » ?`} confirmLabel="Supprimer" variant="destructive" onConfirm={handleDelete} />

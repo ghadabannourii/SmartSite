@@ -27,7 +27,7 @@ import { useModulePermissions } from '@/hooks/usePermission';
 import { Field, FieldGrid, FormActions, SelectInput, TextArea, TextInput } from '@/components/common/FormFields';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { materialsMockService } from '@/services/mock/materials.mock-service';
+import { materialsMockService, availableStock, type StockAlert } from '@/services/mock/materials.mock-service';
 import { projectsMockService } from '@/services/mock/projects.mock-service';
 import { MOCK_SUPPLIERS } from '@/mocks/suppliers.mock';
 import { MOCK_WAREHOUSES } from '@/mocks/warehouses.mock';
@@ -46,7 +46,7 @@ const CATEGORY_LABELS: Record<MaterialCategory, string> = {
 const UNIT_LABELS: Record<MaterialUnit, string> = {
   kg: 'kg', ton: 'tonne', m3: 'm³', m2: 'm²', m: 'm', unit: 'unité', liter: 'litre', bag: 'sac', roll: 'rouleau', box: 'boîte',
 };
-const MOVEMENT_TYPES: MovementType[] = ['IN', 'OUT', 'RETURN', 'DAMAGE', 'ADJUSTMENT', 'TRANSFER'];
+const MOVEMENT_TYPES: MovementType[] = ['IN', 'OUT', 'RETURN', 'DAMAGE', 'ADJUSTMENT', 'TRANSFER', 'RESERVE', 'RELEASE'];
 const MOVEMENT_LABELS: Record<string, string> = {
   IN: 'Entrée', OUT: 'Sortie', RETURN: 'Retour', DAMAGE: 'Casse', ADJUSTMENT: 'Ajustement', TRANSFER: 'Transfert',
   RESERVE: 'Réservation', RELEASE: 'Libération',
@@ -56,18 +56,20 @@ const CATEGORY_KEYS = Object.keys(CATEGORY_LABELS) as MaterialCategory[];
 const UNIT_KEYS = Object.keys(UNIT_LABELS) as MaterialUnit[];
 
 type StockStatus = 'ok' | 'low' | 'critical' | 'out';
+/** Statuses and thresholds always use physical stock minus reservations. */
 function stockStatus(m: Material): StockStatus {
+  const available = availableStock(m);
   if (m.minimumStock <= 0) return 'ok';
-  if (m.currentStock === 0) return 'out';
-  if (m.currentStock <= m.minimumStock) return 'critical';
-  if (m.currentStock <= m.minimumStock * 1.2) return 'low';
+  if (available === 0) return 'out';
+  if (available <= m.minimumStock) return 'critical';
+  if (available <= m.minimumStock * 1.2) return 'low';
   return 'ok';
 }
 const STOCK_LABELS: Record<StockStatus, string> = { ok: 'Normal', low: 'Faible', critical: 'Critique', out: 'Rupture' };
 
 function recommendedQty(m: Material): number {
   const target = Math.max(m.minimumStock * 2, m.maximumStock * 0.5, m.minimumStock + 1);
-  return Math.max(Math.ceil(target - m.currentStock), Math.ceil(m.minimumStock / 2), 1);
+  return Math.max(Math.ceil(target - availableStock(m)), Math.ceil(m.minimumStock / 2), 1);
 }
 
 function occupancyPct(w: Warehouse): number {
@@ -89,7 +91,9 @@ const materialSchema = z.object({
   supplierId: z.string().min(1, 'Fournisseur requis'),
   warehouseId: z.string().min(1, 'Entrepôt requis'),
   specifications: z.string().optional(),
-}).refine(v => v.maximumStock >= v.minimumStock, { message: 'Le maximum doit suivre le minimum', path: ['maximumStock'] });
+})
+  .refine(v => v.maximumStock >= v.minimumStock, { message: 'Le maximum doit suivre le minimum', path: ['maximumStock'] })
+  .refine(v => v.reservedStock <= v.currentStock, { message: 'Le réservé ne peut pas dépasser le stock actuel', path: ['reservedStock'] });
 
 type MaterialForm = z.infer<typeof materialSchema>;
 const EMPTY_MATERIAL: MaterialForm = {
@@ -236,6 +240,7 @@ function MovementDialog({ open, onOpenChange, materials, defaultMaterialId, defa
   const [warehouseId, setWarehouseId] = useState('');
   const [destinationWarehouseId, setDestinationWarehouseId] = useState('');
   const [projectId, setProjectId] = useState('');
+  const [reference, setReference] = useState('');
   const [reason, setReason] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -247,6 +252,7 @@ function MovementDialog({ open, onOpenChange, materials, defaultMaterialId, defa
     if (!open) return;
     setError(null);
     setReason('');
+    setReference('');
     setProjectId('');
     setDestinationWarehouseId('');
     const mat = materials.find(m => m.id === defaultMaterialId) ?? materials[0];
@@ -266,6 +272,15 @@ function MovementDialog({ open, onOpenChange, materials, defaultMaterialId, defa
     if (movementType === 'TRANSFER' && !destinationWarehouseId) { setError('Entrepôt de destination requis.'); return; }
     if (movementType !== 'ADJUSTMENT' && quantity <= 0) { setError('Quantité invalide.'); return; }
     if (movementType === 'ADJUSTMENT' && quantity === 0) { setError("L'ajustement doit être non nul."); return; }
+    const available = availableStock(selected);
+    if (['OUT', 'DAMAGE', 'TRANSFER', 'RESERVE'].includes(movementType) && available < Math.abs(quantity)) {
+      setError(`Stock disponible insuffisant (${available} ${UNIT_LABELS[selected.unit]}).`);
+      return;
+    }
+    if (movementType === 'RELEASE' && quantity > selected.reservedStock) {
+      setError(`Réservation insuffisante (${selected.reservedStock} ${UNIT_LABELS[selected.unit]}).`);
+      return;
+    }
 
     setSaving(true);
     try {
@@ -279,6 +294,7 @@ function MovementDialog({ open, onOpenChange, materials, defaultMaterialId, defa
         destinationWarehouseId: movementType === 'TRANSFER' ? destinationWarehouseId : undefined,
         projectId: projectId || undefined,
         userId: user?.id ?? 'u1',
+        reference: reference.trim() || undefined,
         reason: reason.trim(),
       });
       toast.success('Mouvement enregistré');
@@ -302,14 +318,24 @@ function MovementDialog({ open, onOpenChange, materials, defaultMaterialId, defa
             <div className="glass-card p-3 flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-sm font-medium truncate">{selected.name}</p>
-                <p className="text-xs text-muted-foreground">Stock actuel : {selected.currentStock} {UNIT_LABELS[selected.unit]}</p>
+                <p className="text-xs text-muted-foreground">
+                  Disponible : {availableStock(selected)} {UNIT_LABELS[selected.unit]} · Réservé : {selected.reservedStock} {UNIT_LABELS[selected.unit]}
+                </p>
               </div>
               <StatusPill status={stockStatus(selected)} />
             </div>
           )}
           <FieldGrid>
             <Field label="Matériau" required>
-              <SelectInput value={materialId} onChange={e => setMaterialId(e.target.value)} options={materials.map(m => ({ value: m.id, label: m.name }))} />
+              <SelectInput
+                value={materialId}
+                onChange={e => {
+                  setMaterialId(e.target.value);
+                  const mat = materials.find(m => m.id === e.target.value);
+                  if (mat) setWarehouseId(mat.warehouseId);
+                }}
+                options={materials.map(m => ({ value: m.id, label: m.name }))}
+              />
             </Field>
             <Field label="Type" required>
               <SelectInput value={movementType} onChange={e => setMovementType(e.target.value as MovementType)} options={MOVEMENT_TYPES.map(t => ({ value: t, label: MOVEMENT_LABELS[t] }))} />
@@ -330,6 +356,9 @@ function MovementDialog({ open, onOpenChange, materials, defaultMaterialId, defa
           )}
           <Field label="Projet (optionnel)">
             <SelectInput value={projectId} onChange={e => setProjectId(e.target.value)} placeholder="Aucun" options={projects.map(p => ({ value: p.id, label: p.name }))} />
+          </Field>
+          <Field label="Référence (optionnelle)">
+            <TextInput value={reference} onChange={e => setReference(e.target.value)} placeholder="MV-2026-…" />
           </Field>
           <Field label="Motif" required>
             <TextArea value={reason} onChange={e => setReason(e.target.value)} rows={2} invalid={!!error && !reason.trim()} />
@@ -365,7 +394,7 @@ function OrderDialog({ open, onOpenChange, material, onSaved }: {
     const defaultProject = projects[0];
     setProjectId(defaultProject?.id ?? MOCK_WAREHOUSES.find(w => w.id === material.warehouseId)?.projectId ?? '');
     setSelectedSupplierId(material.supplierId);
-    setJustification(`Réapprovisionnement – seuil bas (${material.currentStock}/${material.minimumStock} ${UNIT_LABELS[material.unit]}).`);
+    setJustification(`Réapprovisionnement – seuil bas (${availableStock(material)} disponible/${material.minimumStock} ${UNIT_LABELS[material.unit]}).`);
     setRequiredDate(new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10));
   }, [open, material, projects]);
 
@@ -409,7 +438,7 @@ function OrderDialog({ open, onOpenChange, material, onSaved }: {
           <div className="space-y-4">
             {/* Material info */}
             <div className="glass-card p-3 text-xs grid grid-cols-3 gap-2">
-              <div><span className="text-muted-foreground block">Stock actuel</span><span className="font-medium">{material.currentStock} {UNIT_LABELS[material.unit]}</span></div>
+              <div><span className="text-muted-foreground block">Disponible</span><span className="font-medium">{availableStock(material)} {UNIT_LABELS[material.unit]}</span></div>
               <div><span className="text-muted-foreground block">Seuil bas</span><span className="font-medium text-orange-400">{material.minimumStock} {UNIT_LABELS[material.unit]}</span></div>
               <div><span className="text-muted-foreground block">Recommandé</span><span className="font-medium text-primary">{recommendedQty(material)} {UNIT_LABELS[material.unit]}</span></div>
             </div>
@@ -479,7 +508,7 @@ function StatusPill({ status }: { status: StockStatus }) {
   return <span className={cn('text-[10px] px-2 py-0.5 rounded-full border whitespace-nowrap', style[status])}>{STOCK_LABELS[status]}</span>;
 }
 
-function StockLevel({ current, min, max }: { current: number; min: number; max: number }) {
+function StockLevel({ current, reserved, min, max }: { current: number; reserved: number; min: number; max: number }) {
   if (min === 0) return <span className="text-xs text-muted-foreground">{current}</span>;
   const pct = max > 0 ? Math.round((current / max) * 100) : 100;
   const status = current <= min ? 'critical' : current <= min * 1.2 ? 'low' : 'ok';
@@ -489,6 +518,7 @@ function StockLevel({ current, min, max }: { current: number; min: number; max: 
         <div className={cn('h-full rounded-full', status === 'critical' ? 'bg-destructive' : status === 'low' ? 'bg-orange-400' : 'bg-primary')} style={{ width: `${Math.min(pct, 100)}%` }} />
       </div>
       <span className={cn('text-xs font-medium', status === 'critical' ? 'text-destructive' : status === 'low' ? 'text-orange-400' : '')}>{current}</span>
+      {reserved > 0 && <span className="text-[10px] text-muted-foreground">(-{reserved} réservé)</span>}
       {status !== 'ok' && <AlertTriangle className="w-3 h-3 text-destructive" />}
     </div>
   );
@@ -501,6 +531,8 @@ const movementBadge: Record<string, string> = {
   TRANSFER: 'bg-indigo-500/10 text-indigo-400 border-indigo-500/20',
   ADJUSTMENT: 'bg-cyan-500/10 text-cyan-400 border-cyan-500/20',
   RETURN: 'bg-teal-500/10 text-teal-400 border-teal-500/20',
+  RESERVE: 'bg-blue-500/10 text-blue-400 border-blue-500/20',
+  RELEASE: 'bg-violet-500/10 text-violet-400 border-violet-500/20',
 };
 
 export default function Materials() {
@@ -508,7 +540,8 @@ export default function Materials() {
 
   const [materials, setMaterials] = useState<Material[]>([]);
   const [movements, setMovements] = useState<StockMovement[]>([]);
-  const [stats, setStats] = useState({ totalItems: 0, totalValue: 0, lowStockCount: 0, criticalCount: 0, outOfStockCount: 0 });
+  const [stockAlerts, setStockAlerts] = useState<StockAlert[]>([]);
+  const [stats, setStats] = useState({ totalItems: 0, totalValue: 0, availableValue: 0, lowStockCount: 0, criticalCount: 0, outOfStockCount: 0 });
   const [loading, setLoading] = useState(true);
 
   const [tab, setTab] = useState('catalog');
@@ -536,14 +569,16 @@ export default function Materials() {
 
   const load = async () => {
     setLoading(true);
-    const [mats, movs, st] = await Promise.all([
+    const [mats, movs, st, alerts] = await Promise.all([
       materialsMockService.getAll(),
       materialsMockService.getMovements(),
       materialsMockService.getInventoryStats(),
+      materialsMockService.listAlerts(),
     ]);
     setMaterials(mats);
     setMovements(movs);
     setStats(st);
+    setStockAlerts(alerts);
     setLoading(false);
   };
 
@@ -598,7 +633,7 @@ export default function Materials() {
         </div>
       ),
     },
-    { key: 'stock', label: 'Stock', render: m => <StockLevel current={m.currentStock} min={m.minimumStock} max={m.maximumStock} /> },
+    { key: 'stock', label: 'Disponible', render: m => <StockLevel current={availableStock(m)} reserved={m.reservedStock} min={m.minimumStock} max={m.maximumStock} /> },
     { key: 'status', label: 'Statut', render: m => <StatusPill status={stockStatus(m)} /> },
     { key: 'unit', label: 'Unité', render: m => <span className="text-xs text-muted-foreground">{UNIT_LABELS[m.unit]}</span> },
     { key: 'price', label: 'Prix', render: m => <span className="text-sm">{m.unitPrice.toFixed(2)} DT</span> },
@@ -610,7 +645,9 @@ export default function Materials() {
       key: 'actions', label: '',
       render: m => (
         <div className="flex items-center gap-1 justify-end">
-          <button onClick={() => setMovementDialog({ open: true, materialId: m.id })} className="px-2 py-1 rounded-lg bg-primary/10 text-primary text-xs hover:bg-primary/20 whitespace-nowrap">+ Mouvement</button>
+          <Can permission="materials.update">
+            <button onClick={() => setMovementDialog({ open: true, materialId: m.id })} className="px-2 py-1 rounded-lg bg-primary/10 text-primary text-xs hover:bg-primary/20 whitespace-nowrap">+ Mouvement</button>
+          </Can>
           <Can permission="materials.update">
             <button onClick={() => setMaterialDialog({ open: true, initial: m })} className="p-1.5 rounded-lg text-muted-foreground hover:bg-muted/50"><Pencil className="w-3.5 h-3.5" /></button>
           </Can>
@@ -627,7 +664,8 @@ export default function Materials() {
     { key: 'material', label: 'Matériau', render: m => <span className="text-sm truncate max-w-[150px] block">{materialById.get(m.materialId)?.name ?? m.materialId}</span> },
     { key: 'quantity', label: 'Qté', render: m => <span className="text-sm font-medium">{m.movementType === 'ADJUSTMENT' ? m.quantity : (m.movementType === 'IN' || m.movementType === 'RETURN' ? '+' : '') + Math.abs(m.quantity)}</span> },
     { key: 'stock', label: 'Avant → après', render: m => <span className="text-xs text-muted-foreground">{m.previousStock} → {m.newStock}</span> },
-    { key: 'warehouse', label: 'Entrepôt', render: m => <span className="text-xs text-muted-foreground truncate max-w-[130px] block">{warehouseById.get(m.warehouseId)?.name ?? '—'}</span> },
+    { key: 'warehouse', label: 'Entrepôt', render: m => <span className="text-xs text-muted-foreground truncate max-w-[130px] block">{warehouseById.get(m.warehouseId)?.name ?? '—'}{m.destinationWarehouseId ? ` → ${warehouseById.get(m.destinationWarehouseId)?.name ?? m.destinationWarehouseId}` : ''}</span> },
+    { key: 'reference', label: 'Référence', render: m => <span className="font-mono text-[10px] text-muted-foreground">{m.reference ?? '—'}</span> },
     { key: 'reason', label: 'Motif', render: m => <span className="text-xs text-muted-foreground truncate max-w-[180px] block">{m.reason}</span> },
     { key: 'date', label: 'Date', render: m => <span className="text-xs text-muted-foreground whitespace-nowrap">{new Date(m.createdAt).toLocaleDateString('fr-FR')}</span> },
   ];
@@ -663,7 +701,7 @@ export default function Materials() {
     const outByMat = new Map<string, number>();
     movements.filter(mv => mv.movementType === 'OUT').forEach(mv => outByMat.set(mv.materialId, (outByMat.get(mv.materialId) ?? 0) + Math.abs(mv.quantity)));
     return materials
-      .map(m => ({ name: m.name, rotation: Number(((outByMat.get(m.id) ?? 0) / Math.max(m.currentStock, 1)).toFixed(1)) }))
+      .map(m => ({ name: m.name, rotation: Number(((outByMat.get(m.id) ?? 0) / Math.max(availableStock(m), 1)).toFixed(1)) }))
       .filter(r => r.rotation > 0)
       .sort((a, b) => b.rotation - a.rotation)
       .slice(0, 8);
@@ -686,7 +724,7 @@ export default function Materials() {
 
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-4 mb-6">
         <StatCard title="Articles" value={stats.totalItems} icon={<Package className="w-5 h-5" />} color="primary" />
-        <StatCard title="Valeur stock" value={`${Math.round(stats.totalValue / 1000)} K DT`} icon={<DollarSign className="w-5 h-5" />} color="blue" />
+        <StatCard title="Valeur disponible" value={`${Math.round(stats.availableValue / 1000)} K DT`} icon={<DollarSign className="w-5 h-5" />} color="blue" />
         <StatCard title="Stock faible" value={stats.lowStockCount} icon={<AlertTriangle className="w-5 h-5" />} color="orange" />
         <StatCard title="Stock critique" value={stats.criticalCount} icon={<TrendingDown className="w-5 h-5" />} color="red" />
         <StatCard title="En rupture" value={stats.outOfStockCount} icon={<Boxes className="w-5 h-5" />} color="red" />
@@ -808,10 +846,26 @@ export default function Materials() {
 
         {/* Alertes / seuils bas */}
         <TabsContent value="alerts" className="space-y-4">
-          {lowStock.length === 0 ? (
+          {stockAlerts.length > 0 && (
+            <div className="space-y-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Alertes générées automatiquement</h3>
+              {stockAlerts.map(alert => (
+                <div key={alert.id} className="glass-card p-3 flex items-start gap-3 border-l-4 border-orange-400/60">
+                  <AlertTriangle className="w-4 h-4 text-orange-400 mt-0.5 flex-shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium">{alert.materialName}</p>
+                    <p className="text-xs text-muted-foreground">{alert.message}</p>
+                    <p className="text-[10px] text-muted-foreground/70">{new Date(alert.createdAt).toLocaleString('fr-FR')}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+          {lowStock.length === 0 && stockAlerts.length === 0 ? (
             <EmptyState icon={<Package className="w-8 h-8" />} title="Aucune alerte" description="Tous les matériaux sont au-dessus de leur seuil bas." />
           ) : (
             <div className="space-y-2">
+              {lowStock.length > 0 && <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Réapprovisionnements suggérés</h3>}
               {lowStock.map(m => (
                 <div key={m.id} className="glass-card p-4 flex flex-col sm:flex-row sm:items-center gap-3">
                   <div className={cn('w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0', stockStatus(m) === 'ok' ? 'bg-green-500/10 text-green-400' : 'bg-destructive/10 text-destructive')}>
@@ -822,7 +876,7 @@ export default function Materials() {
                       <p className="text-sm font-medium truncate">{m.name}</p>
                       <StatusPill status={stockStatus(m)} />
                     </div>
-                    <p className="text-xs text-muted-foreground">{m.currentStock} / seuil {m.minimumStock} {UNIT_LABELS[m.unit]} · {warehouseById.get(m.warehouseId)?.name ?? '—'}</p>
+                    <p className="text-xs text-muted-foreground">{availableStock(m)} disponible / seuil {m.minimumStock} {UNIT_LABELS[m.unit]} · {m.reservedStock} réservé · {warehouseById.get(m.warehouseId)?.name ?? '—'}</p>
                   </div>
                   <div className="flex items-center gap-3 sm:justify-end">
                     <div className="text-right">

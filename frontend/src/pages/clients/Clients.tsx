@@ -11,7 +11,6 @@ import { Can } from '@/components/common/PermissionGate';
 import { useModulePermissions } from '@/hooks/usePermission';
 import { clientsMockService } from '@/services/mock/clients.mock-service';
 import { projectsMockService } from '@/services/mock/projects.mock-service';
-import { auditMockService } from '@/services/mock/audit.mock-service';
 import ClientForm from './ClientForm';
 import type { Client, Project } from '@/types';
 import { toast } from 'sonner';
@@ -65,10 +64,6 @@ export default function Clients() {
     }
     try {
       await clientsMockService.delete(deleteTarget.id);
-      await auditMockService.log({
-        userId: 'u1', action: 'DELETE', module: 'Clients', resourceId: deleteTarget.id, resourceType: 'Client',
-        description: `Suppression client ${deleteTarget.companyName}`, ipAddress: '192.168.1.10', severity: 'warning',
-      });
       toast.success('Client supprimé');
     } catch {
       toast.error('Suppression impossible');

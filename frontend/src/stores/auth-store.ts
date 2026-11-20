@@ -1,23 +1,16 @@
 // ============================================================
 // SmartSite AI – Auth Store (Zustand + localStorage)
+// UI-only session state; all demo authentication lives in the
+// auth.mock-service provider so an HTTP provider can replace it.
 // ============================================================
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { User, UserRole, Permission } from '@/types';
+import { authMockService, DEMO_PASSWORD } from '@/services/mock/auth.mock-service';
 import { usersMockService } from '@/services/mock/users.mock-service';
-import { storageGet, storageSet } from '@/services/mock/storage.service';
 import { usePermissionsStore, effectivePermissions } from '@/stores/permissions-store';
 
-export const DEMO_PASSWORD = 'Demo@2026';
-
-/** Self-service accounts keep their own password; seeded demo accounts use DEMO_PASSWORD. */
-function savedPassword(email: string): string | undefined {
-  return storageGet<Record<string, string>>('passwords', {})[email];
-}
-function rememberPassword(email: string, password: string): void {
-  const map = storageGet<Record<string, string>>('passwords', {});
-  storageSet('passwords', { ...map, [email]: password });
-}
+export { DEMO_PASSWORD };
 
 /** Stamp the user with the permissions currently granted by the live matrix. */
 function hydrate(user: User): User {
@@ -27,15 +20,14 @@ function hydrate(user: User): User {
 interface AuthState {
   user: User | null;
   isAuthenticated: boolean;
-  // Actions
+  expiresAt?: string;
   login: (email: string, password: string) => Promise<{ success: boolean; error?: string }>;
   register: (input: { firstName: string; lastName: string; email: string; password: string; phone?: string }) => Promise<{ success: boolean; error?: string }>;
   changePassword: (input: { current: string; next: string }) => Promise<{ success: boolean; error?: string }>;
-  loginAsRole: (role: UserRole) => void;
+  loginAsRole: (role: UserRole) => Promise<boolean>;
   logout: () => void;
   updateUser: (updates: Partial<User>) => Promise<void>;
   refreshUser: () => void;
-  // Permission helpers
   hasPermission: (permission: Permission) => boolean;
   hasAnyPermission: (permissions: Permission[]) => boolean;
   hasRole: (role: UserRole | UserRole[]) => boolean;
@@ -48,79 +40,55 @@ export const useAuthStore = create<AuthState>()(
       isAuthenticated: false,
 
       login: async (email, password) => {
-        // Demo authentication – replace with NestJS JWT in production
-        await new Promise(r => setTimeout(r, 600));
-        // Persisted directory, so accounts created in the admin screen can sign in too.
-        const found = usersMockService.peekByEmail(email.trim());
-        if (!found || (password !== DEMO_PASSWORD && savedPassword(found.email) !== password)) {
-          return { success: false, error: 'Email ou mot de passe incorrect.' };
-        }
-        if (found.status !== 'active') {
-          return { success: false, error: 'Compte désactivé. Contactez l\'administrateur.' };
-        }
-        set({ user: hydrate(found), isAuthenticated: true });
+        const result = await authMockService.login(email, password);
+        if (!result.success || !result.user) return { success: false, error: result.error };
+        const session = authMockService.getSession();
+        set({
+          user: hydrate(result.user),
+          isAuthenticated: true,
+          expiresAt: session?.expiresAt,
+        });
         return { success: true };
       },
 
-      register: async ({ firstName, lastName, email, password, phone }) => {
-        const clean = email.trim().toLowerCase();
-        try {
-          const created = await usersMockService.create({
-            firstName,
-            lastName,
-            email: clean,
-            phone: phone ?? '',
-            role: 'CLIENT',
-            status: 'active',
-            assignedProjects: [],
-          });
-          rememberPassword(clean, password);
-          set({ user: hydrate(created), isAuthenticated: true });
-          return { success: true };
-        } catch (error) {
-          return { success: false, error: error instanceof Error ? error.message : 'Inscription impossible.' };
-        }
+      register: async (input) => {
+        const result = await authMockService.register(input);
+        if (!result.success || !result.user) return { success: false, error: result.error };
+        const session = authMockService.startSession(result.user);
+        set({ user: hydrate(result.user), isAuthenticated: true, expiresAt: session.expiresAt });
+        return { success: true };
       },
 
-      /**
-       * Self-service password change: the current value must match DEMO_PASSWORD
-       * or the per-email entry, then the new value replaces that entry.
-       */
       changePassword: async ({ current, next }) => {
         const signedIn = get().user;
         if (!signedIn) return { success: false, error: 'Aucun compte connecté.' };
-        await new Promise(r => setTimeout(r, 500));
-        const saved = savedPassword(signedIn.email);
-        if (current !== DEMO_PASSWORD && current !== saved) {
-          return { success: false, error: 'Mot de passe actuel incorrect.' };
-        }
-        if (next.length < 8) {
-          return { success: false, error: 'Le nouveau mot de passe doit contenir au moins 8 caractères.' };
-        }
-        if (next === current) {
-          return { success: false, error: 'Le nouveau mot de passe doit différer de l\'actuel.' };
-        }
-        rememberPassword(signedIn.email, next);
-        return { success: true };
+        const result = await authMockService.changePassword(signedIn.id, current, next);
+        return result.success ? { success: true } : { success: false, error: result.error };
       },
 
-      loginAsRole: (role) => {
-        const found = usersMockService.peekAll().find(u => u.role === role);
-        if (found) set({ user: hydrate(found), isAuthenticated: true });
+      loginAsRole: async (role) => {
+        const user = await authMockService.loginAsRole(role);
+        if (!user) return false;
+        const session = authMockService.getSession();
+        set({ user: hydrate(user), isAuthenticated: true, expiresAt: session?.expiresAt });
+        return true;
       },
 
       logout: () => {
-        set({ user: null, isAuthenticated: false });
+        authMockService.logout();
+        set({ user: null, isAuthenticated: false, expiresAt: undefined });
       },
 
       updateUser: async (updates) => {
         const current = get().user;
         if (!current) return;
+        if (updates.role && current.role === 'SUPER_ADMIN' && updates.role !== 'SUPER_ADMIN') {
+          throw new Error('Le rôle SUPER_ADMIN ne peut pas être modifié.');
+        }
         const saved = await usersMockService.update(current.id, updates);
         set({ user: hydrate(saved) });
       },
 
-      /** Re-read the signed-in user after a matrix or override change. */
       refreshUser: () => {
         const current = get().user;
         if (!current) return;
@@ -128,29 +96,43 @@ export const useAuthStore = create<AuthState>()(
       },
 
       hasPermission: (permission) => {
-        const { user } = get();
-        if (!user) return false;
-        // Live matrix (editable in Admin → Permissions), not the static seed.
+        const { user, isAuthenticated } = get();
+        if (!user || !isAuthenticated) return false;
         return effectivePermissions(usePermissionsStore.getState(), user.role, user.id).includes(permission);
       },
 
       hasAnyPermission: (permissions) => {
-        const { user } = get();
-        if (!user) return false;
+        const { user, isAuthenticated } = get();
+        if (!user || !isAuthenticated) return false;
         const held = effectivePermissions(usePermissionsStore.getState(), user.role, user.id);
         return permissions.some(p => held.includes(p));
       },
 
       hasRole: (role) => {
-        const { user } = get();
-        if (!user) return false;
+        const { user, isAuthenticated } = get();
+        if (!user || !isAuthenticated) return false;
         if (Array.isArray(role)) return role.includes(user.role);
         return user.role === role;
       },
     }),
     {
       name: 'smartsite_auth',
-      partialize: (state) => ({ user: state.user, isAuthenticated: state.isAuthenticated }),
+      partialize: (state) => ({
+        user: state.user,
+        isAuthenticated: state.isAuthenticated,
+        expiresAt: state.expiresAt,
+      }),
+      onRehydrateStorage: () => (state) => {
+        if (!state) return;
+        const session = authMockService.getSession();
+        if (!session || !state.isAuthenticated || !state.user) {
+          useAuthStore.setState({ user: null, isAuthenticated: false, expiresAt: undefined });
+          return;
+        }
+        // The directory may have changed while the tab was closed.
+        const live = session.user;
+        useAuthStore.setState({ user: hydrate(live), isAuthenticated: true, expiresAt: session.expiresAt });
+      },
     }
   )
 );

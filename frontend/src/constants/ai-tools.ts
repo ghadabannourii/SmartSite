@@ -1,31 +1,31 @@
 // ============================================================
-// SmartSite AI – AI tool registry
-// Every tool below is executed by the /tool-calling screen. `run`
-// only reads demo data through the mock services: no real backend.
+// SmartSite AI – Registre d'outils (10 outils exacts)
+// Chaque outil lit/écrit le jeu de démonstration via les services
+// mock. Durées, validations et permissions sont déterministes.
 // ============================================================
 import type {
-  IncidentSeverity,
-  IncidentStatus,
-  MaterialCategory,
-  Project,
-  ProjectStatus,
-  PurchaseOrderStatus,
-  TaskStatus,
+  IncidentCategory, IncidentSeverity, Permission, User,
 } from '@/types';
-import { MOCK_CLIENTS } from '@/mocks/clients.mock';
+import { MOCK_MATERIALS } from '@/mocks/materials.mock';
 import { MOCK_PROJECTS } from '@/mocks/projects.mock';
 import { MOCK_SUPPLIERS } from '@/mocks/suppliers.mock';
-import { MOCK_WAREHOUSES } from '@/mocks/warehouses.mock';
+import { MOCK_TASKS } from '@/mocks/tasks.mock';
+import { MOCK_USERS } from '@/mocks/users.mock';
+import { auditMockService } from '@/services/mock/audit.mock-service';
 import { clientsMockService } from '@/services/mock/clients.mock-service';
+import { currentUser } from '@/services/mock/current-user';
 import { incidentsMockService } from '@/services/mock/incidents.mock-service';
-import { materialsMockService } from '@/services/mock/materials.mock-service';
+import { materialsMockService, availableStock } from '@/services/mock/materials.mock-service';
+import { notificationsMockService } from '@/services/mock/notifications.mock-service';
 import { planningMockService } from '@/services/mock/planning.mock-service';
 import { procurementMockService } from '@/services/mock/procurement.mock-service';
 import { projectsMockService } from '@/services/mock/projects.mock-service';
-import { reportsMockService } from '@/services/mock/reports.mock-service';
+import { reportsMockService, type ReportMetric } from '@/services/mock/reports.mock-service';
+import { sleep } from '@/services/mock/storage.service';
 import { suppliersMockService } from '@/services/mock/suppliers.mock-service';
 
 export type ToolRisk = 'read' | 'write';
+export type ParamValue = string | number | boolean;
 
 export interface ToolField {
   name: string;
@@ -46,6 +46,11 @@ export interface ToolRunResult {
   highlights?: Array<{ label: string; value: string; tone?: 'success' | 'warning' | 'destructive' }>;
 }
 
+export interface ToolRunContext {
+  user?: User | null;
+  permissions: Permission[];
+}
+
 export interface AiTool {
   name: string;
   label: string;
@@ -54,133 +59,58 @@ export interface AiTool {
   risk: ToolRisk;
   category: 'Chantiers' | 'Stock' | 'Planning' | 'QHSE' | 'Achats' | 'Analytique';
   fields: ToolField[];
-  // Generic form payload: each tool normalises the values it consumes.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  run: (params: Record<string, any>) => Promise<ToolRunResult>;
+  permission: Permission;
+  simulatedDurationMs: number;
+  run: (params: Record<string, ParamValue>, context: ToolRunContext) => Promise<ToolRunResult>;
 }
 
 type Highlight = NonNullable<ToolRunResult['highlights']>[number];
 
-// ─── Labels ────────────────────────────────────────────────────
-const PROJECT_LABEL: Record<ProjectStatus, string> = {
-  planning: 'Planification',
-  active: 'Actif',
-  'on-track': 'En cours',
-  'at-risk': 'À risque',
-  delayed: 'En retard',
-  completed: 'Terminé',
-  archived: 'Archivé',
-};
+const YES_NO = [{ value: 'true', label: 'Oui' }, { value: 'false', label: 'Non' }];
+const DAY = 86_400_000;
+const TODAY = new Date().toISOString().slice(0, 10);
+const PAST = new Date(Date.now() - 90 * DAY).toISOString().slice(0, 10);
 
-const TASK_LABEL: Record<TaskStatus, string> = {
-  TODO: 'À faire',
-  IN_PROGRESS: 'En cours',
-  REVIEW: 'En revue',
-  DONE: 'Terminé',
-  BLOCKED: 'Bloqué',
-  CANCELLED: 'Annulée',
-};
-
-const SEVERITY_LABEL: Record<IncidentSeverity, string> = {
-  low: 'Faible',
-  medium: 'Moyen',
-  high: 'Élevé',
-  critical: 'Critique',
-};
-
-const INCIDENT_LABEL: Record<IncidentStatus, string> = {
-  open: 'Ouvert',
-  investigating: 'Investigation',
-  resolved: 'Résolu',
-  closed: 'Clôturé',
-};
-
-const PO_LABEL: Record<PurchaseOrderStatus, string> = {
-  DRAFT: 'Brouillon',
-  PENDING_APPROVAL: 'En approbation',
-  APPROVED: 'Approuvé',
-  SENT: 'Envoyé',
-  PARTIALLY_DELIVERED: 'Livraison partielle',
-  DELIVERED: 'Livré',
-  CANCELLED: 'Annulé',
-};
-
-const MATERIAL_CATEGORY_LABEL: Record<MaterialCategory, string> = {
-  concrete: 'Béton',
-  steel: 'Acier',
-  wood: 'Bois',
-  electrical: 'Électricité',
-  plumbing: 'Plomberie',
-  finishing: 'Finitions',
-  equipment: 'Matériel',
-  safety: 'Sécurité',
-  chemicals: 'Chimie',
-};
-
-const YES_NO_OPTIONS = [{ value: 'true', label: 'Oui' }, { value: 'false', label: 'Non' }];
+const projectOptions = MOCK_PROJECTS.filter(p => p.status !== 'archived')
+  .map(p => ({ value: p.id, label: `${p.code} · ${p.name}` }));
+const materialOptions = MOCK_MATERIALS.map(m => ({ value: m.id, label: `${m.code} · ${m.name}` }));
+const supplierOptions = MOCK_SUPPLIERS.map(s => ({ value: s.id, label: s.name }));
+const userOptions = MOCK_USERS.map(u => ({ value: u.id, label: `${u.firstName} ${u.lastName}` }));
+const taskOptions = MOCK_TASKS.map(t => ({ value: t.id, label: `${t.title.slice(0, 46)} · ${t.id}` }));
 
 const optionsOf = (labels: Record<string, string>) =>
   Object.entries(labels).map(([value, label]) => ({ value, label }));
 
-// ─── Entity pickers (static demo catalogue) ────────────────────
-const projectOptions = MOCK_PROJECTS
-  .filter(p => p.status !== 'archived')
-  .map(p => ({ value: p.id, label: `${p.code} · ${p.name}` }));
+const STATUS_LABEL: Record<string, string> = {
+  planning: 'Planification', active: 'Actif', 'on-track': 'En cours', 'at-risk': 'À risque',
+  delayed: 'En retard', completed: 'Terminé', archived: 'Archivé',
+};
+const TASK_STATUS_LABEL: Record<string, string> = {
+  TODO: 'À faire', IN_PROGRESS: 'En cours', REVIEW: 'En revue', DONE: 'Terminé', BLOCKED: 'Bloqué', CANCELLED: 'Annulée',
+};
+const SEVERITY_LABEL: Record<IncidentSeverity, string> = { low: 'Faible', medium: 'Moyen', high: 'Élevé', critical: 'Critique' };
+const CATEGORY_LABEL: Record<IncidentCategory, string> = {
+  safety: 'Sécurité', equipment: 'Équipement', human: 'Humain', environmental: 'Environnement', material: 'Matériau',
+};
+const PO_LABEL: Record<string, string> = {
+  DRAFT: 'Brouillon', PENDING_APPROVAL: 'En approbation', APPROVED: 'Approuvé', SENT: 'Envoyé',
+  PARTIALLY_DELIVERED: 'Partiellement livré', DELIVERED: 'Livré', CANCELLED: 'Annulé',
+};
 
-const clientOptions = MOCK_CLIENTS.map(c => ({ value: c.id, label: c.companyName }));
-
-const supplierOptions = MOCK_SUPPLIERS.map(s => ({ value: s.id, label: s.name }));
-
-const warehouseOptions = MOCK_WAREHOUSES.map(w => ({ value: w.id, label: w.name }));
-
-const ALL_PROJECTS_OPTION = { value: '', label: 'Tous les chantiers' };
-const ALL_CLIENTS_OPTION = { value: '', label: 'Tous les clients' };
-const ALL_SUPPLIERS_OPTION = { value: '', label: 'Tous les fournisseurs' };
-const ALL_WAREHOUSES_OPTION = { value: '', label: 'Tous les entrepôts' };
-
-// ─── Param readers (tools must tolerate missing values) ────────
 const text = (value: unknown): string =>
   typeof value === 'string' ? value.trim() : typeof value === 'number' ? String(value) : '';
-
 const optional = (value: unknown): string | undefined => text(value) || undefined;
-
 const num = (value: unknown, fallback: number): number => {
   if (typeof value === 'number') return Number.isFinite(value) ? value : fallback;
-  const raw = typeof value === 'string' ? value.trim() : '';
-  if (raw === '') return fallback;
-  const parsed = Number(raw);
-  return Number.isFinite(parsed) ? parsed : fallback;
+  const parsed = Number(text(value));
+  return text(value) !== '' && Number.isFinite(parsed) ? parsed : fallback;
 };
+const flag = (value: unknown, fallback = false): boolean =>
+  typeof value === 'boolean' ? value : typeof value === 'string' ? value === 'true' : fallback;
 
-const flag = (value: unknown, fallback: boolean): boolean => {
-  if (typeof value === 'boolean') return value;
-  if (typeof value === 'string') return value === 'true';
-  return fallback;
-};
-
-// ─── Display helpers ───────────────────────────────────────────
 const money = (value: number) => `${Math.round(value).toLocaleString('fr-FR')} DT`;
-const percent = (value: number) => `${Math.round(value)} %`;
+const pct = (value: number) => `${Math.round(value)} %`;
 const dateOf = (value: string) => new Date(value).toLocaleDateString('fr-FR');
-
-const expectedProgress = (project: Project, now = Date.now()): number => {
-  if (project.status === 'completed' || project.status === 'archived') return 100;
-  const start = new Date(project.startDate).getTime();
-  const end = new Date(project.expectedEndDate).getTime();
-  if (now <= start) return 0;
-  if (now >= end) return 100;
-  return Math.round(((now - start) / (end - start)) * 100);
-};
-
-const isOverdue = (dueDate: string, status: TaskStatus) =>
-  status !== 'DONE' && status !== 'CANCELLED' && new Date(dueDate).getTime() < Date.now();
-
-const stockLevel = (current: number, minimum: number): string => {
-  if (current === 0) return 'Rupture';
-  if (current <= minimum) return 'Critique';
-  if (current <= minimum * 1.2) return 'Faible';
-  return 'Correct';
-};
 
 const result = (
   summary: string,
@@ -189,722 +119,455 @@ const result = (
   highlights?: Highlight[],
 ): ToolRunResult => ({ summary, rowCount: rows.length, columns, rows, highlights });
 
-const failed = (label: string, error: unknown): ToolRunResult => {
-  const reason = error instanceof Error ? error.message : 'service indisponible';
-  return result(`« ${label} » n'a pas pu interroger les données de démonstration : ${reason}.`, [], []);
-};
+/** Writes are real demo writes, always traced in audit and notifications. */
+async function traceWrite(
+  context: ToolRunContext,
+  input: {
+    action: 'CREATE' | 'UPDATE' | 'EXPORT';
+    module: string;
+    resourceId: string;
+    resourceType: string;
+    description: string;
+    notification: {
+      title: string; message: string; category: 'material' | 'incident' | 'task' | 'system' | 'ai';
+      priority: 'low' | 'medium' | 'high'; link?: string;
+    };
+  },
+): Promise<void> {
+  const user = context.user ?? currentUser();
+  if (!user) throw new Error('Utilisateur introuvable : écriture refusée.');
+  auditMockService.logSync({
+    userId: user.id,
+    action: input.action,
+    module: input.module,
+    resourceId: input.resourceId,
+    resourceType: input.resourceType,
+    description: input.description,
+    severity: 'info',
+  });
+  await notificationsMockService.push({ ...input.notification, userId: user.id });
+}
 
-/** Wraps a tool so a thrown service error becomes an explicit empty result. */
+/** Permissions, required fields, deterministic timing, and honest errors. */
 const toGuardedTool = (tool: AiTool): AiTool => ({
   ...tool,
-  run: async params => {
-    try {
-      return await tool.run(params);
-    } catch (error) {
-      return failed(tool.label, error);
+  run: async (params, context) => {
+    if (!context.permissions.includes(tool.permission)) {
+      throw new Error(`Permission « ${tool.permission} » refusée pour cet outil.`);
     }
+    const missing = tool.fields.filter(f => f.required && text(params[f.name]) === '');
+    if (missing.length > 0) {
+      throw new Error(`Champ(s) requis manquant(s) : ${missing.map(f => f.label).join(', ')}.`);
+    }
+    await sleep(tool.simulatedDurationMs);
+    return tool.run(params, context);
   },
 });
 
-// ─── Tool declarations ─────────────────────────────────────────
 const TOOLS: AiTool[] = [
   {
-    name: 'search_projects',
-    label: 'Rechercher des chantiers',
-    description: 'Filtre le portefeuille de chantiers par texte libre, statut et client.',
-    icon: 'Search',
-    risk: 'read',
-    category: 'Chantiers',
+    name: 'getProjectDetails',
+    label: 'Fiche projet',
+    description: 'Retourne la fiche d\'un chantier : client, budget, avancement et responsable.',
+    icon: 'Building2', risk: 'read', category: 'Chantiers', permission: 'projects.read', simulatedDurationMs: 160,
     fields: [
-      { name: 'search', label: 'Nom, code ou ville', type: 'text', placeholder: 'ex. Les Pins · PRJ-2024-001 · Sfax' },
-      { name: 'status', label: 'Statut', type: 'select', options: [{ value: '', label: 'Tous les statuts' }, ...optionsOf(PROJECT_LABEL)], default: '' },
-      { name: 'clientId', label: 'Client', type: 'select', options: [ALL_CLIENTS_OPTION, ...clientOptions], default: '' },
+      { name: 'projectId', label: 'Chantier', type: 'select', options: projectOptions, default: projectOptions[0]?.value ?? '', required: true },
     ],
     run: async params => {
+      const [projects, clients] = await Promise.all([projectsMockService.getAll(), clientsMockService.getAll()]);
+      const project = projects.find(p => p.id === text(params.projectId));
+      if (!project) throw new Error('Chantier introuvable.');
+      const clientName = clients.find(c => c.id === project.clientId)?.companyName ?? 'Client inconnu';
       const columns = [
-        { key: 'code', label: 'Code' },
-        { key: 'name', label: 'Chantier' },
-        { key: 'client', label: 'Client' },
-        { key: 'status', label: 'Statut' },
-        { key: 'location', label: 'Zone' },
-        { key: 'progress', label: 'Avancement' },
-        { key: 'budget', label: 'Budget' },
+        { key: 'field', label: 'Information' }, { key: 'value', label: 'Valeur' },
       ];
-      const [listed, clients] = await Promise.all([
-        projectsMockService.list({
-          search: text(params.search),
-          status: optional(params.status),
-          clientId: optional(params.clientId),
-          pageSize: 25,
-        }),
-        clientsMockService.getAll(),
-      ]);
-
-      if (listed.data.length === 0) {
-        return result('Aucun chantier ne correspond à ces critères de recherche.', columns, [], [
-          { label: 'Suggestion', value: 'Retirez un filtre ou élargissez le texte recherché', tone: 'warning' },
-        ]);
-      }
-
-      const clientName = new Map(clients.map(c => [c.id, c.companyName]));
-      const rows = listed.data.map(p => ({
-        code: p.code,
-        name: p.name,
-        client: clientName.get(p.clientId) ?? '—',
-        status: PROJECT_LABEL[p.status],
-        location: p.location,
-        progress: percent(p.progress),
-        budget: money(p.budget),
-      }));
-      const atRisk = listed.data.filter(p => p.status === 'at-risk').length;
-      const delayed = listed.data.filter(p => p.status === 'delayed').length;
-
       return result(
-        `${listed.total} chantier(s) correspondent à la requête — ${money(listed.data.reduce((s, p) => s + p.budget, 0))} de budget cumulé.`,
+        `Fiche de ${project.name} (${project.code}) — avancement ${project.progress} %.`,
         columns,
-        rows,
         [
-          { label: 'À risque', value: String(atRisk), tone: atRisk > 0 ? 'warning' : 'success' },
-          { label: 'En retard', value: String(delayed), tone: delayed > 0 ? 'destructive' : 'success' },
-          { label: 'Avancement moyen', value: percent(listed.data.reduce((s, p) => s + p.progress, 0) / listed.data.length) },
+          { field: 'Statut', value: STATUS_LABEL[project.status] ?? project.status },
+          { field: 'Client', value: clientName },
+          { field: 'Localisation', value: project.location },
+          { field: 'Budget', value: money(project.budget) },
+          { field: 'Engagé', value: `${money(project.spent)} (${pct(project.budget ? (project.spent / project.budget) * 100 : 0)})` },
+          { field: 'Début / fin prévue', value: `${dateOf(project.startDate)} → ${dateOf(project.expectedEndDate)}` },
+          { field: 'Score de risque', value: `${project.aiRiskScore}/100` },
         ],
+        [{ label: 'Avancement', value: pct(project.progress), tone: project.progress >= 80 ? 'success' : 'warning' }],
       );
     },
   },
   {
-    name: 'get_project_status',
-    label: 'Consulter la fiche d\'un chantier',
-    description: 'Synthétise statut, avancement, tâches et incidents d\'un chantier donné.',
-    icon: 'Building2',
-    risk: 'read',
-    category: 'Chantiers',
+    name: 'getProjectProgress',
+    label: 'Avancement des chantiers',
+    description: 'Compare avancement réel et avancement attendu, avec filtre optionnel sur un chantier.',
+    icon: 'TrendingUp', risk: 'read', category: 'Chantiers', permission: 'tasks.read', simulatedDurationMs: 180,
     fields: [
-      { name: 'projectId', label: 'Chantier', type: 'select', options: projectOptions, required: true, default: projectOptions[0].value },
-      { name: 'includeFinancials', label: 'Inclure les indicateurs financiers', type: 'boolean', options: YES_NO_OPTIONS, default: true },
+      { name: 'projectId', label: 'Chantier', type: 'select', options: [{ value: '', label: 'Tous les chantiers' }, ...projectOptions], default: '' },
+      { name: 'onlyLate', label: 'Retards uniquement', type: 'boolean', options: YES_NO, default: false },
     ],
     run: async params => {
-      const projects = await projectsMockService.getAll();
-      const project = projects.find(p => p.id === text(params.projectId)) ?? projects[0];
-      if (!project) {
-        return result('Aucun chantier disponible dans les données de démonstration.', [], []);
-      }
-
-      const [client, taskStats, incidents] = await Promise.all([
-        clientsMockService.getById(project.clientId),
-        planningMockService.getStats(project.id),
-        incidentsMockService.list({ projectId: project.id, pageSize: 50 }),
-      ]);
-
-      const rows: ToolRunResult['rows'] = [
-        { indicator: 'Client', value: client?.companyName ?? '—' },
-        { indicator: 'Statut', value: PROJECT_LABEL[project.status] },
-        { indicator: 'Localisation', value: project.location },
-        { indicator: 'Début des travaux', value: dateOf(project.startDate) },
-        { indicator: 'Fin contractuelle', value: dateOf(project.expectedEndDate) },
-        { indicator: 'Avancement réel', value: percent(project.progress) },
-        { indicator: 'Avancement théorique', value: percent(expectedProgress(project)) },
-        { indicator: 'Tâches', value: `${taskStats.total} (${taskStats.overdue} en retard, ${taskStats.blocked} bloquées)` },
-        { indicator: 'Incidents ouverts', value: incidents.data.filter(i => i.status === 'open' || i.status === 'investigating').length },
-        { indicator: 'Score de risque IA', value: `${project.aiRiskScore}/100` },
-      ];
-
-      if (flag(params.includeFinancials, true)) {
-        rows.splice(7, 0,
-          { indicator: 'Budget autorisé', value: money(project.budget) },
-          { indicator: 'Engagé', value: money(project.spent) },
-          { indicator: 'Consommation budgétaire', value: percent((project.spent / project.budget) * 100) },
-        );
-      }
-
-      const gap = expectedProgress(project) - project.progress;
-      const tone: Highlight['tone'] = project.status === 'delayed' ? 'destructive' : project.status === 'at-risk' ? 'warning' : 'success';
-
+      const projects = (await projectsMockService.getAll())
+        .filter(p => !optional(params.projectId) || p.id === text(params.projectId))
+        .filter(p => p.status !== 'archived');
+      const rows = projects.map(p => {
+        const expected = Math.max(0, Math.min(100, Math.round(((Date.now() - new Date(p.startDate).getTime()) /
+          Math.max(1, new Date(p.expectedEndDate).getTime() - new Date(p.startDate).getTime())) * 100)));
+        return {
+          project: `${p.code} · ${p.name}`,
+          status: STATUS_LABEL[p.status] ?? p.status,
+          expected: pct(expected),
+          actual: pct(p.progress),
+          gap: Math.round(p.progress - expected),
+        };
+      }).filter(row => !flag(params.onlyLate) || row.gap < 0).sort((a, b) => a.gap - b.gap);
       return result(
-        `${project.code} — ${project.name} est ${PROJECT_LABEL[project.status].toLowerCase()} à ${percent(project.progress)} d'avancement.`,
-        [{ key: 'indicator', label: 'Indicateur' }, { key: 'value', label: 'Valeur' }],
-        rows,
+        `${rows.length} chantier(s) analysé(s) — écart moyen ${rows.length ? Math.round(rows.reduce((s, r) => s + r.gap, 0) / rows.length) : 0} point(s).`,
         [
-          { label: 'Statut', value: PROJECT_LABEL[project.status], tone },
-          { label: 'Écart vs planning', value: `${gap > 0 ? '+' : ''}${gap} pts`, tone: gap > 10 ? 'destructive' : gap > 0 ? 'warning' : 'success' },
-          { label: 'Tâches en retard', value: String(taskStats.overdue), tone: taskStats.overdue > 0 ? 'warning' : 'success' },
+          { key: 'project', label: 'Chantier' }, { key: 'status', label: 'Statut' },
+          { key: 'expected', label: 'Attendu' }, { key: 'actual', label: 'Réel' }, { key: 'gap', label: 'Écart (pts)' },
         ],
+        rows,
+        [{ label: 'Retards', value: String(rows.filter(r => r.gap < 0).length), tone: rows.some(r => r.gap < -10) ? 'destructive' : 'warning' }],
       );
     },
   },
   {
-    name: 'check_material_stock',
-    label: 'Contrôler les stocks matériaux',
-    description: 'Liste les matériaux sous le seuil de réapprovisionnement, par catégorie ou entrepôt.',
-    icon: 'Package',
-    risk: 'read',
-    category: 'Stock',
+    name: 'getLowStockMaterials',
+    label: 'Matériaux en rupture',
+    description: 'Liste les références dont le stock disponible est au plus proche du seuil minimal.',
+    icon: 'Package', risk: 'read', category: 'Stock', permission: 'materials.read', simulatedDurationMs: 150,
     fields: [
-      { name: 'search', label: 'Matériau ou code', type: 'text', placeholder: 'ex. acier, MAT-ACI-002' },
-      { name: 'category', label: 'Catégorie', type: 'select', options: [{ value: '', label: 'Toutes les catégories' }, ...optionsOf(MATERIAL_CATEGORY_LABEL)], default: '' },
-      { name: 'warehouseId', label: 'Entrepôt', type: 'select', options: [ALL_WAREHOUSES_OPTION, ...warehouseOptions], default: '' },
-      { name: 'lowStockOnly', label: 'Alertes de seuil uniquement', type: 'boolean', options: YES_NO_OPTIONS, default: true, help: 'Conserve les matériaux proches ou sous leur stock minimum.' },
+      { name: 'search', label: 'Nom ou code', type: 'text', placeholder: 'ex. Acier, Ciment…' },
+      { name: 'maxLevel', label: 'Niveau maximum', type: 'select', options: [{ value: 'critical', label: 'Rupture / critique' }, { value: 'low', label: 'Jusqu\'à faible' }], default: 'low' },
     ],
     run: async params => {
-      const columns = [
-        { key: 'code', label: 'Code' },
-        { key: 'name', label: 'Matériau' },
-        { key: 'stock', label: 'Stock actuel' },
-        { key: 'minimum', label: 'Seuil bas' },
-        { key: 'level', label: 'Niveau' },
-        { key: 'supplier', label: 'Fournisseur' },
-        { key: 'value', label: 'Valeur stock' },
-      ];
-      const [listed, suppliers] = await Promise.all([
-        materialsMockService.list({
-          search: text(params.search),
-          category: optional(params.category),
-          warehouseId: optional(params.warehouseId),
-          lowStock: flag(params.lowStockOnly, true),
-          pageSize: 30,
-        }),
-        suppliersMockService.getAll(),
-      ]);
-
-      if (listed.data.length === 0) {
-        return result('Aucun matériau ne déclenche d\'alerte de stock pour ces paramètres.', columns, [], [
-          { label: 'Stock', value: 'Aucune alerte', tone: 'success' },
-        ]);
-      }
-
-      const supplierName = new Map(suppliers.map(s => [s.id, s.name]));
-      const rows = listed.data.map(m => ({
-        code: m.code,
-        name: m.name,
-        stock: `${m.currentStock.toLocaleString('fr-FR')} ${m.unit}`,
-        minimum: `${m.minimumStock.toLocaleString('fr-FR')} ${m.unit}`,
-        level: stockLevel(m.currentStock, m.minimumStock),
-        supplier: supplierName.get(m.supplierId) ?? '—',
-        value: money(m.currentStock * m.unitPrice),
-      }));
-      const outOfStock = listed.data.filter(m => m.currentStock === 0).length;
-      const critical = listed.data.filter(m => m.currentStock > 0 && m.currentStock <= m.minimumStock).length;
-
-      return result(
-        `${listed.total} matériau(x) à surveiller — ${money(listed.data.reduce((s, m) => s + m.currentStock * m.unitPrice, 0))} immobilisés dans les dépôts concernés.`,
-        columns,
-        rows,
-        [
-          { label: 'Ruptures', value: String(outOfStock), tone: outOfStock > 0 ? 'destructive' : 'success' },
-          { label: 'Sous le seuil', value: String(critical), tone: critical > 0 ? 'warning' : 'success' },
-          { label: 'Catégorie dominante', value: MATERIAL_CATEGORY_LABEL[listed.data[0].category] },
-        ],
-      );
-    },
-  },
-  {
-    name: 'list_open_incidents',
-    label: 'Lister les incidents ouverts',
-    description: 'Retourne les incidents QHSE non clôturés, filtrables par chantier et gravité.',
-    icon: 'ShieldAlert',
-    risk: 'read',
-    category: 'QHSE',
-    fields: [
-      { name: 'projectId', label: 'Chantier', type: 'select', options: [ALL_PROJECTS_OPTION, ...projectOptions], default: '' },
-      { name: 'severity', label: 'Gravité', type: 'select', options: [{ value: '', label: 'Toutes gravités' }, ...optionsOf(SEVERITY_LABEL)], default: '' },
-      { name: 'includeInvestigating', label: 'Inclure les investigations', type: 'boolean', options: YES_NO_OPTIONS, default: true },
-    ],
-    run: async params => {
-      const columns = [
-        { key: 'reference', label: 'Référence' },
-        { key: 'title', label: 'Incident' },
-        { key: 'project', label: 'Chantier' },
-        { key: 'severity', label: 'Gravité' },
-        { key: 'status', label: 'Statut' },
-        { key: 'location', label: 'Lieu' },
-        { key: 'reportedAt', label: 'Déclaré le' },
-      ];
-      const [listed, projects] = await Promise.all([
-        incidentsMockService.list({
-          projectId: optional(params.projectId),
-          severity: optional(params.severity),
-          pageSize: 50,
-        }),
-        projectsMockService.getAll(),
-      ]);
-      const includeInvestigating = flag(params.includeInvestigating, true);
-      const projectCode = new Map(projects.map(p => [p.id, p.code]));
-      const incidents = listed.data.filter(i =>
-        i.status === 'open' || (includeInvestigating && i.status === 'investigating'));
-
-      if (incidents.length === 0) {
-        return result('Aucun incident ouvert : le périmètre contrôlé est neutre.', columns, [], [
-          { label: 'Sécurité', value: 'Aucun incident actif', tone: 'success' },
-        ]);
-      }
-
-      const rows = incidents.map(i => ({
-        reference: i.reference,
-        title: i.title,
-        project: projectCode.get(i.projectId) ?? '—',
-        severity: SEVERITY_LABEL[i.severity],
-        status: INCIDENT_LABEL[i.status],
-        location: i.location,
-        reportedAt: dateOf(i.reportedAt),
-      }));
-      const criticalCount = incidents.filter(i => i.severity === 'critical').length;
-      const injuries = incidents.reduce((s, i) => s + i.injuryCount, 0);
-      const damages = incidents.reduce((s, i) => s + (i.damageEstimate ?? 0), 0);
-
-      return result(
-        `${incidents.length} incident(s) encore ouverts sur ${listed.total} déclarés toutes périodes confondues.`,
-        columns,
-        rows,
-        [
-          { label: 'Gravité critique', value: String(criticalCount), tone: criticalCount > 0 ? 'destructive' : 'success' },
-          { label: 'Blessures', value: String(injuries), tone: injuries > 0 ? 'destructive' : 'success' },
-          { label: 'Dommages estimés', value: money(damages), tone: damages > 0 ? 'warning' : 'success' },
-        ],
-      );
-    },
-  },
-  {
-    name: 'project_delay_risk',
-    label: 'Évaluer le risque de retard',
-    description: 'Compare l\'avancement réel à l\'avancement théorique et croise avec les tâches en retard.',
-    icon: 'CalendarDays',
-    risk: 'read',
-    category: 'Planning',
-    fields: [
-      { name: 'threshold', label: 'Écart minimal à signaler (%)', type: 'number', default: 5, help: 'Points d\'avancement sous la trajectoire contractuelle.' },
-      { name: 'minRiskScore', label: 'Score de risque minimal', type: 'number', default: 0, help: 'Score IA de 0 à 100.' },
-    ],
-    run: async params => {
-      const columns = [
-        { key: 'project', label: 'Chantier' },
-        { key: 'deadline', label: 'Fin prévue' },
-        { key: 'expected', label: 'Avancement attendu' },
-        { key: 'actual', label: 'Avancement réel' },
-        { key: 'gap', label: 'Écart (pts)' },
-        { key: 'lateTasks', label: 'Tâches en retard' },
-        { key: 'risk', label: 'Score de risque' },
-      ];
-      const threshold = num(params.threshold, 5);
-      const minRiskScore = num(params.minRiskScore, 0);
-      const [projects, tasks] = await Promise.all([
-        projectsMockService.getAll(),
-        planningMockService.getAll(),
-      ]);
-
-      const lateByProject = new Map<string, number>();
-      tasks.forEach(t => {
-        if (isOverdue(t.dueDate, t.status)) lateByProject.set(t.projectId, (lateByProject.get(t.projectId) ?? 0) + 1);
-      });
-
-      const flagged = projects
-        .filter(p => p.status !== 'completed' && p.status !== 'archived')
-        .map(p => {
-          const gap = expectedProgress(p) - p.progress;
-          return { project: p, gap, late: lateByProject.get(p.id) ?? 0 };
+      const materials = await materialsMockService.getAll();
+      const rows = materials.map(m => ({ m, available: availableStock(m) }))
+        .filter(({ m, available }) => {
+          if (m.minimumStock <= 0) return false;
+          if (text(params.maxLevel) === 'critical') return available <= m.minimumStock;
+          return available <= m.minimumStock * 1.2;
         })
-        .filter(entry => entry.gap >= threshold && entry.project.aiRiskScore >= minRiskScore)
-        .sort((a, b) => b.gap - a.gap);
-
-      if (flagged.length === 0) {
-        return result(`Aucun chantier ne dépasse un retard de ${threshold} points d'avancement.`, columns, [], [
-          { label: 'Trajectoire', value: 'Portefeuille dans les temps', tone: 'success' },
-        ]);
-      }
-
-      const rows = flagged.map(({ project, gap, late }) => ({
-        project: `${project.code} · ${project.name}`,
-        deadline: dateOf(project.expectedEndDate),
-        expected: percent(expectedProgress(project)),
-        actual: percent(project.progress),
-        gap,
-        lateTasks: late,
-        risk: `${project.aiRiskScore}/100`,
-      }));
-      const worst = flagged[0];
-
-      return result(
-        `${flagged.length} chantier(s) en décalage d'avancement supérieur ou égal à ${threshold} points.`,
-        columns,
-        rows,
-        [
-          { label: 'Cas le plus critique', value: `${worst.project.code} (-${worst.gap} pts)`, tone: 'destructive' },
-          { label: 'Retard moyen', value: `${Math.round(flagged.reduce((s, e) => s + e.gap, 0) / flagged.length)} pts`, tone: 'warning' },
-          { label: 'Budget exposé', value: money(flagged.reduce((s, e) => s + e.project.budget, 0)) },
-        ],
-      );
-    },
-  },
-  {
-    name: 'list_tasks_by_status',
-    label: 'Lister les tâches par statut',
-    description: 'Planning des tâches filtré par statut, chantier et priorité.',
-    icon: 'ClipboardList',
-    risk: 'read',
-    category: 'Planning',
-    fields: [
-      { name: 'status', label: 'Statut', type: 'select', options: optionsOf(TASK_LABEL), default: 'IN_PROGRESS' },
-      { name: 'projectId', label: 'Chantier', type: 'select', options: [ALL_PROJECTS_OPTION, ...projectOptions], default: '' },
-      { name: 'priority', label: 'Priorité', type: 'select', options: [{ value: '', label: 'Toutes priorités' }, { value: 'LOW', label: 'Basse' }, { value: 'MEDIUM', label: 'Moyenne' }, { value: 'HIGH', label: 'Haute' }, { value: 'CRITICAL', label: 'Critique' }], default: '' },
-    ],
-    run: async params => {
-      const columns = [
-        { key: 'title', label: 'Tâche' },
-        { key: 'project', label: 'Chantier' },
-        { key: 'status', label: 'Statut' },
-        { key: 'priority', label: 'Priorité' },
-        { key: 'dueDate', label: 'Échéance' },
-        { key: 'progress', label: 'Avancement' },
-        { key: 'overdue', label: 'En retard' },
-      ];
-      const [listed, projects] = await Promise.all([
-        planningMockService.list({
-          status: optional(params.status),
-          projectId: optional(params.projectId),
-          priority: optional(params.priority),
-          pageSize: 30,
-        }),
-        projectsMockService.getAll(),
-      ]);
-
-      if (listed.data.length === 0) {
-        return result('Aucune tâche ne correspond à ce filtre de statut.', columns, [], [
-          { label: 'Planning', value: 'Aucune tâche sélectionnée', tone: 'success' },
-        ]);
-      }
-
-      const projectCode = new Map(projects.map(p => [p.id, p.code]));
-      const rows = listed.data.map(t => ({
-        title: t.title,
-        project: projectCode.get(t.projectId) ?? '—',
-        status: TASK_LABEL[t.status],
-        priority: t.priority,
-        dueDate: dateOf(t.dueDate),
-        progress: percent(t.progress),
-        overdue: isOverdue(t.dueDate, t.status) ? 'Oui' : 'Non',
-      }));
-      const late = listed.data.filter(t => isOverdue(t.dueDate, t.status)).length;
-      const blocked = listed.data.filter(t => t.status === 'BLOCKED').length;
-
-      return result(
-        `${listed.total} tâche(s) au statut ${TASK_LABEL[(optional(params.status) ?? 'IN_PROGRESS') as TaskStatus]} — ${listed.data.length} affichée(s).`,
-        columns,
-        rows,
-        [
-          { label: 'En retard', value: String(late), tone: late > 0 ? 'destructive' : 'success' },
-          { label: 'Bloquées', value: String(blocked), tone: blocked > 0 ? 'warning' : 'success' },
-          { label: 'Avancement moyen', value: percent(listed.data.reduce((s, t) => s + t.progress, 0) / listed.data.length) },
-        ],
-      );
-    },
-  },
-  {
-    name: 'purchase_order_summary',
-    label: 'Synthétiser les bons de commande',
-    description: 'Agrège les achats par statut, fournisseur ou chantier avec montants engagés.',
-    icon: 'ShoppingCart',
-    risk: 'read',
-    category: 'Achats',
-    fields: [
-      { name: 'groupBy', label: 'Agrégation', type: 'select', options: [{ value: 'status', label: 'Par statut' }, { value: 'supplier', label: 'Par fournisseur' }, { value: 'project', label: 'Par chantier' }], default: 'status' },
-      { name: 'status', label: 'Statut de commande', type: 'select', options: [{ value: '', label: 'Tous les statuts' }, ...optionsOf(PO_LABEL)], default: '' },
-      { name: 'supplierId', label: 'Fournisseur', type: 'select', options: [ALL_SUPPLIERS_OPTION, ...supplierOptions], default: '' },
-    ],
-    run: async params => {
-      const groupBy = optional(params.groupBy) ?? 'status';
-      const groupLabel = groupBy === 'supplier' ? 'Fournisseur' : groupBy === 'project' ? 'Chantier' : 'Statut';
-      const columns = [
-        { key: 'group', label: groupLabel },
-        { key: 'orders', label: 'Commandes' },
-        { key: 'amount', label: 'Montant TTC' },
-        { key: 'pending', label: 'En attente' },
-        { key: 'delivered', label: 'Livrées' },
-      ];
-      const [orders, suppliers, projects] = await Promise.all([
-        procurementMockService.getAllPOs(),
-        suppliersMockService.getAll(),
-        projectsMockService.getAll(),
-      ]);
-      const supplierName = new Map(suppliers.map(s => [s.id, s.name.split('–')[0].trim()]));
-      const projectCode = new Map(projects.map(p => [p.id, p.code]));
-
-      const selected = optional(params.status);
-      const supplierFilter = optional(params.supplierId);
-      const filtered = orders.filter(po =>
-        (!selected || po.status === selected) && (!supplierFilter || po.supplierId === supplierFilter));
-
-      if (filtered.length === 0) {
-        return result('Aucun bon de commande ne correspond à ces filtres d\'achat.', columns, [], [
-          { label: 'Achats', value: '0 commande analysée', tone: 'warning' },
-        ]);
-      }
-
-      const keyOf = (po: (typeof filtered)[number]): string =>
-        groupBy === 'supplier'
-          ? supplierName.get(po.supplierId) ?? 'Fournisseur inconnu'
-          : groupBy === 'project'
-            ? projectCode.get(po.projectId ?? '') ?? 'Sans chantier'
-            : PO_LABEL[po.status];
-
-      const groups = new Map<string, { orders: number; amount: number; pending: number; delivered: number }>();
-      filtered.forEach(po => {
-        const key = keyOf(po);
-        const current = groups.get(key) ?? { orders: 0, amount: 0, pending: 0, delivered: 0 };
-        groups.set(key, {
-          orders: current.orders + 1,
-          amount: current.amount + po.totalAmount,
-          pending: current.pending + (po.status === 'PENDING_APPROVAL' ? 1 : 0),
-          delivered: current.delivered + (po.status === 'DELIVERED' ? 1 : 0),
-        });
-      });
-
-      const rows = Array.from(groups.entries())
-        .sort((a, b) => b[1].amount - a[1].amount)
-        .map(([group, agg]) => ({
-          group,
-          orders: agg.orders,
-          amount: money(agg.amount),
-          pending: agg.pending,
-          delivered: agg.delivered,
+        .filter(({ m }) => !text(params.search) ||
+          `${m.name} ${m.code}`.toLocaleLowerCase('fr-FR').includes(text(params.search).toLocaleLowerCase('fr-FR')))
+        .sort((a, b) => a.available - b.available)
+        .map(({ m, available }) => ({
+          material: `${m.code} · ${m.name}`,
+          available,
+          minimum: m.minimumStock,
+          level: available === 0 ? 'Rupture' : available <= m.minimumStock ? 'Critique' : 'Faible',
+          supplier: MOCK_SUPPLIERS.find(s => s.id === m.supplierId)?.name ?? '—',
         }));
-      const pendingTotal = filtered.filter(po => po.status === 'PENDING_APPROVAL').length;
-      const cancelled = filtered.filter(po => po.status === 'CANCELLED').length;
-
       return result(
-        `${filtered.length} bon(s) de commande agrégés par ${groupLabel.toLowerCase()} — ${money(filtered.reduce((s, po) => s + po.totalAmount, 0))} engagés.`,
-        columns,
-        rows,
+        `${rows.length} matériau(x) sous surveillance sur ${materials.length} références.`,
         [
-          { label: 'En attente d\'approbation', value: String(pendingTotal), tone: pendingTotal > 0 ? 'warning' : 'success' },
-          { label: 'Lignes livrées', value: String(filtered.filter(po => po.status === 'DELIVERED').length), tone: 'success' },
-          { label: 'Annulées', value: String(cancelled), tone: cancelled > 0 ? 'destructive' : 'success' },
+          { key: 'material', label: 'Matériau' }, { key: 'available', label: 'Disponible' },
+          { key: 'minimum', label: 'Seuil' }, { key: 'level', label: 'Niveau' }, { key: 'supplier', label: 'Fournisseur' },
         ],
+        rows,
+        [{ label: 'Ruptures', value: String(rows.filter(r => r.level === 'Rupture').length), tone: 'destructive' }],
       );
     },
   },
   {
-    name: 'budget_consumption',
-    label: 'Analyser la consommation budgétaire',
-    description: 'Croise budget autorisé, dépenses engagées et avancement réel de chaque chantier.',
-    icon: 'TrendingUp',
-    risk: 'read',
-    category: 'Analytique',
+    name: 'getSupplierPerformance',
+    label: 'Performance fournisseurs',
+    description: 'Classe les fournisseurs actifs avec une note locale deterministe.',
+    icon: 'Truck', risk: 'read', category: 'Achats', permission: 'suppliers.read', simulatedDurationMs: 200,
     fields: [
-      { name: 'minRate', label: 'Consommation minimale (%)', type: 'number', default: 0 },
-      { name: 'onlyAlerts', label: 'Dépassements uniquement', type: 'boolean', options: YES_NO_OPTIONS, default: false, help: 'Ne conserve les chantiers dont la dépense avance plus vite que l\'ouvrage.' },
+      { name: 'minScore', label: 'Note minimale', type: 'number', default: 0 },
+      { name: 'category', label: 'Catégorie', type: 'select', options: [{ value: '', label: 'Toutes' }, ...optionsOf({
+        concrete: 'Béton', steel: 'Acier', wood: 'Bois', electrical: 'Électricité', plumbing: 'Plomberie',
+        finishing: 'Finitions', equipment: 'Matériel', safety: 'Sécurité', chemicals: 'Chimie',
+      })], default: '' },
     ],
     run: async params => {
-      const columns = [
-        { key: 'project', label: 'Chantier' },
-        { key: 'budget', label: 'Budget' },
-        { key: 'spent', label: 'Engagé' },
-        { key: 'rate', label: 'Consommation' },
-        { key: 'progress', label: 'Avancement' },
-        { key: 'gap', label: 'Écart (pts)' },
-        { key: 'remaining', label: 'Reste' },
-      ];
-      const minRate = num(params.minRate, 0);
-      const [projects, monthlyCost] = await Promise.all([
-        projectsMockService.getAll(),
-        reportsMockService.getMonthlyCostData(),
-      ]);
-
-      const enriched = projects
-        .filter(p => p.status !== 'archived')
-        .map(p => {
-          const rate = (p.spent / p.budget) * 100;
-          return { project: p, rate, gap: Math.round(rate - p.progress) };
-        })
-        .filter(entry => entry.rate >= minRate)
-        .filter(entry => !flag(params.onlyAlerts, false) || entry.gap > 10 || entry.rate >= 100)
-        .sort((a, b) => b.rate - a.rate);
-
-      if (enriched.length === 0) {
-        return result('Aucun chantier ne atteint le seuil de consommation demandé.', columns, [], [
-          { label: 'Budget', value: 'Aucun dépassement', tone: 'success' },
-        ]);
-      }
-
-      const rows = enriched.map(({ project, rate, gap }) => ({
-        project: `${project.code} · ${project.name}`,
-        budget: money(project.budget),
-        spent: money(project.spent),
-        rate: percent(rate),
-        progress: percent(project.progress),
-        gap,
-        remaining: money(Math.max(0, project.budget - project.spent)),
-      }));
-      const alerts = enriched.filter(entry => entry.gap > 10 || entry.rate >= 100);
-      const lastMonth = monthlyCost[monthlyCost.length - 1];
-
+      const suppliers = await suppliersMockService.getAll();
+      const rows = suppliers.filter(s => s.status === 'active')
+        .map(s => ({ s, score: Math.round((s.reliabilityScore + s.qualityScore + (100 - s.deliveryTime)) / 3) }))
+        .filter(({ s, score }) => score >= num(params.minScore, 0) && (!optional(params.category) || s.category === text(params.category)))
+        .sort((a, b) => b.score - a.score)
+        .map(({ s, score }) => ({
+          supplier: s.name,
+          score,
+          reliability: s.reliabilityScore,
+          quality: s.qualityScore,
+          deliveryDays: s.deliveryTime,
+          rating: s.rating,
+        }));
       return result(
-        `${enriched.length} chantier(s) analysés — ${money(enriched.reduce((s, e) => s + e.project.spent, 0))} engagés sur ${money(enriched.reduce((s, e) => s + e.project.budget, 0))} autorisés.`,
-        columns,
-        rows,
+        `Classement local de ${rows.length} fournisseur(s) actif(s).`,
         [
-          { label: 'Alertes budgétaires', value: String(alerts.length), tone: alerts.length > 0 ? 'destructive' : 'success' },
-          { label: 'Reste disponible', value: money(enriched.reduce((s, e) => s + Math.max(0, e.project.budget - e.project.spent), 0)), tone: 'success' },
-          {
-            label: `Dépenses ${lastMonth.month}`,
-            value: `${lastMonth.actual} M / ${lastMonth.budget} M DT`,
-            tone: lastMonth.actual > lastMonth.budget ? 'warning' : 'success',
-          },
+          { key: 'supplier', label: 'Fournisseur' }, { key: 'score', label: 'Note /100' },
+          { key: 'reliability', label: 'Fiabilité' }, { key: 'quality', label: 'Qualité' },
+          { key: 'deliveryDays', label: 'Délai (j)' }, { key: 'rating', label: 'Évaluation' },
         ],
+        rows,
+        [{ label: 'Meilleure note', value: rows.length ? `${rows[0].score}/100` : '—', tone: 'success' }],
       );
     },
   },
   {
-    name: 'warehouse_occupancy',
-    label: 'Occupation des entrepôts',
-    description: 'Calcule le taux d\'occupation des dépôts et recense les matériaux qui y sont stockés.',
-    icon: 'Warehouse',
-    risk: 'read',
-    category: 'Stock',
+    name: 'getPendingOrders',
+    label: 'Commandes en attente',
+    description: 'Liste les bons de commande en attente d\'approbation, avec leurs montants.',
+    icon: 'ShoppingCart', risk: 'read', category: 'Achats', permission: 'orders.read', simulatedDurationMs: 170,
     fields: [
-      { name: 'minOccupancy', label: 'Occupation minimale (%)', type: 'number', default: 0 },
-      { name: 'warehouseId', label: 'Entrepôt', type: 'select', options: [ALL_WAREHOUSES_OPTION, ...warehouseOptions], default: '' },
+      { name: 'supplierId', label: 'Fournisseur', type: 'select', options: [{ value: '', label: 'Tous' }, ...supplierOptions], default: '' },
+      { name: 'minAmount', label: 'Montant minimal (DT)', type: 'number', default: 0 },
     ],
     run: async params => {
-      const columns = [
-        { key: 'name', label: 'Entrepôt' },
-        { key: 'location', label: 'Localisation' },
-        { key: 'capacity', label: 'Capacité' },
-        { key: 'usage', label: 'Occupé' },
-        { key: 'rate', label: 'Taux' },
-        { key: 'state', label: 'État' },
-        { key: 'materials', label: 'Matériaux stockés' },
-      ];
-      const minOccupancy = num(params.minOccupancy, 0);
-      const warehouseFilter = optional(params.warehouseId);
-      const [materials, projects] = await Promise.all([
-        materialsMockService.list({ pageSize: 100 }),
-        projectsMockService.getAll(),
-      ]);
-
-      const countByWarehouse = new Map<string, number>();
-      materials.data.forEach(m => countByWarehouse.set(m.warehouseId, (countByWarehouse.get(m.warehouseId) ?? 0) + 1));
-      const projectLabel = new Map(projects.map(p => [p.id, p.code]));
-
-      const warehouses = MOCK_WAREHOUSES
-        .filter(w => !warehouseFilter || w.id === warehouseFilter)
-        .map(w => {
-          const rate = w.capacity === 0 ? 0 : Math.round((w.currentUsage / w.capacity) * 100);
-          return { warehouse: w, rate, label: w.status === 'full' || rate >= 90 ? 'Saturé' : rate >= 75 ? 'Élevé' : 'Normal' };
-        })
-        .filter(entry => entry.rate >= minOccupancy)
-        .sort((a, b) => b.rate - a.rate);
-
-      if (warehouses.length === 0) {
-        return result('Aucun entrepôt au-dessus du seuil d\'occupation demandé.', columns, [], [
-          { label: 'Place disponible', value: 'Tous les dépôts sont disponibles', tone: 'success' },
-        ]);
-      }
-
-      const rows = warehouses.map(({ warehouse, rate, label }) => ({
-        name: `${warehouse.name}${warehouse.projectId ? ` (${projectLabel.get(warehouse.projectId) ?? 'chantier'})` : ''}`,
-        location: warehouse.location,
-        capacity: warehouse.capacity.toLocaleString('fr-FR'),
-        usage: warehouse.currentUsage.toLocaleString('fr-FR'),
-        rate: percent(rate),
-        state: label,
-        materials: countByWarehouse.get(warehouse.id) ?? 0,
-      }));
-      const saturated = warehouses.filter(entry => entry.label !== 'Normal').length;
-      const freeCapacity = warehouses.reduce((s, e) => s + Math.max(0, e.warehouse.capacity - e.warehouse.currentUsage), 0);
-
+      const orders = await procurementMockService.getAllPOs();
+      const rows = orders
+        .filter(o => o.status === 'PENDING_APPROVAL')
+        .filter(o => !optional(params.supplierId) || o.supplierId === text(params.supplierId))
+        .filter(o => o.totalAmount >= num(params.minAmount, 0))
+        .sort((a, b) => b.totalAmount - a.totalAmount)
+        .map(o => ({
+          reference: o.reference,
+          supplier: supplierOptions.find(s => s.value === o.supplierId)?.label ?? o.supplierId,
+          project: projectOptions.find(p => p.value === o.projectId)?.label ?? 'Sans chantier',
+          amount: money(o.totalAmount),
+          expected: dateOf(o.expectedDeliveryDate),
+        }));
       return result(
-        `${warehouses.length} entrepôt(s) analysés — ${freeCapacity.toLocaleString('fr-FR')} unités de capacité encore disponibles.`,
-        columns,
-        rows,
+        `${rows.length} commande(s) en attente — ${money(rows.reduce((s, r) => s + Number(r.amount.replace(/[^\d]/g, '')), 0))}.`,
         [
-          { label: 'Dépôts sous tension', value: String(saturated), tone: saturated > 0 ? 'warning' : 'success' },
-          { label: 'Capacité libre', value: freeCapacity.toLocaleString('fr-FR') },
+          { key: 'reference', label: 'Référence' }, { key: 'supplier', label: 'Fournisseur' },
+          { key: 'project', label: 'Chantier' }, { key: 'amount', label: 'Montant' }, { key: 'expected', label: 'Livraison prévue' },
         ],
+        rows,
+        [{ label: 'À approuver', value: String(rows.length), tone: rows.length > 0 ? 'warning' : 'success' }],
       );
     },
   },
   {
-    name: 'generate_risk_report',
-    label: 'Générer un rapport de risque',
-    description: 'Compile retards, stocks, incidents et budget en un rapport d\'alerte horodaté.',
-    icon: 'FileBarChart',
-    risk: 'write',
-    category: 'Analytique',
+    name: 'getBudgetConsumption',
+    label: 'Consommation budgétaire',
+    description: 'Croise budget, dépenses et avancement pour détecter les dépassements.',
+    icon: 'DollarSign', risk: 'read', category: 'Analytique', permission: 'reports.read', simulatedDurationMs: 210,
     fields: [
-      { name: 'scope', label: 'Périmètre', type: 'select', options: [{ value: 'portfolio', label: 'Portefeuille complet' }, { value: 'project', label: 'Chantier précis' }], default: 'portfolio' },
-      { name: 'projectId', label: 'Chantier', type: 'select', options: projectOptions, default: projectOptions[0].value, help: 'Utilisé uniquement si le périmètre est « chantier précis ».' },
-      { name: 'notify', label: 'Notifier les responsables', type: 'boolean', options: YES_NO_OPTIONS, default: false, help: 'Simulée : aucun email n\'est envoyé en démonstration.' },
+      { name: 'minGap', label: 'Écart minimal (points)', type: 'number', default: 0 },
+      { name: 'projectId', label: 'Chantier', type: 'select', options: [{ value: '', label: 'Tous' }, ...projectOptions], default: '' },
     ],
     run: async params => {
-      const columns = [
-        { key: 'domain', label: 'Domaine' },
-        { key: 'finding', label: 'Constat' },
-        { key: 'level', label: 'Niveau' },
-        { key: 'action', label: 'Action recommandée' },
-      ];
-      const isProjectScope = optional(params.scope) === 'project';
-      const projectId = text(params.projectId);
-      const [stats, projects, lowStock, incidents, tasks] = await Promise.all([
-        reportsMockService.getDashboardStats(),
-        projectsMockService.getAll(),
-        materialsMockService.list({ lowStock: true, pageSize: 50 }),
-        incidentsMockService.list({ projectId: isProjectScope ? projectId : undefined, pageSize: 50 }),
-        planningMockService.getStats(isProjectScope ? projectId : undefined),
-      ]);
-
-      const perimeter = isProjectScope
-        ? projects.filter(p => p.id === projectId)
-        : projects.filter(p => p.status !== 'archived' && p.status !== 'completed');
-
-      if (perimeter.length === 0) {
-        return result('Aucun chantier dans ce périmètre : le rapport de risque est vide.', columns, [], [
-          { label: 'Rapport', value: 'Périmètre sans chantier actif', tone: 'warning' },
-        ]);
-      }
-
-      const delayedCount = perimeter.filter(p => p.status === 'delayed').length;
-      const atRiskCount = perimeter.filter(p => p.status === 'at-risk').length;
-      const openIncidents = incidents.data.filter(i => i.status === 'open' || i.status === 'investigating');
-      const overBudget = perimeter.filter(p => (p.spent / p.budget) * 100 - p.progress > 10).length;
-      const avgRisk = Math.round(perimeter.reduce((s, p) => s + p.aiRiskScore, 0) / perimeter.length);
-
-      const rows: ToolRunResult['rows'] = [
-        {
-          domain: 'Planning',
-          finding: `${delayedCount} chantier(s) en retard, ${atRiskCount} à risque, ${tasks.overdue} tâche(s) au-delà de l'échéance`,
-          level: delayedCount + tasks.overdue > 3 ? 'Élevé' : delayedCount + tasks.overdue > 0 ? 'Moyen' : 'Faible',
-          action: 'Replanifier les chemins critiques et arbitrer les ressources',
-        },
-        {
-          domain: 'Stock',
-          finding: `${lowStock.total} référence(s) sous le seuil de réapprovisionnement`,
-          level: lowStock.total > 4 ? 'Élevé' : lowStock.total > 0 ? 'Moyen' : 'Faible',
-          action: 'Lancer les commandes auprès des fournisseurs référencés',
-        },
-        {
-          domain: 'QHSE',
-          finding: `${openIncidents.length} incident(s) ouvert(s), ${openIncidents.reduce((s, i) => s + i.injuryCount, 0)} blessure(s)`,
-          level: openIncidents.some(i => i.severity === 'critical') ? 'Élevé' : openIncidents.length > 0 ? 'Moyen' : 'Faible',
-          action: 'Vérifier les actions correctives en attente de clôture',
-        },
-        {
-          domain: 'Budget',
-          finding: `${overBudget} chantier(s) dont la dépense devance l'avancement, ${money(stats.projStats.totalSpent)} engagés`,
-          level: overBudget > 1 ? 'Élevé' : overBudget === 1 ? 'Moyen' : 'Faible',
-          action: 'Bloquer les engagements hors avenant validé',
-        },
-      ];
-
-      const highLevel = rows.filter(r => r.level === 'Élevé').length;
-      const notify = flag(params.notify, false);
-
+      const projects = (await projectsMockService.getAll())
+        .filter(p => p.status !== 'archived' && (!optional(params.projectId) || p.id === text(params.projectId)));
+      const totalSpent = projects.reduce((sum, p) => sum + p.spent, 0);
+      const rows = projects.map(p => {
+        const rate = p.budget > 0 ? (p.spent / p.budget) * 100 : 0;
+        return {
+          project: `${p.code} · ${p.name}`, budget: money(p.budget), spent: money(p.spent),
+          rate: pct(rate), progress: pct(p.progress), gap: Math.round(rate - p.progress),
+          remaining: money(Math.max(0, p.budget - p.spent)),
+        };
+      }).filter(r => r.gap >= num(params.minGap, 0)).sort((a, b) => b.gap - a.gap);
       return result(
-        `Rapport de risque simulé sur ${perimeter.length} chantier(s) : ${highLevel} domaine(s) en niveau élevé, score moyen ${avgRisk}/100.`,
-        columns,
-        rows,
+        `${rows.length} chantier(s) — ${money(totalSpent)} engagés.`,
         [
-          { label: 'Niveau global', value: highLevel >= 2 ? 'Critique' : highLevel === 1 ? 'À surveiller' : 'Maîtrisé', tone: highLevel >= 2 ? 'destructive' : highLevel === 1 ? 'warning' : 'success' },
-          { label: 'Destinataires', value: notify ? 'Responsables notifieront (simulé)' : 'Notification désactivée', tone: notify ? 'warning' : 'success' },
-          { label: 'Portefeuille', value: `${stats.projStats.total} chantiers, ${stats.incStats.open} incidents ouverts` },
+          { key: 'project', label: 'Chantier' }, { key: 'budget', label: 'Budget' }, { key: 'spent', label: 'Engagé' },
+          { key: 'rate', label: 'Consommation' }, { key: 'progress', label: 'Avancement' },
+          { key: 'gap', label: 'Écart' }, { key: 'remaining', label: 'Reste' },
         ],
+        rows,
+        [{ label: 'Alertes > 10 pts', value: String(rows.filter(r => r.gap > 10).length), tone: 'destructive' }],
+      );
+    },
+  },
+  {
+    name: 'createMaterialRequest',
+    label: 'Créer une demande matériau',
+    description: 'Écrit une vraie demande matériau dans le jeu de démonstration et la trace.',
+    icon: 'ClipboardList', risk: 'write', category: 'Stock', permission: 'materials.create', simulatedDurationMs: 240,
+    fields: [
+      { name: 'projectId', label: 'Chantier', type: 'select', options: projectOptions, default: projectOptions[0]?.value ?? '', required: true },
+      { name: 'materialId', label: 'Matériau', type: 'select', options: materialOptions, default: materialOptions[0]?.value ?? '', required: true },
+      { name: 'quantity', label: 'Quantité', type: 'number', default: 10, required: true, help: 'Nombre d\'unités du catalogue.' },
+      { name: 'requiredDate', label: 'Date de besoin', type: 'text', default: TODAY, required: true, placeholder: 'AAAA-MM-JJ' },
+      { name: 'justification', label: 'Justification', type: 'text', placeholder: 'Motif de la demande', required: true },
+    ],
+    run: async (params, context) => {
+      const quantity = num(params.quantity, 0);
+      if (quantity <= 0) throw new Error('La quantité doit être supérieure à zéro.');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(text(params.requiredDate))) throw new Error('Date de besoin invalide (AAAA-MM-JJ).');
+      const [materials, requests] = await Promise.all([
+        materialsMockService.getAll(),
+        materialsMockService.listRequests({ pageSize: 500 }),
+      ]);
+      const material = materials.find(m => m.id === text(params.materialId));
+      if (!material) throw new Error('Matériau introuvable.');
+      const project = projectOptions.find(p => p.value === text(params.projectId));
+      if (!project) throw new Error('Chantier introuvable.');
+      const created = await materialsMockService.createRequest({
+        reference: `MR-${new Date().getFullYear()}-${String(requests.total + 1).padStart(4, '0')}`,
+        projectId: text(params.projectId),
+        requestedById: context.user?.id ?? currentUser()?.id ?? 'system',
+        status: 'DRAFT',
+        items: [{ materialId: material.id, quantity, notes: `Demande via outil IA (simulation)` }],
+        requiredDate: text(params.requiredDate),
+        justification: text(params.justification),
+      });
+      await traceWrite(context, {
+        action: 'CREATE', module: 'materials', resourceId: created.id, resourceType: 'MaterialRequest',
+        description: `Demande matériau ${created.reference} créée depuis l'outil IA « createMaterialRequest ».`,
+        notification: {
+          title: 'Demande matériau créée', message: `${created.reference} · ${material.name} (${quantity}) pour ${project.label}.`,
+          category: 'material', priority: 'medium', link: '/materials',
+        },
+      });
+      return result(
+        `Demande ${created.reference} créée (${quantity} × ${material.name}) — écriture réelle dans la démo.`,
+        [{ key: 'field', label: 'Information' }, { key: 'value', label: 'Valeur' }],
+        [
+          { field: 'Référence', value: created.reference },
+          { field: 'Chantier', value: project.label },
+          { field: 'Statut', value: created.status },
+        ],
+        [{ label: 'Écriture', value: 'Demo réelle + audit + notification', tone: 'success' }],
+      );
+    },
+  },
+  {
+    name: 'createIncident',
+    label: 'Déclarer un incident',
+    description: 'Crée une fiche incident réelle dans la démo avec catégorie et gravité.',
+    icon: 'ShieldAlert', risk: 'write', category: 'QHSE', permission: 'incidents.create', simulatedDurationMs: 260,
+    fields: [
+      { name: 'projectId', label: 'Chantier', type: 'select', options: projectOptions, default: projectOptions[0]?.value ?? '', required: true },
+      { name: 'title', label: 'Titre', type: 'text', placeholder: 'ex. Chute de matériaux', required: true },
+      { name: 'description', label: 'Description', type: 'text', placeholder: 'Faits observés', required: true },
+      { name: 'category', label: 'Catégorie', type: 'select', options: optionsOf(CATEGORY_LABEL), default: 'safety', required: true },
+      { name: 'severity', label: 'Gravité', type: 'select', options: optionsOf(SEVERITY_LABEL), default: 'medium', required: true },
+      { name: 'location', label: 'Localisation', type: 'text', placeholder: 'Zone du chantier', required: true },
+      { name: 'injuryCount', label: 'Nombre de blessés', type: 'number', default: 0 },
+    ],
+    run: async (params, context) => {
+      const project = projectOptions.find(p => p.value === text(params.projectId));
+      if (!project) throw new Error('Chantier introuvable.');
+      const category = text(params.category) as IncidentCategory;
+      const severity = text(params.severity) as IncidentSeverity;
+      if (!(category in CATEGORY_LABEL)) throw new Error('Catégorie d\'incident invalide.');
+      if (!(severity in SEVERITY_LABEL)) throw new Error('Gravité invalide.');
+      const injuries = Math.max(0, num(params.injuryCount, 0));
+      const page = await incidentsMockService.list({ pageSize: 500 });
+      const created = await incidentsMockService.create({
+        reference: `INC-${new Date().getFullYear()}-${String(page.total + 1).padStart(4, '0')}`,
+        title: text(params.title),
+        description: text(params.description),
+        category,
+        severity,
+        status: 'open',
+        projectId: text(params.projectId),
+        location: text(params.location),
+        reportedById: context.user?.id ?? currentUser()?.id ?? 'system',
+        reportedAt: new Date().toISOString(),
+        injuryCount: injuries,
+        correctiveActions: [],
+        photos: [],
+      });
+      await traceWrite(context, {
+        action: 'CREATE', module: 'incidents', resourceId: created.id, resourceType: 'Incident',
+        description: `Incident ${created.reference} déclaré depuis l'outil IA « createIncident ».`,
+        notification: {
+          title: 'Incident déclaré', message: `${created.reference} · ${created.title} (${SEVERITY_LABEL[severity]}) — ${project.label}`,
+          category: 'incident', priority: severity === 'critical' ? 'high' : 'medium', link: '/incidents',
+        },
+      });
+      return result(
+        `Incident ${created.reference} créé et notifié — écriture réelle dans la démo.`,
+        [{ key: 'field', label: 'Information' }, { key: 'value', label: 'Valeur' }],
+        [
+          { field: 'Référence', value: created.reference },
+          { field: 'Gravité', value: SEVERITY_LABEL[severity] },
+          { field: 'Statut', value: created.status },
+        ],
+        [{ label: 'Écriture', value: 'Demo réelle + audit + notification', tone: severity === 'critical' ? 'destructive' : 'success' }],
+      );
+    },
+  },
+  {
+    name: 'assignTask',
+    label: 'Assigner une tâche',
+    description: 'Met à jour réellement l\'assigné d\'une tâche existante du planning.',
+    icon: 'Users', risk: 'write', category: 'Planning', permission: 'tasks.update', simulatedDurationMs: 190,
+    fields: [
+      { name: 'taskId', label: 'Tâche', type: 'select', options: taskOptions, default: taskOptions[0]?.value ?? '', required: true },
+      { name: 'assigneeId', label: 'Responsable', type: 'select', options: userOptions, default: userOptions[0]?.value ?? '', required: true },
+    ],
+    run: async (params, context) => {
+      const taskId = text(params.taskId);
+      const assignee = userOptions.find(u => u.value === text(params.assigneeId));
+      if (!assignee) throw new Error('Responsable introuvable.');
+      const task = await planningMockService.getById(taskId);
+      if (!task) throw new Error('Tâche introuvable.');
+      const updated = await planningMockService.update(taskId, { assigneeIds: [text(params.assigneeId)] });
+      await traceWrite(context, {
+        action: 'UPDATE', module: 'planning', resourceId: taskId, resourceType: 'Task',
+        description: `Tâche « ${task.title} » assignée à ${assignee.label} depuis l'outil IA « assignTask ».`,
+        notification: {
+          title: 'Tâche assignée', message: `${updated.title} → ${assignee.label}.`,
+          category: 'task', priority: 'medium', link: '/planning',
+        },
+      });
+      return result(
+        `Tâche « ${updated.title} » assignée à ${assignee.label} — écriture réelle dans la démo.`,
+        [{ key: 'field', label: 'Information' }, { key: 'value', label: 'Valeur' }],
+        [
+          { field: 'Tâche', value: updated.title },
+          { field: 'Responsable', value: assignee.label },
+          { field: 'Statut', value: TASK_STATUS_LABEL[updated.status] ?? updated.status },
+        ],
+        [{ label: 'Écriture', value: 'Demo réelle + audit + notification', tone: 'success' }],
+      );
+    },
+  },
+  {
+    name: 'generateProjectReport',
+    label: 'Générer un rapport projet',
+    description: 'Calcule un rapport sur une période, l\'enregistre et notifie sa disponibilité.',
+    icon: 'FileBarChart', risk: 'write', category: 'Analytique', permission: 'reports.export', simulatedDurationMs: 300,
+    fields: [
+      { name: 'projectId', label: 'Chantier', type: 'select', options: [{ value: '', label: 'Portefeuille complet' }, ...projectOptions], default: '' },
+      { name: 'from', label: 'Du', type: 'text', default: PAST, required: true, placeholder: 'AAAA-MM-JJ' },
+      { name: 'to', label: 'Au', type: 'text', default: TODAY, required: true, placeholder: 'AAAA-MM-JJ' },
+    ],
+    run: async (params, context) => {
+      const projectId = optional(params.projectId);
+      const project = projectOptions.find(p => p.value === projectId);
+      if (projectId && !project) throw new Error('Chantier introuvable.');
+      const metrics: ReportMetric[] = ['progress', 'budget', 'spent', 'tasks', 'incidents', 'orders'];
+      const dataset = await reportsMockService.getReportDataset({
+        from: text(params.from), to: text(params.to), groupBy: 'project', projectIds: projectId ? [projectId] : undefined,
+      });
+      const saved = await reportsMockService.saveReport({
+        name: `Rapport IA — ${project?.label ?? 'portefeuille'} (${text(params.from)} → ${text(params.to)})`,
+        createdById: context.user?.id ?? currentUser()?.id ?? 'system',
+        from: text(params.from), to: text(params.to),
+        preset: 'ai-tool', groupBy: 'project', metrics, rowCount: dataset.rows.length,
+        note: 'Généré par l\'outil IA « generateProjectReport » (simulation déterministe).',
+      });
+      await traceWrite(context, {
+        action: 'EXPORT', module: 'reports', resourceId: saved.id, resourceType: 'SavedReport',
+        description: `Rapport ${saved.name} enregistré depuis l'outil IA « generateProjectReport ».`,
+        notification: {
+          title: 'Rapport disponible', message: `${saved.name} — ${dataset.rows.length} ligne(s).`,
+          category: 'system', priority: 'low', link: '/reports',
+        },
+      });
+      return result(
+        `Rapport enregistré sur ${dataset.rows.length} ligne(s) — ${money(dataset.kpis.spent)} engagés, ${dataset.kpis.incidentsInPeriod} incident(s).`,
+        [
+          { key: 'metric', label: 'Indicateur' }, { key: 'value', label: 'Valeur' },
+        ],
+        [
+          { metric: 'Chantiers', value: dataset.kpis.projectsInScope },
+          { metric: 'Avancement moyen', value: pct(dataset.kpis.avgProgress) },
+          { metric: 'Tâches terminées', value: `${dataset.kpis.tasksDoneInPeriod}/${dataset.kpis.tasksInPeriod}` },
+          { metric: 'Incidents', value: dataset.kpis.incidentsInPeriod },
+          { metric: 'Commandes', value: dataset.kpis.ordersInPeriod },
+        ],
+        [{ label: 'Écriture', value: 'Rapport sauvegardé + audit + notification', tone: 'success' }],
       );
     },
   },
@@ -913,12 +576,7 @@ const TOOLS: AiTool[] = [
 export const AI_TOOLS: AiTool[] = TOOLS.map(toGuardedTool);
 
 export const TOOL_CATEGORIES: Array<AiTool['category']> = [
-  'Chantiers',
-  'Stock',
-  'Planning',
-  'QHSE',
-  'Achats',
-  'Analytique',
+  'Chantiers', 'Stock', 'Planning', 'QHSE', 'Achats', 'Analytique',
 ];
 
 export function getTool(name: string): AiTool | undefined {

@@ -7,7 +7,6 @@ import { z } from 'zod';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Field, FieldGrid, FormActions, SelectInput, TextArea, TextInput } from '@/components/common/FormFields';
 import { clientsMockService } from '@/services/mock/clients.mock-service';
-import { auditMockService } from '@/services/mock/audit.mock-service';
 import type { Client } from '@/types';
 import { toast } from 'sonner';
 
@@ -85,18 +84,10 @@ export default function ClientForm({ open, onOpenChange, client, onSaved }: Prop
       const payload: Omit<Client, 'id' | 'createdAt'> = { ...form, projectIds: client?.projectIds ?? [] };
       if (isEdit && client) {
         const updated = await clientsMockService.update(client.id, payload);
-        await auditMockService.log({
-          userId: 'u1', action: 'UPDATE', module: 'Clients', resourceId: updated.id, resourceType: 'Client',
-          description: `Modification client ${updated.companyName}`, ipAddress: '192.168.1.10', severity: 'info',
-        });
         toast.success('Client mis à jour');
         onSaved?.(updated);
       } else {
         const created = await clientsMockService.create(payload);
-        await auditMockService.log({
-          userId: 'u1', action: 'CREATE', module: 'Clients', resourceId: created.id, resourceType: 'Client',
-          description: `Création client ${created.companyName}`, ipAddress: '192.168.1.10', severity: 'info',
-        });
         toast.success('Client créé');
         onSaved?.(created);
       }

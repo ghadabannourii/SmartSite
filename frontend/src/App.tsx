@@ -170,11 +170,11 @@ const App = () => (
             <Route path="/incidents/:id" element={<ProtectedRoute permission="incidents.read"><IncidentDetail /></ProtectedRoute>} />
 
             {/* ─── Intelligence ───────────────────────────────── */}
-            <Route path="/ai-copilot" element={<ProtectedRoute allowedRoles={NON_CLIENT_ROLES}><AICopilot /></ProtectedRoute>} />
-            <Route path="/ai-predictions" element={<ProtectedRoute allowedRoles={NON_CLIENT_ROLES}><AIPredictions /></ProtectedRoute>} />
-            <Route path="/rag" element={<ProtectedRoute allowedRoles={NON_CLIENT_ROLES}><RAG /></ProtectedRoute>} />
-            <Route path="/computer-vision" element={<ProtectedRoute allowedRoles={NON_CLIENT_ROLES}><ComputerVision /></ProtectedRoute>} />
-            <Route path="/tool-calling" element={<ProtectedRoute allowedRoles={NON_CLIENT_ROLES}><ToolCalling /></ProtectedRoute>} />
+            <Route path="/ai-copilot" element={<ProtectedRoute permission="ai.read"><AICopilot /></ProtectedRoute>} />
+            <Route path="/ai-predictions" element={<ProtectedRoute permission="ai.read"><AIPredictions /></ProtectedRoute>} />
+            <Route path="/rag" element={<ProtectedRoute permission="ai.read"><RAG /></ProtectedRoute>} />
+            <Route path="/computer-vision" element={<ProtectedRoute permission="ai.read"><ComputerVision /></ProtectedRoute>} />
+            <Route path="/tool-calling" element={<ProtectedRoute permission="ai.use"><ToolCalling /></ProtectedRoute>} />
             <Route path="/reports" element={<ProtectedRoute permission="reports.read"><Reports /></ProtectedRoute>} />
 
             {/* ─── Administration ─────────────────────────────── */}

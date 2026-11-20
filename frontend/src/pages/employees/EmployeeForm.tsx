@@ -9,7 +9,6 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Field, FieldGrid, FormActions, SelectInput, TextArea, TextInput } from '@/components/common/FormFields';
 import { employeesMockService } from '@/services/mock/employees.mock-service';
 import { projectsMockService } from '@/services/mock/projects.mock-service';
-import { auditMockService } from '@/services/mock/audit.mock-service';
 import type { Employee, EmployeeStatus, Project } from '@/types';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
@@ -122,18 +121,10 @@ export default function EmployeeForm({ open, onOpenChange, employee, onSaved }: 
       };
       if (isEdit && employee) {
         const updated = await employeesMockService.update(employee.id, payload);
-        await auditMockService.log({
-          userId: 'u1', action: 'UPDATE', module: 'Employees', resourceId: updated.id, resourceType: 'Employee',
-          description: `Modification employé ${updated.firstName} ${updated.lastName}`, ipAddress: '192.168.1.10', severity: 'info',
-        });
         toast.success('Employé mis à jour');
         onSaved?.(updated);
       } else {
         const created = await employeesMockService.create(payload);
-        await auditMockService.log({
-          userId: 'u1', action: 'CREATE', module: 'Employees', resourceId: created.id, resourceType: 'Employee',
-          description: `Création employé ${created.firstName} ${created.lastName}`, ipAddress: '192.168.1.10', severity: 'info',
-        });
         toast.success('Employé créé');
         onSaved?.(created);
       }
@@ -204,7 +195,7 @@ export default function EmployeeForm({ open, onOpenChange, employee, onSaved }: 
           <Field label="Certifications / EPI" hint="Séparées par des virgules">
             <TextArea value={certsRaw} onChange={e => setCertsRaw(e.target.value)} placeholder="CACES R482, Habilitation électrique B2" />
           </Field>
-          <Field label={`Site d'affectation (${projectIds.length})`} hint="Chantiers auxquels l'employé est rattaché">
+          <Field label={`Sites d'affectation (${projectIds.length})`} hint="Les affectations incompatibles (chantiers éloignés sur une même période) sont refusées">
             <div className="max-h-40 overflow-y-auto rounded-xl border border-border bg-muted/20 p-2 grid grid-cols-2 gap-1">
               {projects.map(p => {
                 const on = projectIds.includes(p.id);
