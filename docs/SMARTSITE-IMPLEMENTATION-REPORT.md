@@ -1290,4 +1290,49 @@ pour les corps sous la limite.
 
 ### Reste ouvert
 
-Introspection `sid`, RBAC serveur, store de limitation partagé et concurrence `RagEngine` restent à traiter.
+RBAC serveur, store de limitation partagé et concurrence `RagEngine` restent à traiter.
+
+---
+
+## 36. Étape 4, lot H2 — introspection du `sid` (session révoquée)
+
+### Écart constaté
+
+FastAPI validait la signature JWT mais faisait confiance au `sid` sans vérifier que la session
+NestJS existait encore. Un jeton d'accès valide mais dont la session avait été révoquée restait
+donc accepté jusqu'à `exp` (10 min par défaut). Le frontend, lui, révoque bien les sessions via
+`/auth/sessions/:id` : les deux services n'étaient pas cohérents.
+
+### Modifications réelles
+
+| Fichier | Contenu |
+| --- | --- |
+| `backend/src/config/configuration.ts` | Nouveau `internal.serviceToken` lu depuis `INTERNAL_SERVICE_TOKEN` (jamais exposé au navigateur). |
+| `backend/src/modules/auth/dto/auth.dto.ts` | `IntrospectSessionDto` (`userId` MongoId, `sessionId` 1–200 chars). |
+| `backend/src/modules/auth/auth.service.ts` | `introspectSession()` délègue à `TokenService.isSessionActive()`. |
+| `backend/src/modules/auth/auth.controller.ts` | `POST /auth/internal/session` protégé par `x-internal-service-token` comparé en `timingSafeEqual` ; rejet 401 sans fuite d'état si le secret est absent ou erroné. |
+| `backend/test/helpers/test-app.helper.ts` | `setTestEnv()` pose le secret interne de test ; `seedAndMintToken()` renvoie aussi le `sessionId`. |
+| `backend/test/auth.e2e-spec.ts` | 2 tests : session active puis révoquée, et refus sans/mauvais secret interne. |
+| `backend-fastapi/app/config.py` | Réglages `SESSION_INTROSPECTION_ENABLED` (actif par défaut en production), `URL`, `TOKEN`, `TIMEOUT_SECONDS`. Configuration incomplète en production → refus de démarrage (fail closed). |
+| `backend-fastapi/app/session.py` | **Nouveau** : `HttpSessionIntrospector` (POST interne, secret en en-tête) et `NoopSessionIntrospector`. Timeout, statut ≠ 200, JSON mal formé ou `active` non strictement `true` → session inactive. |
+| `backend-fastapi/app/security.py`, `app/main.py` | `require_access_token()` consulte l'introspecteur injecté dans `app.state` ; `create_app()` accepte un introspecteur de test. |
+| `backend-fastapi/.env.example` | Documentation des 4 variables (secret aligné sur `INTERNAL_SERVICE_TOKEN`). |
+| `backend-fastapi/tests/test_session.py` | **Nouveau** : 15 tests (charge utile + secret, révocation, 6 modes de défaillance, désactivation par défaut, config production, timeout invalide, `/health` public). |
+| `backend-fastapi/tests/test_security.py` | Le test production existant renseigne désormais le canal d'introspection requis. |
+
+### Validation réelle
+
+| Commande | Résultat |
+| --- | --- |
+| `cd backend && npm run build` | OK. |
+| `cd backend && npm test` | **12 fichiers / 106 tests passés**. |
+| `cd backend && npm run test:e2e` | **4 fichiers / 60 tests passés** (58 avant le lot + 2). |
+| `cd backend && npm run lint` | 0 erreur, warnings préexistants. |
+| `cd backend-fastapi && py -3.11 -m pytest -q` | **114 passed** (99 avant le lot + 15), 1 warning `StarletteDeprecationWarning` non bloquant. |
+| `git diff --check` | Aucune erreur. |
+
+### Reste ouvert
+
+L'introspection est désactivée hors production (comportement historique des tests) : un
+déploiement de développement avec un jeton révoqué reste permissif tant que le drapeau n'est pas
+activé. RBAC serveur, store de limitation partagé et concurrence `RagEngine` restent à traiter.

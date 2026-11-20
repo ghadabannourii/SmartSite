@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto';
 import {
   Body,
   Controller,
@@ -17,11 +18,13 @@ import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { CurrentUser, Public } from '../../common/decorators/index.js';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface.js';
+import { BusinessException, ERROR_CODES } from '../../common/exceptions/business.exception.js';
 import { AuthService } from './auth.service.js';
 import type { IssuedTokens } from './token.service.js';
 import {
   ChangePasswordDto,
   ForgotPasswordDto,
+  IntrospectSessionDto,
   LoginDto,
   RefreshTokenDto,
   RegisterDto,
@@ -210,6 +213,35 @@ export class AuthController {
     @Headers('user-agent') userAgent?: string,
   ) {
     return this.authService.changePassword(user, dto, { ip, userAgent });
+  }
+
+  /**
+   * Internal only: FastAPI calls this before accepting a JWT `sid`. The shared
+   * token is read from the environment and never exposed to browsers.
+   */
+  @Public()
+  @Throttle(STRICT_THROTTLE)
+  @HttpCode(200)
+  @Post('internal/session')
+  introspectSession(
+    @Body() dto: IntrospectSessionDto,
+    @Headers('x-internal-service-token') token?: string,
+  ) {
+    this.assertInternalToken(token);
+    return this.authService.introspectSession(dto);
+  }
+
+  private assertInternalToken(provided?: string): void {
+    const expected = this.config.get<string>('internal.serviceToken');
+    const denied = () => new BusinessException(
+      ERROR_CODES.UNAUTHORIZED,
+      'Accès interne refusé.',
+      401,
+    );
+    if (!expected || !provided) throw denied();
+    const left = Buffer.from(expected, 'utf8');
+    const right = Buffer.from(provided, 'utf8');
+    if (left.length !== right.length || !timingSafeEqual(left, right)) throw denied();
   }
 
   private setRefreshCookie(res: Response, tokens: IssuedTokens): void {

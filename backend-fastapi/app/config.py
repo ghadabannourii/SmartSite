@@ -37,6 +37,20 @@ def _bool_env(name: str, default: bool) -> bool:
     return default
 
 
+def _positive_float(name: str, default: float, *, minimum: float = 0.0) -> float:
+    """Parse a float env var without crashing the import on a typo."""
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise ValueError(f"{name} doit être un nombre valide.") from exc
+    if value <= minimum:
+        raise ValueError(f"{name} doit être supérieur à {minimum}.")
+    return value
+
+
 @dataclass(frozen=True)
 class Settings:
     cors_origins: tuple[str, ...] = (
@@ -65,6 +79,13 @@ class Settings:
     jwt_access_secret: str = ""
     jwt_issuer: str = "smartsite-ai"
     jwt_audience: str = "smartsite-web"
+    # Session (`sid`) introspection against the internal NestJS endpoint.
+    # Enabled by default in production so a revoked session cannot keep using a
+    # still-valid access token; opt-in for local/dev deployments.
+    session_introspection_enabled: bool = False
+    session_introspection_url: str = ""
+    session_introspection_token: str = ""
+    session_introspection_timeout_seconds: float = 2.0
     # Development-only: a random secret keeps the service fail-closed even when
     # the operator forgot JWT_ACCESS_SECRET, but NestJS tokens won't validate.
     ephemeral_secret: bool = False
@@ -97,6 +118,22 @@ def get_settings() -> Settings:
         ephemeral = True
     elif production and len(secret) < 32:
         raise ValueError("JWT_ACCESS_SECRET doit contenir au moins 32 caractères en production.")
+
+    # A revoked NestJS session must not keep working until the JWT expires.
+    # Production enables this automatically; refusing to start when the internal
+    # channel is undefined is deliberate fail-closed behaviour.
+    session_introspection_enabled = _bool_env(
+        "SMARTSITE_SESSION_INTROSPECTION_ENABLED", production
+    )
+    session_introspection_url = os.getenv("SMARTSITE_SESSION_INTROSPECTION_URL", "").strip()
+    session_introspection_token = os.getenv("SMARTSITE_SESSION_INTROSPECTION_TOKEN", "").strip()
+    if session_introspection_enabled and (
+        not session_introspection_url or not session_introspection_token
+    ):
+        raise ValueError(
+            "SMARTSITE_SESSION_INTROSPECTION_URL et SMARTSITE_SESSION_INTROSPECTION_TOKEN "
+            "sont obligatoires quand l'introspection de session est activée."
+        )
 
     return Settings(
         cors_origins=origins,
@@ -137,6 +174,13 @@ def get_settings() -> Settings:
         jwt_access_secret=secret,
         jwt_issuer=os.getenv("JWT_ISSUER", defaults.jwt_issuer).strip() or defaults.jwt_issuer,
         jwt_audience=os.getenv("JWT_AUDIENCE", defaults.jwt_audience).strip() or defaults.jwt_audience,
+        session_introspection_enabled=session_introspection_enabled,
+        session_introspection_url=session_introspection_url,
+        session_introspection_token=session_introspection_token,
+        session_introspection_timeout_seconds=_positive_float(
+            "SMARTSITE_SESSION_INTROSPECTION_TIMEOUT_SECONDS",
+            defaults.session_introspection_timeout_seconds,
+        ),
         ephemeral_secret=ephemeral,
     )
 

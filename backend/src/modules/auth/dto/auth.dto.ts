@@ -121,6 +121,18 @@ export class VerifyResetOtpDto {
   code!: string;
 }
 
+export class IntrospectSessionDto {
+  @ApiProperty()
+  @IsMongoId()
+  userId!: string;
+
+  @ApiProperty({ maxLength: 200 })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  sessionId!: string;
+}
+
 export class ResetPasswordDto {
   @ApiProperty()
   @IsString()

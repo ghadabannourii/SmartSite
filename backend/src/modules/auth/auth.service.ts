@@ -316,6 +316,11 @@ export class AuthService {
     return { revoked: true };
   }
 
+  /** Internal service-to-service check used by FastAPI before trusting a JWT sid. */
+  async introspectSession(dto: { userId: string; sessionId: string }) {
+    return { active: await this.tokens.isSessionActive(dto.userId, dto.sessionId) };
+  }
+
   async me(user: AuthenticatedUser) {
     const profile = await this.users.profile(user.id);
     const sessions = await this.tokens.listSessions(user.id);

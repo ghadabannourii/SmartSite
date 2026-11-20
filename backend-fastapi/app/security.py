@@ -2,10 +2,9 @@
 
 Le contrat est celui de `backend/src/modules/auth/token.service.ts` :
 HS256, `sub`, `jti`, `sid`, `role`, `type: "access"`, issuer/audience et `exp`.
-La session active (`sid`) n'est pas vérifiée ici : FastAPI n'a pas accès à
-MongoDB. Un jeton valide mais révoqué reste donc accepté tant qu'il n'est pas
-expiré ; cette limite est documentée et sera traitée avec un endpoint NestJS
-d'introspection.
+La session (`sid`) est ensuite vérifiée auprès de l'endpoint interne NestJS
+via l'introspecteur injecté par `create_app` (fail closed). Hors production,
+l'introspecteur neutre garde le comportement historique des tests.
 """
 from __future__ import annotations
 
@@ -21,6 +20,7 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.config import Settings
+from app.session import SessionIntrospector
 
 bearer_scheme = HTTPBearer(auto_error=False)
 _INVALID_TOKEN = "Jeton d'accès invalide ou expiré."
@@ -107,10 +107,21 @@ def get_service_settings(request: Request) -> Settings:
     return request.app.state.settings
 
 
+def get_session_introspector(request: Request) -> SessionIntrospector:
+    """Introspector installed by `create_app` (noop when the check is disabled)."""
+    return request.app.state.session_introspector
+
+
 def require_access_token(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     settings: Settings = Depends(get_service_settings),
+    introspector: SessionIntrospector = Depends(get_session_introspector),
 ) -> dict[str, Any]:
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise _unauthorized("Authentification requise.", code="auth.required")
-    return verify_access_token(credentials.credentials, settings)
+    claims = verify_access_token(credentials.credentials, settings)
+    if not introspector.is_active(str(claims["sub"]), str(claims["sid"])):
+        raise _unauthorized(
+            "Session inactive ou révoquée.", code="auth.session_inactive"
+        )
+    return claims

@@ -31,6 +31,7 @@ export function setTestEnv(): void {
   }
   process.env.AUTH_MAX_FAILED_ATTEMPTS = '5';
   process.env.AUTH_LOCK_SECONDS = '30';
+  process.env.INTERNAL_SERVICE_TOKEN ??= 'internal-service-test-token-32-chars!!';
 }
 
 /**
@@ -60,7 +61,7 @@ export async function seedAndMintToken(
   app: INestApplication,
   role: UserRole,
   suffix?: string,
-): Promise<{ token: string; userId: string }> {
+): Promise<{ token: string; userId: string; sessionId: string }> {
   const passwords = app.get(PasswordService);
   const tokens = app.get(TokenService);
   const userModel = app.get(getModelToken(USER_MODEL));
@@ -91,5 +92,9 @@ export async function seedAndMintToken(
     'vitest/e2e',
   );
 
-  return { token: `Bearer ${issued.accessToken}`, userId: user._id.toString() };
+  return {
+    token: `Bearer ${issued.accessToken}`,
+    userId: user._id.toString(),
+    sessionId: issued.sessionId,
+  };
 }

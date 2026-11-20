@@ -705,3 +705,19 @@ Validation frontend : typecheck OK · **16 fichiers / 150 tests** · lint 0 erre
 `app/config.py`, `.env.example` (`SMARTSITE_MAX_REQUEST_BODY_BYTES`) et `app/main.py` (middleware).
 `tests/test_body_limit.py` **nouveau** : 3 tests. Validation Python 3.11 : **3 passed**.
 Détails dans la section 35 du rapport.
+
+### Étape 4, lot H2 — introspection du `sid` NestJS
+
+| Fichier | Nature | Contenu |
+| --- | --- | --- |
+| `backend/src/config/configuration.ts` | Modifié | `internal.serviceToken` depuis `INTERNAL_SERVICE_TOKEN`. |
+| `backend/src/modules/auth/dto/auth.dto.ts` | Modifié | `IntrospectSessionDto` validé. |
+| `backend/src/modules/auth/auth.service.ts`, `auth.controller.ts` | Modifiés | `POST /auth/internal/session` protégé par secret partagé (`timingSafeEqual`) ; délègue à `isSessionActive()`. |
+| `backend/test/helpers/test-app.helper.ts`, `test/auth.e2e-spec.ts` | Modifiés | Secret de test, `sessionId` minté, 2 tests actif/révoqué et refus sans secret. |
+| `backend-fastapi/app/session.py` | Nouveau | Introspecteur HTTP fail-closed + variante neutre hors production. |
+| `backend-fastapi/app/config.py`, `.env.example`, `app/security.py`, `app/main.py` | Modifiés | 4 réglages, activation auto en production, vérification dans `require_access_token()`. |
+| `backend-fastapi/tests/test_session.py` | Nouveau | 15 tests du parcours actif/révoqué et des défaillances. |
+| `backend-fastapi/tests/test_security.py` | Modifié | Test production mis à jour pour le nouveau prérequis. |
+
+Validation backend : build OK · **12 fichiers / 106 tests** · E2E **4 fichiers / 60 tests** · lint 0 erreur.
+Validation FastAPI : **114 passed**. Détails dans la section 36 du rapport.

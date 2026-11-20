@@ -28,6 +28,10 @@ export interface AppConfiguration {
     audience: string;
     exposeRefreshTokenInBody: boolean;
   };
+  /** Shared secret for internal service-to-service calls (never exposed to browsers). */
+  internal: {
+    serviceToken?: string;
+  };
   argon2: {
     memoryCost: number;
     timeCost: number;
@@ -142,6 +146,9 @@ export const configuration = (): AppConfiguration => {
         process.env.AUTH_REFRESH_TOKEN_IN_BODY,
         !isProduction,
       ),
+    },
+    internal: {
+      serviceToken: process.env.INTERNAL_SERVICE_TOKEN || undefined,
     },
     argon2: {
       memoryCost: toInt(process.env.ARGON2_MEMORY_COST, 19456),

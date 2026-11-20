@@ -12,8 +12,10 @@
 > foi pour ces lots. À ce jour : **#B15 est clos** (limite Multer alignée sur `MAX_UPLOAD_MB` ; S3
 > reste différé), **Python 3.11 vérifié localement** (96 tests FastAPI), **#F1/#F2/#F4/#F5/#F6 clos**
 > (parité nav↔routes, `/unauthorized` sans boucle, wording démo, palette isolée pour CLIENT — rapport
-> section 33), **#F7 clos** (référence de reset transmise par email uniquement — rapport section 34).
-> La production hardening FastAPI reste à traiter tant qu'un rapport postérieur ne dit pas le contraire.
+> section 33), **#F7 clos** (référence de reset transmise par email uniquement — rapport section 34),
+> **H1 clos** (limite brute du corps HTTP — section 35) et **H2 clos** (introspection `sid` — section 36).
+> Le reste de la production hardening FastAPI (RBAC serveur, store partagé, concurrence RAG)
+> reste à traiter tant qu'un rapport postérieur ne dit pas le contraire.
 
 ## Légende des états
 
@@ -584,3 +586,14 @@ Règle de séquencement : une étape bloquante est documentée ; seuls les trava
 | Correctif | Middleware ASGI avec rejet immédiat sur `Content-Length` excessif et comptage sans mise en mémoire des corps chunkés ; réponse 413 dans l'enveloppe commune, CORS conservé. |
 | Configuration | `SMARTSITE_MAX_REQUEST_BODY_BYTES` (8 Mio par défaut) documenté dans `.env.example`. |
 | Tests | `py -3.11 -m pytest -q tests/test_body_limit.py` → **3 passed** (section 35 du rapport). |
+
+### Addendum — introspection du `sid` FastAPI (lot H2)
+
+| Élément | Détail |
+| --- | --- |
+| Écart résolu | FastAPI acceptait un JWT valide dont la session NestJS avait été révoquée (le `sid` n'était pas vérifié). |
+| Correctif | Endpoint interne `POST /auth/internal/session` protégé par `INTERNAL_SERVICE_TOKEN` (`timingSafeEqual`) ; introspecteur HTTP fail-closed côté FastAPI, appelé par `require_access_token()` avec le code `auth.session_inactive`. |
+| Configuration | Activation automatique en production ; 4 variables documentées dans `.env.example`. Configuration incomplète en production → refus de démarrage. Désactivée par défaut en dev/tests pour préserver le parcours existant. |
+| Non-régression | JWT invalides, routes protégées, `/health` public et limitation de débit inchangés. Aucun secret n'est exposé au frontend. |
+| Tests | Backend **12 fichiers / 106 tests**, E2E **4 fichiers / 60 tests** (dont actif → révoqué et refus sans secret) ; FastAPI **114 passed** (dont 6 modes de défaillance fail-closed). Détails dans le rapport d'implémentation section 36. |
+| Reste ouvert | RBAC serveur, store de limitation partagé, concurrence `RagEngine`, adaptateurs métier API, IA réelle non prouvée, déploiement/staging et statut CI distant non lisible localement. |

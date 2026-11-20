@@ -1,8 +1,13 @@
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { TokenService } from '../src/modules/auth/token.service.js';
 import { MailService } from '../src/modules/mail/mail.service.js';
-import { createTestApp, setTestEnv } from './helpers/test-app.helper.js';
+import {
+  createTestApp,
+  seedAndMintToken,
+  setTestEnv,
+} from './helpers/test-app.helper.js';
 
 setTestEnv();
 
@@ -226,5 +231,66 @@ describe('Auth — forgot / reset password flow', () => {
       .send({ resetTicket: 'aaabbbcccdddeeefffggghhh00000000', newPassword: 'NewStrongPass@2026!', confirmPassword: 'NewStrongPass@2026!' })
       .expect(400);
     expect(res.body.success).toBe(false);
+  });
+});
+
+// ─── Internal session introspection (FastAPI sid check) ──────────────────────
+
+describe('Auth — internal session introspection', () => {
+  let app: INestApplication;
+  const internalToken = 'internal-service-test-token-32-chars!!';
+
+  beforeAll(async () => {
+    app = await createTestApp(`smartsite_auth_introspect_${Date.now()}`);
+  }, 120_000);
+
+  afterAll(async () => {
+    await app?.close();
+  });
+
+  it('POST /auth/internal/session — reports active then revoked sessions', async () => {
+    const { userId, sessionId } = await seedAndMintToken(
+      app,
+      'PROJECT_MANAGER',
+      'introspect',
+    );
+    const payload = { userId, sessionId };
+
+    const active = await request(app.getHttpServer())
+      .post('/api/v1/auth/internal/session')
+      .set('x-internal-service-token', internalToken)
+      .send(payload)
+      .expect(200);
+    expect(active.body.data).toEqual({ active: true });
+
+    await app.get(TokenService).revokeSession(sessionId, 'test_revocation');
+
+    const revoked = await request(app.getHttpServer())
+      .post('/api/v1/auth/internal/session')
+      .set('x-internal-service-token', internalToken)
+      .send(payload)
+      .expect(200);
+    expect(revoked.body.data).toEqual({ active: false });
+  });
+
+  it('rejects a missing or wrong internal token without revealing the session state', async () => {
+    const payload = {
+      userId: '65f0c3a2b9d4e8f1a2b3c4d9',
+      sessionId: 'unknown-session',
+    };
+
+    const missing = await request(app.getHttpServer())
+      .post('/api/v1/auth/internal/session')
+      .send(payload)
+      .expect(401);
+    const wrong = await request(app.getHttpServer())
+      .post('/api/v1/auth/internal/session')
+      .set('x-internal-service-token', 'not-the-token')
+      .send(payload)
+      .expect(401);
+
+    expect(missing.body.code).toBe('UNAUTHORIZED');
+    expect(wrong.body.code).toBe('UNAUTHORIZED');
+    expect(JSON.stringify(missing.body)).not.toContain('active');
   });
 });

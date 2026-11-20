@@ -252,6 +252,9 @@ def test_production_never_enables_docs(
     monkeypatch.setenv("SMARTSITE_ENVIRONMENT", "production")
     monkeypatch.setenv("JWT_ACCESS_SECRET", settings.jwt_access_secret)
     monkeypatch.setenv("SMARTSITE_ENABLE_DOCS", "true")
+    # Production also requires the internal session-introspection channel.
+    monkeypatch.setenv("SMARTSITE_SESSION_INTROSPECTION_URL", "http://nestjs:3000/api/v1/auth/internal/session")
+    monkeypatch.setenv("SMARTSITE_SESSION_INTROSPECTION_TOKEN", "internal-service-token")
     assert get_settings().enable_docs is False
 
 

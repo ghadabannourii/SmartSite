@@ -17,9 +17,27 @@ from app.errors import install_exception_handlers
 from app.rate_limit import RateLimiter, rate_limit_dependency
 from app.routers import health, predictions, rag, vision
 from app.security import require_access_token
+from app.session import (
+    HttpSessionIntrospector,
+    NoopSessionIntrospector,
+    SessionIntrospector,
+)
 
 
-def create_app(settings_override: Settings | None = None) -> FastAPI:
+def _build_introspector(resolved: Settings) -> SessionIntrospector:
+    if not resolved.session_introspection_enabled:
+        return NoopSessionIntrospector()
+    return HttpSessionIntrospector(
+        url=resolved.session_introspection_url,
+        token=resolved.session_introspection_token,
+        timeout_seconds=resolved.session_introspection_timeout_seconds,
+    )
+
+
+def create_app(
+    settings_override: Settings | None = None,
+    session_introspector: SessionIntrospector | None = None,
+) -> FastAPI:
     resolved = settings_override or default_settings
     docs_url = "/docs" if resolved.enable_docs else None
     application = FastAPI(
@@ -32,6 +50,9 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     )
     application.state.settings = resolved
     application.state.rate_limiter = RateLimiter()
+    application.state.session_introspector = (
+        session_introspector or _build_introspector(resolved)
+    )
     install_exception_handlers(application)
     # Added first so the 413 still crosses CORS handling on its way out.
     application.add_middleware(
