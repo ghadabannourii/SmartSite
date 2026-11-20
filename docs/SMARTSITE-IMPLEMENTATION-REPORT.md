@@ -859,7 +859,7 @@ Matériels par relevé et commentaires de tâches, ainsi que matériaux, achats,
 
 ### Périmètre et écarts relevés dans le code
 
-`NotificationsController` expose huit routes utilisables par l'UI (liste paginée, compteur, détail, marquage lu/non lu, suppression unitaire et totale) plus `POST /notifications`, réservé aux administrateurs et non exposé. Le service backend applique un filtre `recipientId = user.id` sur chaque lecture et écriture : contrairement à la démo, aucun `userId` ne doit être envoyé. Le frontend nomme ce champ `userId` et la démo le passe à chaque appel ; un mapping `recipientId → userId` est donc fait une seule fois dans l'adaptateur. Enfin, les préférences de notification vivent dans `localStorage` (`user_preferences`) et aucune route backend n'est branchée côté frontend : en API, la façade renvoie les valeurs par défaut en mémoire plutôt que d'écrire une clé avec un ObjectId. Le backend n'est pas modifié.
+`NotificationsController` expose huit routes utilisables par l'UI (liste paginée, compteur, détail, marquage lu/non lu, suppression unitaire et totale) plus `POST /notifications`, réservé aux administrateurs et non exposé. Le service backend applique un filtre `recipientId = user.id` sur chaque lecture et écriture : contrairement à la démo, aucun `userId` ne doit être envoyé. Le frontend nomme ce champ `userId` et la démo le passe à chaque appel ; un mapping `recipientId → userId` est donc fait une seule fois dans l'adaptateur. Enfin, les préférences de notification vivent dans `localStorage` (`user_preferences`) et aucune route backend n'est branchée côté frontend : en API, la façade renvoie les valeurs par défaut en mémoire plutôt que d'écrire une clé avec un ObjectId. Le backend n'est pas modifié ; ce constat est corrigé au lot 6.
 
 ### Modifications réelles
 
@@ -877,7 +877,7 @@ Matériels par relevé et commentaires de tâches, ainsi que matériaux, achats,
 1. **Aucun faux endpoint** : la liste est parcourue avec `GET /notifications?page=N&pageSize=100` ; `POST /notifications` (admin) n'apparaît pas dans l'UI.
 2. **Destinataire serveur** : `userId` est accepté pour la compatibilité des appels démo mais jamais transmis en API ; l'acteur est tiré du jeton par le backend. Un `u1` ne peut donc pas être assimilé à un ObjectId.
 3. **Contrapartie de contrat** : `recipientId` est mappé vers `userId` dans l'adaptateur ; les catégories et priorités inconnues retombent sur `system`/`medium` plutôt que de faire échouer l'écran.
-4. **Préférences non persistées en API** : faute de route branchée, la façade renvoie les valeurs par défaut en mémoire et n'écrit pas le catalogue démo avec un ObjectId ; l'écran de paramètres n'a pas été modifié.
+4. **Préférences non persistées en API** : faute de route branchée, la façade renvoie les valeurs par défaut en mémoire et n'écrit pas le catalogue démo avec un ObjectId ; l'écran de paramètres n'a pas été modifié. **Décision temporaire remplacée au lot 6**, qui branche les trois routes réelles `/settings/preferences`.
 5. **Suppressions concurrentes** : un 404 sur `GET /notifications/:id` donne `null`, sans casser l'affichage.
 6. **Mode démo préservé** : service localStorage, fils du portail, pushes locaux, catégories mute et heures de silence restent strictement inchangés (espions dans les tests).
 
@@ -894,4 +894,47 @@ Matériels par relevé et commentaires de tâches, ainsi que matériaux, achats,
 
 ### Reste ouvert
 
-Préférences utilisateur et notifications temps réel, portail client/messagerie, matériels par relevé, commentaires de tâches, incidents, matériaux, achats, rapports et IA restent à brancher ; la création d'utilisateur reste bloquée. #F7 et #F4 demeurent ouverts, FastAPI reste non authentifié (étape 4) et l'IA simulée (étape 5).
+Les préférences utilisateur sont désormais branchées au lot 6. Notifications temps réel, portail client/messagerie, matériels par relevé, commentaires de tâches, incidents, matériaux, achats, rapports et IA restent à brancher ; la création d'utilisateur reste bloquée. #F7 et #F4 demeurent ouverts, FastAPI reste non authentifié (étape 4) et l'IA simulée (étape 5).
+
+---
+
+## 26. Étape 3, lot 6 — Préférences utilisateur réelles
+
+### Périmètre et écarts relevés dans le code
+
+Le lot 5 avait documenté un repli temporaire : en API, les préférences étaient des valeurs par défaut en mémoire et `Settings.tsx` continuait d'appeler directement `settingsMockService` (localStorage). Or `SettingsController` expose déjà trois routes réelles : `GET /settings/preferences`, `PATCH /settings/preferences` et `POST /settings/preferences/reset`. L'acteur est dérivé du jeton, jamais du corps de requête, et `UpdateUserPreferencesDto` définit une whitelist stricte. Les routes plateforme `GET/PATCH /settings` forment un autre domaine et n'ont pas été touchées. Aucun endpoint n'a été supposé et le backend n'est pas modifié.
+
+### Modifications réelles
+
+| Fichier | Contenu |
+| --- | --- |
+| `frontend/src/services/api/settings.api-service.ts` | **Nouveau** — mapping du document backend vers `UserPreferences`, `getPreferences()`, `savePreferences()` (whitelist `UpdateUserPreferencesDto`) et `resetPreferences()` ; validation locale de `pageSize`, `language`, `theme` et `quietHours`, valeurs sûres sur réponse malformée. |
+| `frontend/src/services/settings.service.ts` | **Nouveau** — façade démo/API : `settingsApiService` en API, `settingsMockService` inchangé en démo. Le `userId` est conservé pour la compatibilité des appels mais n'est jamais envoyé. |
+| `frontend/src/pages/settings/Settings.tsx` | Chargement, sauvegarde et réinitialisation passent par la façade ; le message de sauvegarde distingue l'API du stockage local démo. |
+| `frontend/src/services/notifications.service.ts` | Le centre de notifications délègue désormais ses préférences à `settingsService` au lieu de renvoyer des valeurs par défaut en mémoire. |
+| `frontend/src/test/api-business.test.ts` | Étendu de 43 à **48 tests** : mapping du document API, aucune requête sans identifiant, whitelist du PATCH (`userId`/`updatedAt`/inconnus supprimés), rejet local des valeurs invalides, route de reset, valeurs sûres sur réponse malformée. |
+| `frontend/src/test/api-auth-screens.test.tsx` | `settingsApiService` est mocké pour que les tests d'écrans API restent hors réseau après le branchement de `Settings.tsx`. |
+
+### Décisions documentées
+
+1. **Routes exactes** : seules les trois routes utilisateur de `SettingsController` sont appelées ; la configuration plateforme n'est pas concernée.
+2. **Acteur serveur** : le `userId` démo est accepté pour la signature des appels mais jamais transmis ; un `u1` ne peut pas être assimilé à un ObjectId.
+3. **Whitelist stricte** : huit booléens plus `quietHours`, `pageSize`, `language` et `theme` ; `userId`, `updatedAt` et tout champ inconnu sont supprimés avant HTTP.
+4. **Façade unique** : la page de paramètres et le centre de notifications partagent `settingsService`, ce qui évite deux sources de vérité en API.
+5. **Résilience d'affichage** : une réponse malformée retombe sur `pageSize: 20`, `language: 'fr'`, `theme: 'dark'` et des heures de silence `22:00`/`07:00` sans casser l'écran.
+6. **Mode démo préservé** : `localStorage` (`smartsite_user_preferences`), les pushes locaux, les catégories mute et les heures de silence restent strictement inchangés (espions dans les tests).
+
+### Validation réelle
+
+| Commande | Résultat |
+| --- | --- |
+| `npx tsc --noEmit -p tsconfig.app.json` | OK, aucune erreur. |
+| `npx vitest run src/test/api-business.test.ts` | **48/48**. |
+| `npm test -- --run` | **14 fichiers / 137 tests passés** (132 avant le lot). |
+| `npm run lint` | **0 erreur / 35 warnings**, tous préexistants (`--quiet` sans erreur). |
+| `npm run build` | **OK** — 3681 modules, 15,79 s. |
+| `git diff --check` | Aucune erreur. |
+
+### Reste ouvert
+
+Notifications temps réel, portail client/messagerie, matériels par relevé, commentaires de tâches, création d'utilisateur, incidents, matériaux, achats, rapports et IA restent à brancher. #F7 et #F4 demeurent ouverts, FastAPI reste non authentifié (étape 4) et l'IA simulée (étape 5).

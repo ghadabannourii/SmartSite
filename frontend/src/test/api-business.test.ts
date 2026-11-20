@@ -47,7 +47,11 @@ const notificationsMock = vi.hoisted(() => ({
   delete: vi.fn(),
   deleteAll: vi.fn(),
 }));
-const settingsMock = vi.hoisted(() => ({ getPreferences: vi.fn() }));
+const settingsMock = vi.hoisted(() => ({
+  getPreferences: vi.fn(),
+  savePreferences: vi.fn(),
+  resetToDefaults: vi.fn(),
+}));
 
 vi.mock('@/lib/auth-config', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/auth-config')>();
@@ -88,6 +92,7 @@ import { employeesService } from '@/services/employees.service';
 import { planningService } from '@/services/planning.service';
 import { progressService } from '@/services/progress.service';
 import { notificationsService } from '@/services/notifications.service';
+import { settingsService } from '@/services/settings.service';
 import { usersMockService } from '@/services/mock/users.mock-service';
 
 const PROJECT_ID = '65f0c3a2b9d4e8f1a2b3c4d5';
@@ -867,16 +872,25 @@ describe('notifications — API mode', () => {
     expect(notificationsMock.deleteAll).not.toHaveBeenCalled();
   });
 
-  it('falls back to in-memory default preferences without touching the demo map', async () => {
+  it('loads real preferences for the notification centre without touching demo storage', async () => {
+    http.request.mockResolvedValueOnce({
+      emailNotifs: true, pushNotifs: false, projectUpdates: true, materialAlerts: true,
+      incidentAlerts: true, procurementAlerts: false, aiInsights: true, systemUpdates: false,
+      quietHours: { enabled: true, start: '23:00', end: '06:30' },
+      pageSize: 50, language: 'fr', theme: 'light', updatedAt: '2027-01-14T10:00:00.000Z',
+    });
+
     const prefs = await notificationsService.getPreferences('65f0c3a2b9d4e8f1a2b3c4d7');
 
+    expect(http.request).toHaveBeenCalledWith('/settings/preferences');
     expect(prefs).toMatchObject({
       userId: '65f0c3a2b9d4e8f1a2b3c4d7',
-      pageSize: 20,
-      quietHours: { enabled: false, start: '22:00', end: '07:00' },
+      pushNotifs: false,
+      pageSize: 50,
+      theme: 'light',
+      quietHours: { enabled: true, start: '23:00', end: '06:30' },
     });
     expect(settingsMock.getPreferences).not.toHaveBeenCalled();
-    expect(http.request).not.toHaveBeenCalled();
   });
 
   it('returns null for a missing notification and rejects demo ids', async () => {
@@ -885,10 +899,92 @@ describe('notifications — API mode', () => {
       ApiError.from(404, { code: 'NOT_FOUND', message: 'Introuvable' }),
     );
 
-    expect(await notificationsService.getPreferences('u1')).toMatchObject({ userId: 'u1' });
     const { notificationsApiService } = await import('@/services/api/notifications.api-service');
     expect(await notificationsApiService.getById('n1')).toBeNull();
     expect(await notificationsApiService.getById(NOTIFICATION_ID)).toBeNull();
     expect(http.request).toHaveBeenCalledWith(`/notifications/${NOTIFICATION_ID}`);
+  });
+});
+
+describe('settings — user preferences API mode', () => {
+  const USER_ID = '65f0c3a2b9d4e8f1a2b3c4d9';
+  const backendPrefs = {
+    emailNotifs: true, pushNotifs: true, projectUpdates: true, materialAlerts: true,
+    incidentAlerts: true, procurementAlerts: false, aiInsights: true, systemUpdates: false,
+    quietHours: { enabled: false, start: '22:00', end: '07:00' },
+    pageSize: 20, language: 'fr', theme: 'dark',
+    updatedAt: '2027-01-14T10:00:00.000Z',
+  };
+
+  it('maps the real preferences document without sending the caller id', async () => {
+    http.request.mockResolvedValueOnce({ ...backendPrefs, userId: USER_ID });
+
+    const prefs = await settingsService.getPreferences(USER_ID);
+
+    expect(http.request).toHaveBeenCalledWith('/settings/preferences');
+    expect(prefs).toMatchObject({
+      userId: USER_ID, pageSize: 20, theme: 'dark',
+      quietHours: { enabled: false, start: '22:00', end: '07:00' },
+      updatedAt: '2027-01-14T10:00:00.000Z',
+    });
+    expect(settingsMock.getPreferences).not.toHaveBeenCalled();
+  });
+
+  it('sends only UpdateUserPreferencesDto fields on PATCH', async () => {
+    http.request.mockResolvedValueOnce({ ...backendPrefs, pageSize: 50, pushNotifs: false });
+
+    const saved = await settingsService.savePreferences(USER_ID, {
+      ...backendPrefs,
+      userId: 'u1',
+      updatedAt: '1999-01-01T00:00:00.000Z',
+      pageSize: 50,
+      pushNotifs: false,
+      quietHours: { enabled: true, start: '23:15', end: '06:45' },
+      unknownDemoField: true,
+    } as never);
+
+    expect(http.request.mock.calls[0][0]).toBe('/settings/preferences');
+    expect(http.request.mock.calls[0][1].method).toBe('PATCH');
+    const body = http.request.mock.calls[0][1].body as Record<string, unknown>;
+    expect(Object.keys(body).sort()).toEqual([
+      'aiInsights', 'emailNotifs', 'incidentAlerts', 'language', 'materialAlerts',
+      'pageSize', 'procurementAlerts', 'projectUpdates', 'pushNotifs', 'quietHours',
+      'systemUpdates', 'theme',
+    ].sort());
+    expect(body.quietHours).toEqual({ enabled: true, start: '23:15', end: '06:45' });
+    expect(body).not.toHaveProperty('updatedAt');
+    expect(saved.pageSize).toBe(50);
+    expect(saved.userId).toBe(USER_ID);
+    expect(settingsMock.savePreferences).not.toHaveBeenCalled();
+  });
+
+  it('rejects out-of-range values before any HTTP call', async () => {
+    await expect(settingsService.savePreferences(USER_ID, { pageSize: 25 })).rejects.toThrow(/page/i);
+    await expect(settingsService.savePreferences(USER_ID, { theme: 'solar' as never })).rejects.toThrow(/thème/i);
+    expect(http.request).not.toHaveBeenCalled();
+  });
+
+  it('uses the real reset route and maps the returned defaults', async () => {
+    http.request.mockResolvedValueOnce(backendPrefs);
+
+    const reset = await settingsService.resetPreferences(USER_ID);
+
+    expect(http.request).toHaveBeenCalledWith('/settings/preferences/reset', { method: 'POST' });
+    expect(reset).toMatchObject({ userId: USER_ID, pageSize: 20, theme: 'dark' });
+    expect(settingsMock.resetToDefaults).not.toHaveBeenCalled();
+  });
+
+  it('falls back to safe values when the backend sends malformed fields', async () => {
+    http.request.mockResolvedValueOnce({
+      ...backendPrefs, pageSize: 999, language: 'xx', theme: 'solar',
+      quietHours: { enabled: 'yes', start: '25:99', end: null },
+    });
+
+    const prefs = await settingsService.getPreferences(USER_ID);
+
+    expect(prefs).toMatchObject({
+      pageSize: 20, language: 'fr', theme: 'dark',
+      quietHours: { enabled: false, start: '22:00', end: '07:00' },
+    });
   });
 });

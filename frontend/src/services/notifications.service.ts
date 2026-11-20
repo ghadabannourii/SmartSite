@@ -6,31 +6,17 @@
 // kept for call-site compatibility but is never sent, because the backend
 // scopes every row to the authenticated recipient (no u1/u2 ObjectId mixing).
 //
-// Preferences remain a demo-only feature in this batch: the backend has no
-// user-preferences route wired on the frontend yet. In API mode the facade
-// returns in-memory defaults instead of reading/writing the demo map with an
-// ObjectId key.
+// Preferences are delegated to the settings facade: real /settings/preferences
+// in API mode, untouched localStorage in demo mode.
 // ============================================================
 import { isApiMode } from '@/lib/auth-config';
 import { notificationsApiService } from './api/notifications.api-service';
 import { notificationsMockService } from './mock/notifications.mock-service';
-import {
-  DEFAULT_PREFERENCES,
-  settingsMockService,
-  type UserPreferences,
-} from './mock/settings.mock-service';
+import { settingsService } from './settings.service';
+import type { UserPreferences } from './mock/settings.mock-service';
 import type { Notification } from '@/types';
 
 export type { NotificationListParams } from './api/notifications.api-service';
-
-function defaultPreferences(userId: string): UserPreferences {
-  return {
-    ...DEFAULT_PREFERENCES,
-    quietHours: { ...DEFAULT_PREFERENCES.quietHours },
-    userId,
-    updatedAt: '',
-  };
-}
 
 export const notificationsService = {
   list: (userId: string, unreadOnly = false): Promise<Notification[]> =>
@@ -68,9 +54,7 @@ export const notificationsService = {
       ? notificationsApiService.deleteAll()
       : notificationsMockService.deleteAll(userId),
 
-  /** Defaults in API mode: preferences are not persisted by the backend yet. */
+  /** Real preferences in API mode, demo localStorage otherwise. */
   getPreferences: (userId: string): Promise<UserPreferences> =>
-    isApiMode()
-      ? Promise.resolve(defaultPreferences(userId))
-      : settingsMockService.getPreferences(userId),
+    settingsService.getPreferences(userId),
 };

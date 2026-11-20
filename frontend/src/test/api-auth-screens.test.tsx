@@ -32,6 +32,14 @@ const api = vi.hoisted(() => ({
 }));
 
 vi.mock('@/services/api/auth.api-service', () => ({ authApiService: api }));
+
+const preferencesApi = vi.hoisted(() => ({
+  getPreferences: vi.fn(),
+  savePreferences: vi.fn(),
+  resetPreferences: vi.fn(),
+}));
+vi.mock('@/services/api/settings.api-service', () => ({ settingsApiService: preferencesApi }));
+
 vi.mock('@/components/3d/LoginScene', () => ({ default: () => null }));
 vi.mock('@/components/dashboard/DashboardLayout', () => ({
   default: ({ children }: { children: ReactNode }) => <div>{children}</div>,
@@ -82,6 +90,13 @@ beforeEach(() => {
   vi.clearAllMocks();
   config.isApiMode.mockReturnValue(true);
   config.authMode.mockReturnValue('api');
+  preferencesApi.getPreferences.mockResolvedValue({
+    userId: backendUser.id,
+    emailNotifs: true, pushNotifs: true, projectUpdates: true, materialAlerts: true,
+    incidentAlerts: true, procurementAlerts: false, aiInsights: true, systemUpdates: false,
+    quietHours: { enabled: false, start: '22:00', end: '07:00' },
+    pageSize: 20, language: 'fr', theme: 'dark', updatedAt: '2026-01-01T00:00:00.000Z',
+  });
   useAuthStore.setState(initialAuthState);
 });
 

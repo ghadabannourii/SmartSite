@@ -202,13 +202,28 @@ Les 13 transitions backend font foi ; aucun endpoint de réouverture ni `/tasks/
 | Fichier | Rôle réel |
 | --- | --- |
 | `frontend/src/services/api/notifications.api-service.ts` | **Nouveau** : mapping `recipientId`→`userId`, `GET /notifications` paginé, `/count`, `/:id`, `PATCH /mark-read`/`/mark-all-read`/`/:id/mark-unread`, `DELETE /:id`/`/all`, filtres DTO et validation des IDs. |
-| `frontend/src/services/notifications.service.ts` | **Nouveau** : façade démo/API ; `userId` ignoré en API (scope destinataire côté backend), préférences = valeurs par défaut en mémoire, aucun `localStorage` touché. |
+| `frontend/src/services/notifications.service.ts` | **Nouveau** : façade démo/API ; `userId` ignoré en API (scope destinataire côté backend), préférences = valeurs par défaut en mémoire au lot 5 puis déléguées à `settingsService` au lot 6, aucun `localStorage` touché en API. |
 | `frontend/src/pages/notifications/Notifications.tsx` | Liste, préférences, marquage et suppression via la façade ; catégories mute et heures de silence inchangées. |
 | `frontend/src/components/dashboard/DashboardLayout.tsx` | Liste déroulante et compteur non lus via la façade. |
 | `frontend/src/pages/Dashboard.tsx` | Notifications récentes via la façade. |
-| `frontend/src/test/api-business.test.ts` | Étendu de 36 à 43 tests : pagination, mapping destinataire, filtres, compteur, verbes de mutation, IDs démo refusés, préférences sans stockage local, 404 → `null`. |
+| `frontend/src/test/api-business.test.ts` | Étendu de 36 à 43 tests : pagination, mapping destinataire, filtres, compteur, verbes de mutation, IDs démo refusés, préférences sans stockage local (remplacées au lot 6), 404 → `null`. |
 
-Le backend scopant chaque lecture/écriture au destinataire authentifié, aucun `u1` n'est envoyé à l'API. `POST /notifications` reste une action admin non exposée à l'UI ; aucune route de préférences n'est branchée. Aucune simulation démo supprimée, aucun secret ni nouveau `VITE_*`.
+Le backend scopant chaque lecture/écriture au destinataire authentifié, aucun `u1` n'est envoyé à l'API. `POST /notifications` reste une action admin non exposée à l'UI ; aucune route de préférences n'était branchée au lot 5 — le lot 6 corrige ce point. Aucune simulation démo supprimée, aucun secret ni nouveau `VITE_*`.
+
+### 2.14 Étape 3, lot 6 — préférences utilisateur (2 fichiers créés, 4 modifiés)
+
+| Fichier | Rôle réel |
+| --- | --- |
+| `frontend/src/services/api/settings.api-service.ts` | **Nouveau** : mapping de `UserPreference`, `GET /settings/preferences`, `PATCH /settings/preferences`, `POST /settings/preferences/reset`, whitelist `UpdateUserPreferencesDto`, validation locale, valeurs sûres. |
+| `frontend/src/services/settings.service.ts` | **Nouveau** : façade démo/API ; route réelle en API, `settingsMockService` inchangé en démo, `userId` jamais envoyé. |
+| `frontend/src/pages/settings/Settings.tsx` | Chargement, sauvegarde et reset via la façade ; toast API distinct du stockage local démo. |
+| `frontend/src/services/notifications.service.ts` | Préférences déléguées à `settingsService` au lieu des valeurs par défaut en mémoire du lot 5. |
+| `frontend/src/test/api-business.test.ts` | Étendu de 43 à 48 tests : mapping, absence d'identifiant envoyé, whitelist du PATCH, rejet des valeurs invalides, reset, réponses malformées. |
+| `frontend/src/test/api-auth-screens.test.tsx` | Mock de `settingsApiService` pour garder les tests UI hors réseau. |
+
+Seules les routes utilisateur sont appelées : `GET/PATCH /settings` (plateforme) reste intact. `userId`, `updatedAt` et les champs inconnus sont supprimés avant l'envoi ; le backend dérive l'acteur du jeton. Aucun ObjectId n'est joint au catalogue démo, aucune simulation supprimée, aucun secret ni nouveau `VITE_*`.
+
+Validation : typecheck OK · `api-business` **48/48** · **14 fichiers / 137 tests** · lint **0 erreur / 35 warnings préexistants** · build OK (3681 modules, 15,79 s) · `git diff --check` propre.
 
 ---
 

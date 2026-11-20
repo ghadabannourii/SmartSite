@@ -1,8 +1,8 @@
 // ============================================================
 // SmartSite AI – Paramètres
 // Profil (usersMockService), mot de passe (auth-store),
-// préférences de notifications et d'affichage persistées via
-// settingsMockService (localStorage smartsite_user_preferences).
+// préférences de notifications et d'affichage via settingsService
+// (API : /settings/preferences ; démo : localStorage).
 // ============================================================
 import { useCallback, useEffect, useState } from 'react';
 import { z } from 'zod';
@@ -20,10 +20,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { isApiMode } from '@/lib/auth-config';
 import { DEMO_PASSWORD, useAuthStore } from '@/stores/auth-store';
 import { ROLE_LABELS, ROLE_COLORS } from '@/constants/permissions';
+import { settingsService } from '@/services/settings.service';
 import {
   DEFAULT_PREFERENCES, NOTIF_TOGGLE_LABELS, PAGE_SIZE_OPTIONS,
-  isWithinQuietHours, settingsMockService,
-  type NotifTopicKey, type NotificationToggleKey, type UserPreferences,
+  isWithinQuietHours, type NotifTopicKey, type NotificationToggleKey, type UserPreferences,
 } from '@/services/mock/settings.mock-service';
 import { cn } from '@/lib/utils';
 
@@ -145,7 +145,7 @@ export default function Settings() {
     if (!userId) return;
     setPrefsLoading(true);
     try {
-      const loaded = await settingsMockService.getPreferences(userId);
+      const loaded = await settingsService.getPreferences(userId);
       setPrefs(loaded);
       setDraft(loaded);
     } finally {
@@ -167,10 +167,10 @@ export default function Settings() {
     if (!userId || !draft) return;
     setPrefsSaving(true);
     try {
-      const savedPrefs = await settingsMockService.savePreferences(userId, draft);
+      const savedPrefs = await settingsService.savePreferences(userId, draft);
       setPrefs(savedPrefs);
       setDraft(savedPrefs);
-      toast.success('Préférences enregistrées dans ce navigateur');
+      toast.success(apiMode ? 'Préférences enregistrées' : 'Préférences enregistrées dans ce navigateur');
     } catch (error: unknown) {
       toast.error(error instanceof Error ? error.message : 'Enregistrement impossible');
     } finally {
@@ -180,8 +180,9 @@ export default function Settings() {
 
   const confirmResetPreferences = async () => {
     if (!userId) return;
-    settingsMockService.resetToDefaults(userId);
-    await reloadPrefs();
+    const reset = await settingsService.resetPreferences(userId);
+    setPrefs(reset);
+    setDraft(reset);
     toast.info('Préférences revenues aux valeurs par défaut');
   };
 
