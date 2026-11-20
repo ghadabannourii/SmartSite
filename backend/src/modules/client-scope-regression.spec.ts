@@ -3,9 +3,13 @@ import { Types } from 'mongoose';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface.js';
+import { DeliveriesService } from './deliveries/deliveries.service.js';
 import { FilesService } from './files/files.service.js';
+import { IncidentsService } from './incidents/incidents.service.js';
 import { ProgressService } from './progress/progress.service.js';
+import { PurchaseOrdersService } from './purchase-orders/purchase-orders.service.js';
 import { ReportsService } from './reports/reports.service.js';
+import { WarehousesService } from './warehouses/warehouses.service.js';
 
 const CLIENT_ID = '507f1f77bcf86cd799439011';
 const UPLOADER_ID = '507f1f77bcf86cd799439099';
@@ -233,5 +237,158 @@ describe('#B6 suite — progression CLIENT', () => {
     await service.list({ projectId: OTHER_PROJECT.toString() } as never, actor('DIRECTOR'));
 
     expect(progressModel.find.mock.calls[0]?.[0]).toMatchObject({ projectId: OTHER_PROJECT });
+  });
+});
+
+// ─── Project filter must never widen the CLIENT scope on list endpoints ────────
+
+function makePagedModel() {
+  const chain = {
+    sort: vi.fn().mockReturnThis(),
+    skip: vi.fn().mockReturnThis(),
+    limit: vi.fn().mockReturnThis(),
+    lean: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue([]) }),
+  };
+  const model = {
+    find: vi.fn().mockReturnValue(chain),
+    countDocuments: vi.fn().mockResolvedValue(0),
+    aggregate: vi.fn().mockResolvedValue([]),
+  };
+  return { model, find: model.find };
+}
+
+function makeProjects(accessible: Types.ObjectId[] | null) {
+  return {
+    accessibleProjectIds: vi.fn().mockResolvedValue(accessible),
+    assertProjectAccess: vi.fn().mockResolvedValue({}),
+  };
+}
+
+interface ScopeCase {
+  name: string;
+  make: (accessible: Types.ObjectId[] | null) => {
+    list: (query: { projectId?: string }, user: AuthenticatedUser) => Promise<unknown>;
+    find: ReturnType<typeof vi.fn>;
+  };
+}
+
+const scopeCases: ScopeCase[] = [
+  {
+    name: 'warehouses.list()',
+    make: (accessible) => {
+      const { model, find } = makePagedModel();
+      const service = new WarehousesService(
+        model as never,
+        { aggregate: vi.fn().mockResolvedValue([]) } as never,
+        makeProjects(accessible) as never,
+      );
+      return { list: (query, user) => service.list(query as never, user), find };
+    },
+  },
+  {
+    name: 'purchaseOrders.list()',
+    make: (accessible) => {
+      const { model, find } = makePagedModel();
+      const service = new PurchaseOrdersService(
+        model as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        makeProjects(accessible) as never,
+      );
+      return { list: (query, user) => service.list(query as never, user), find };
+    },
+  },
+  {
+    name: 'deliveries.list()',
+    make: (accessible) => {
+      const { model, find } = makePagedModel();
+      const service = new DeliveriesService(
+        model as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        makeProjects(accessible) as never,
+      );
+      return { list: (query, user) => service.list(query as never, user), find };
+    },
+  },
+  {
+    name: 'incidents.list()',
+    make: (accessible) => {
+      const { model, find } = makePagedModel();
+      const service = new IncidentsService(
+        model as never,
+        {} as never,
+        makeProjects(accessible) as never,
+      );
+      return { list: (query, user) => service.list(query as never, user), find };
+    },
+  },
+];
+
+describe.each(scopeCases)('#B6 suite — $name', ({ make }) => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('intersects the CLIENT scope with a foreign projectId', async () => {
+    const { list, find } = make([OWN_PROJECT]);
+
+    await list({ projectId: OTHER_PROJECT.toString() }, actor('CLIENT', CLIENT_ID));
+
+    expect(find.mock.calls[0]?.[0]).toMatchObject({ projectId: { $in: [] } });
+  });
+
+  it('keeps an owned projectId', async () => {
+    const { list, find } = make([OWN_PROJECT]);
+
+    await list({ projectId: OWN_PROJECT.toString() }, actor('CLIENT', CLIENT_ID));
+
+    expect(find.mock.calls[0]?.[0]).toMatchObject({ projectId: { $in: [OWN_PROJECT] } });
+  });
+
+  it('still honours projectId for an internal role', async () => {
+    const { list, find } = make(null);
+
+    await list({ projectId: OTHER_PROJECT.toString() }, actor('DIRECTOR'));
+
+    expect(find.mock.calls[0]?.[0]).toMatchObject({ projectId: OTHER_PROJECT });
+  });
+});
+
+describe('#B6 suite — warehouses.findAll()', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  function makeWarehouses(accessible: Types.ObjectId[] | null) {
+    const lean = vi.fn().mockResolvedValue([]);
+    const find = vi.fn().mockReturnValue({ sort: vi.fn().mockReturnValue({ lean }) });
+    const service = new WarehousesService(
+      { find, countDocuments: vi.fn() } as never,
+      { aggregate: vi.fn().mockResolvedValue([]) } as never,
+      makeProjects(accessible) as never,
+    );
+    return { service, find };
+  }
+
+  it('intersects the CLIENT scope with a foreign projectId', async () => {
+    const { service, find } = makeWarehouses([OWN_PROJECT]);
+
+    await service.findAll(actor('CLIENT', CLIENT_ID), OTHER_PROJECT.toString());
+
+    expect(find.mock.calls[0]?.[0]).toMatchObject({ projectId: { $in: [] } });
+  });
+
+  it('keeps an owned projectId', async () => {
+    const { service, find } = makeWarehouses([OWN_PROJECT]);
+
+    await service.findAll(actor('CLIENT', CLIENT_ID), OWN_PROJECT.toString());
+
+    expect(find.mock.calls[0]?.[0]).toMatchObject({ projectId: { $in: [OWN_PROJECT] } });
   });
 });

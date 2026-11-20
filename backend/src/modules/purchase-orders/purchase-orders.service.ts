@@ -49,8 +49,15 @@ export class PurchaseOrdersService {
   async list(query: ListPurchaseOrdersQueryDto, user: AuthenticatedUser) {
     const filter: QueryFilter<PurchaseOrder> = { deletedAt: null };
     const accessible = await this.projects.accessibleProjectIds(user);
-    if (accessible) filter.projectId = { $in: accessible };
-    if (query.projectId) filter.projectId = new Types.ObjectId(query.projectId);
+    const requestedId = query.projectId ? new Types.ObjectId(query.projectId) : null;
+    if (accessible) {
+      // Never let a caller-supplied projectId widen the CLIENT scope.
+      filter.projectId = {
+        $in: requestedId ? accessible.filter((id) => id.equals(requestedId)) : accessible,
+      };
+    } else if (requestedId) {
+      filter.projectId = requestedId;
+    }
     if (query.status) filter.status = query.status;
     if (query.supplierId) filter.supplierId = new Types.ObjectId(query.supplierId);
     if (query.materialRequestId) {

@@ -1454,4 +1454,46 @@ traitement d'une requête (aucune E/S réseau sous verrou).
 
 La production hardening FastAPI est désormais complète sur ces quatre points (H1–H5). Restent
 ouverts les adaptateurs métier de l'étape 3, l'IA réelle non prouvée, le déploiement/staging et le
-statut CI distant non lisible localement.")
+statut CI distant non lisible localement.
+
+---
+
+## 40. Clôture d'un écart de sécurité — filtre `projectId` écrasant le périmètre CLIENT
+
+### Écart constaté
+
+Cinq requêtes de liste suivaient le motif : poser `filter.projectId = { $in: accessible }` pour un
+`CLIENT`, puis **écraser** ce filtre avec le `projectId` fourni par l'appelant. Un client
+authentifié pouvait donc lire les entrepôts, bons de commande, livraisons et incidents d'un autre
+chantier en ajoutant `?projectId=<objectId d'autrui>`. Le motif correct existait déjà dans
+`progress.service.ts` (intersection) et `reports.service.ts` (échec fermé).
+
+### Modifications réelles
+
+| Fichier | Contenu |
+| --- | --- |
+| `backend/src/modules/warehouses/warehouses.service.ts` | `list()` et `findAll()` intersectent le périmètre accessible avec le `projectId` demandé. |
+| `backend/src/modules/purchase-orders/purchase-orders.service.ts` | `list()` : même correction. |
+| `backend/src/modules/deliveries/deliveries.service.ts` | `list()` : même correction. |
+| `backend/src/modules/incidents/incidents.service.ts` | `list()` : même correction. |
+| `backend/src/modules/client-scope-regression.spec.ts` | **Étendu** de 14 tests : pour chaque endpoint, un `projectId` étranger donne `{ $in: [] }`, un `projectId` possédé donne `{ $in: [own] }`, et un rôle interne conserve son filtre libre. Cas supplémentaire pour `findAll()`. |
+
+Les routes de détail utilisaient déjà `assertProjectAccess()` et restent inchangées. Aucun identifiant
+de permission ni contrat d'API n'a été modifié.
+
+### Validation réelle
+
+| Commande | Résultat |
+| --- | --- |
+| `cd backend && npm test` | **12 fichiers / 120 tests passés** (106 avant le lot + 14). |
+| `cd backend && npm run test:e2e` | **4 fichiers / 60 tests passés**. |
+| `cd backend && npm run build` | OK. |
+| `cd backend && npm run lint` | 0 erreur (warnings préexistants). |
+| `git diff --check` | Aucune erreur. |
+
+### Reste ouvert
+
+Les services globaux sans `projectId` dans leur schéma (matériaux, fournisseurs, clients, audit)
+restent non cloisonnés ; avec la matrice 7 rôles / 54 permissions par défaut, un `CLIENT` ne peut
+pas les atteindre, mais un octroi manuel de permission exposerait des données globales. Le portail
+client et la messagerie n'ont pas encore d'API dédiée.")

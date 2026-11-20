@@ -631,3 +631,13 @@ Règle de séquencement : une étape bloquante est documentée ; seuls les trava
 | Non-régression | Les 4 documents initiaux et tous les tests RAG existants passent sans modification. |
 | Tests | FastAPI **206 passed** (dont 5 nouveaux tests concurrents). Détails dans le rapport d'implémentation section 39. |
 | Reste ouvert | Adaptateurs métier API, IA réelle non prouvée, déploiement/staging et statut CI distant non lisible localement. |
+
+### Addendum — périmètre CLIENT sur les listes (sécurité)
+
+| Élément | Détail |
+| --- | --- |
+| Écart résolu | Cinq `list()` (entrepôts ×2, bons de commande, livraisons, incidents) écrasaient le filtre de périmètre CLIENT avec le `projectId` de la requête : lecture inter-client possible. |
+| Correctif | Intersection avec `accessibleProjectIds()` sur le modèle de `progress.service.ts`. Un `projectId` étranger donne `{ $in: [] }` ; les rôles internes gardent leur filtre libre. |
+| Non-régression | Routes de détail déjà protégées par `assertProjectAccess()` inchangées ; aucun contrat d'API ni identifiant de permission modifié. |
+| Tests | Backend **12 fichiers / 120 tests**, E2E **4 fichiers / 60 tests**, build OK, lint 0 erreur. Détails dans le rapport d'implémentation section 40. |
+| Reste ouvert | Services globaux sans `projectId` de schéma (matériaux, fournisseurs, clients, audit) protégés par les permissions par défaut uniquement ; portail/messagerie sans API dédiée. |

@@ -752,3 +752,12 @@ Validation FastAPI : **201 passed** (dont avec la configuration CI). Couvre les 
 | `backend-fastapi/tests/test_rag_concurrency.py` | Nouveau | 5 tests `ThreadPoolExecutor` (ajouts, capacité, doublons, historique, suppression concurrente). |
 
 Validation FastAPI : **206 passed**. Détails dans la section 39 du rapport.
+
+### Sécurité — filtre projectId écrasant le périmètre CLIENT
+
+| Fichier | Nature | Contenu |
+| --- | --- | --- |
+| `backend/src/modules/{warehouses,purchase-orders,deliveries,incidents}/*.service.ts` | Modifiés | Intersection du `projectId` demandé avec les projets accessibles au lieu d'un écrasement. |
+| `backend/src/modules/client-scope-regression.spec.ts` | Étendu | 14 tests de non-régression (périmètre CLIENT, projet possédé, rôle interne). |
+
+Validation backend : build OK · unitaires **12 fichiers / 120 tests** · E2E **4 fichiers / 60 tests** · lint 0 erreur. Détails dans la section 40 du rapport.

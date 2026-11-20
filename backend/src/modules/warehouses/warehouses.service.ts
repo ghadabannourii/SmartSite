@@ -26,8 +26,15 @@ export class WarehousesService {
   async list(query: ListWarehousesQueryDto, user: AuthenticatedUser) {
     const filter: QueryFilter<Warehouse> = { deletedAt: null };
     const accessible = await this.projects.accessibleProjectIds(user);
-    if (accessible) filter.projectId = { $in: accessible };
-    if (query.projectId) filter.projectId = new Types.ObjectId(query.projectId);
+    const requestedId = query.projectId ? new Types.ObjectId(query.projectId) : null;
+    if (accessible) {
+      // Never let a caller-supplied projectId widen the CLIENT scope.
+      filter.projectId = {
+        $in: requestedId ? accessible.filter((id) => id.equals(requestedId)) : accessible,
+      };
+    } else if (requestedId) {
+      filter.projectId = requestedId;
+    }
     if (query.status) filter.status = query.status;
     if (query.search) {
       const regex = new RegExp(escapeRegex(query.search), 'i');
@@ -45,8 +52,14 @@ export class WarehousesService {
   async findAll(user: AuthenticatedUser, projectId?: string) {
     const filter: QueryFilter<Warehouse> = { deletedAt: null };
     const accessible = await this.projects.accessibleProjectIds(user);
-    if (accessible) filter.projectId = { $in: accessible };
-    if (projectId) filter.projectId = new Types.ObjectId(projectId);
+    const requestedId = projectId ? new Types.ObjectId(projectId) : null;
+    if (accessible) {
+      filter.projectId = {
+        $in: requestedId ? accessible.filter((id) => id.equals(requestedId)) : accessible,
+      };
+    } else if (requestedId) {
+      filter.projectId = requestedId;
+    }
     const docs = await this.warehouseModel.find(filter).sort({ name: 1 }).lean();
     return this.withUsage(docs.map((doc) => serialize(doc)));
   }
