@@ -18,6 +18,7 @@ import { AuditService } from '../audit/audit.service.js';
 import {
   CreatePurchaseOrderDto,
   ListPurchaseOrdersQueryDto,
+  PurchaseOrderActionDto,
   TransitionPurchaseOrderDto,
   UpdatePurchaseOrderDto,
 } from './dto/purchase-orders.dto.js';
@@ -132,7 +133,7 @@ export class PurchaseOrdersController {
   submit(
     @Param('id', ParseObjectIdPipe) id: string,
     @CurrentUser() actor: AuthenticatedUser,
-    @Body() body: { note?: string },
+    @Body() body: PurchaseOrderActionDto,
   ) {
     return this.orders.transition(id, { status: 'PENDING_APPROVAL', note: body?.note }, actor);
   }
@@ -142,7 +143,7 @@ export class PurchaseOrdersController {
   approve(
     @Param('id', ParseObjectIdPipe) id: string,
     @CurrentUser() actor: AuthenticatedUser,
-    @Body() body: { note?: string },
+    @Body() body: PurchaseOrderActionDto,
   ) {
     return this.orders.transition(id, { status: 'APPROVED', note: body?.note }, actor);
   }
@@ -152,7 +153,7 @@ export class PurchaseOrdersController {
   reject(
     @Param('id', ParseObjectIdPipe) id: string,
     @CurrentUser() actor: AuthenticatedUser,
-    @Body() body: { note?: string },
+    @Body() body: PurchaseOrderActionDto,
   ) {
     return this.orders.transition(id, { status: 'REJECTED', note: body?.note }, actor);
   }
@@ -162,7 +163,7 @@ export class PurchaseOrdersController {
   send(
     @Param('id', ParseObjectIdPipe) id: string,
     @CurrentUser() actor: AuthenticatedUser,
-    @Body() body: { note?: string },
+    @Body() body: PurchaseOrderActionDto,
   ) {
     return this.orders.transition(id, { status: 'SENT', note: body?.note }, actor);
   }
@@ -172,7 +173,7 @@ export class PurchaseOrdersController {
   close(
     @Param('id', ParseObjectIdPipe) id: string,
     @CurrentUser() actor: AuthenticatedUser,
-    @Body() body: { note?: string },
+    @Body() body: PurchaseOrderActionDto,
   ) {
     return this.orders.transition(id, { status: 'CLOSED', note: body?.note }, actor);
   }
@@ -182,7 +183,7 @@ export class PurchaseOrdersController {
   cancel(
     @Param('id', ParseObjectIdPipe) id: string,
     @CurrentUser() actor: AuthenticatedUser,
-    @Body() body: { note?: string },
+    @Body() body: PurchaseOrderActionDto,
   ) {
     return this.orders.transition(id, { status: 'CANCELLED', note: body?.note }, actor);
   }

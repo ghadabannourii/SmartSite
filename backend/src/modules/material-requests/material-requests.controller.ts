@@ -18,6 +18,9 @@ import { AuditService } from '../audit/audit.service.js';
 import {
   CreateMaterialRequestDto,
   ListMaterialRequestsQueryDto,
+  MaterialRequestActionDto,
+  MaterialRequestCancelActionDto,
+  MaterialRequestRejectActionDto,
   TransitionMaterialRequestDto,
   UpdateMaterialRequestDto,
 } from './dto/material-requests.dto.js';
@@ -132,7 +135,7 @@ export class MaterialRequestsController {
   submit(
     @Param('id', ParseObjectIdPipe) id: string,
     @CurrentUser() actor: AuthenticatedUser,
-    @Body() body: { note?: string },
+    @Body() body: MaterialRequestActionDto,
   ) {
     return this.requests.transition(id, { status: 'SUBMITTED', note: body?.note }, actor);
   }
@@ -142,7 +145,7 @@ export class MaterialRequestsController {
   approve(
     @Param('id', ParseObjectIdPipe) id: string,
     @CurrentUser() actor: AuthenticatedUser,
-    @Body() body: { note?: string },
+    @Body() body: MaterialRequestActionDto,
   ) {
     return this.requests.transition(id, { status: 'APPROVED', note: body?.note }, actor);
   }
@@ -152,7 +155,7 @@ export class MaterialRequestsController {
   reject(
     @Param('id', ParseObjectIdPipe) id: string,
     @CurrentUser() actor: AuthenticatedUser,
-    @Body() body: { rejectionReason: string; note?: string },
+    @Body() body: MaterialRequestRejectActionDto,
   ) {
     return this.requests.transition(
       id,
@@ -166,7 +169,7 @@ export class MaterialRequestsController {
   cancel(
     @Param('id', ParseObjectIdPipe) id: string,
     @CurrentUser() actor: AuthenticatedUser,
-    @Body() body: { reason?: string },
+    @Body() body: MaterialRequestCancelActionDto,
   ) {
     return this.requests.transition(id, { status: 'CANCELLED', note: body?.reason }, actor);
   }

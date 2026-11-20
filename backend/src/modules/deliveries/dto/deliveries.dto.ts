@@ -140,3 +140,12 @@ export class TransitionDeliveryDto {
   @MaxLength(1000)
   note?: string;
 }
+
+/** Validated body for the fixed-status action routes (dispatch, inspect, reject). */
+export class DeliveryActionDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  note?: string;
+}

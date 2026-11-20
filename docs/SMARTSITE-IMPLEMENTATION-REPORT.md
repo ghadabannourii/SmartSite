@@ -378,3 +378,23 @@ de la règle « ne jamais remplacer une implémentation fonctionnelle par une ve
 #B15 (limite Multer 20 Mo contre 10 Mo validés, driver S3 non configuré), #B6 sur les autres modules,
 #B8 (13 DTO), #B1-#B5 (auth), #B9 (commentaires), E2E non commités. Si le portail client doit
 permettre l'ajout de documents, une permission dédiée sera nécessaire avec migration documentée.
+
+---
+
+## 13. Étape 1, lot 3 — Validation des 13 transitions (#B8)
+
+| Fichier | Changement |
+| --- | --- |
+| `material-requests/dto/material-requests.dto.ts` | Ajout de `MaterialRequestActionDto`, `MaterialRequestRejectActionDto` (`rejectionReason` obligatoire) et `MaterialRequestCancelActionDto`. |
+| `purchase-orders/dto/purchase-orders.dto.ts` | Ajout de `PurchaseOrderActionDto` (note optionnelle). |
+| `deliveries/dto/deliveries.dto.ts` | Ajout de `DeliveryActionDto` (note optionnelle). |
+| Les 3 contrôleurs correspondants | Remplacement des 13 `@Body() body: { ... }` inline par ces classes DTO. Routes, statuts, permissions et audit inchangés. |
+| `transition-dto-validation.spec.ts` | **Nouveau** — 9 tests : validation runtime (note, longueur, champs inconnus), motif de rejet requis, absence de corps inline résiduel. |
+
+Résultat : spec dédié **9/9**, suite backend **7 fichiers / 65 tests passés**, lint **0 erreur** sans
+nouveau warning, `nest build` OK. Couverture agrégée 33,55 % stmts / 19,43 % branches /
+24,52 % funcs / 37,17 % lines (dénominateur 763 statements).
+Risque assumé : les champs inconnus sont désormais rejetés par le `ValidationPipe` global ; un client
+qui transmettait `status` dans le corps d'une action à statut fixe obtient désormais un 400.
+
+Reste : #B1-#B5 (auth), #B9 (commentaires tâches), revue #B6 des autres modules, #B15, E2E.

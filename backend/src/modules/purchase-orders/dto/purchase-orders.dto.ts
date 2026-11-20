@@ -126,3 +126,12 @@ export class TransitionPurchaseOrderDto {
   @MaxLength(1000)
   note?: string;
 }
+
+/** Validated body for the fixed-status action routes (submit, approve, reject, send, close, cancel). */
+export class PurchaseOrderActionDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  note?: string;
+}

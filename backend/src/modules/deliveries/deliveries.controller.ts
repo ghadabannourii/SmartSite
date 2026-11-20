@@ -17,6 +17,7 @@ import { ParseObjectIdPipe } from '../../common/pipes/parse-object-id.pipe.js';
 import { AuditService } from '../audit/audit.service.js';
 import {
   CreateDeliveryDto,
+  DeliveryActionDto,
   ListDeliveriesQueryDto,
   ReceiveDeliveryDto,
   TransitionDeliveryDto,
@@ -136,7 +137,7 @@ export class DeliveriesController {
   dispatch(
     @Param('id', ParseObjectIdPipe) id: string,
     @CurrentUser() actor: AuthenticatedUser,
-    @Body() body: { note?: string },
+    @Body() body: DeliveryActionDto,
   ) {
     return this.deliveries.transition(id, { status: 'IN_TRANSIT', note: body?.note }, actor);
   }
@@ -146,7 +147,7 @@ export class DeliveriesController {
   inspect(
     @Param('id', ParseObjectIdPipe) id: string,
     @CurrentUser() actor: AuthenticatedUser,
-    @Body() body: { note?: string },
+    @Body() body: DeliveryActionDto,
   ) {
     return this.deliveries.transition(
       id,
@@ -160,7 +161,7 @@ export class DeliveriesController {
   reject(
     @Param('id', ParseObjectIdPipe) id: string,
     @CurrentUser() actor: AuthenticatedUser,
-    @Body() body: { note?: string },
+    @Body() body: DeliveryActionDto,
   ) {
     return this.deliveries.transition(id, { status: 'REJECTED', note: body?.note }, actor);
   }

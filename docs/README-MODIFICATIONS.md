@@ -397,3 +397,14 @@ L'option `projects.update` initialement envisagée a été écartée après lect
 `SITE_MANAGER`, `PROCUREMENT_MANAGER` et `QHSE_MANAGER` ne la détiennent pas. Solution retenue sans
 modifier les 54 permissions. Validation : **6 fichiers / 56 tests passés**, lint 0 erreur, build OK.
 Détails dans la section 12 du rapport d'implémentation.
+
+### Lot 3 — #B8 validation des 13 transitions
+
+| Fichier | Nature | Contenu |
+| --- | --- | --- |
+| 3 fichiers `dto/*.dto.ts` (material-requests, purchase-orders, deliveries) | Modifiés | 5 DTO de classe avec `class-validator`, dont `rejectionReason` requis sur le rejet. |
+| 3 contrôleurs correspondants | Modifiés | Remplacement des 13 corps inline par les DTO ; routes et statuts inchangés. |
+| `backend/src/modules/transition-dto-validation.spec.ts` | Nouveau | 9 tests de validation runtime et de garde-fou « aucun corps inline ». |
+
+Validation : **7 fichiers / 65 tests passés**, lint 0 erreur, build OK. Détails dans la section 13 du
+rapport d'implémentation.

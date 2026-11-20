@@ -107,3 +107,28 @@ export class TransitionMaterialRequestDto {
   @MaxLength(1000)
   rejectionReason?: string;
 }
+
+/** Validated body for the fixed-status action routes (submit, approve). */
+export class MaterialRequestActionDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  note?: string;
+}
+
+/** `rejectionReason` is mandatory for the REJECTED transition (service rule). */
+export class MaterialRequestRejectActionDto extends MaterialRequestActionDto {
+  @ApiProperty({ description: 'Motif du rejet' })
+  @IsString()
+  @MaxLength(1000)
+  rejectionReason!: string;
+}
+
+export class MaterialRequestCancelActionDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  reason?: string;
+}
