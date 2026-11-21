@@ -1620,3 +1620,31 @@ Aucun déploiement staging/production n'est configuré ni exécuté.
 Déploiement réel (staging/production) non configuré ; statut CI distant non lisible localement
 (`gh` indisponible). `#F3` (actions Éditer/QR de `MaterialsEnhanced` réduites à des toasts)
 reste ouvert.
+
+---
+
+## 44. Vérification Docker locale (daemon démarré)
+
+Une fois le daemon Docker disponible, les vérifications suivantes ont été réellement exécutées :
+
+| Commande | Résultat |
+| --- | --- |
+| `cd backend-fastapi && docker build -t smartsite-ai:local .` | **OK** — image 282 Mo, Python 3.11, utilisateur non-root. |
+| `docker run -p 18001:8001 smartsite-ai:local` + `GET /api/v1/health` | **200 OK**, corps `{"status":"ok","mode":"simulation-locale",...}`, logs uvicorn propres. |
+| `GET /api/v1/rag/stats` sans jeton dans le conteneur | **401** — l'authentification reste appliquée dans l'image. |
+| `docker inspect` sur le conteneur | `Health.Status = healthy` (HEALTHCHECK Docker valide). |
+| `cd backend && docker build -t smartsite-backend:local .` | **OK** — image NestJS construite. |
+| `cd backend && docker compose --profile ai up -d --no-deps ai` | Service `ai` **Up (healthy)**, port 8001, health 200 et route protégée 401. |
+| `docker compose --profile ai up -d` (stack complète) | **Échec de `api`** : `RECAPTCHA_SECRET_KEY`, `RECAPTCHA_SITE_KEY`, `MAIL_HOST` manquants et `RECAPTCHA_ENABLED`/`MAIL_TRANSPORT`/`AUTH_REFRESH_TOKEN_IN_BODY` incompatibles avec `NODE_ENV=production` dans le `.env` local. |
+
+Le dernier point est un **écart de configuration local préexistant**, sans rapport avec le service
+FastAPI : le `.env` présent n'est pas une configuration de production valide pour NestJS. Le
+service `ai` a donc été validé isolément avec `--no-deps`. Les conteneurs et images de test ont
+été supprimés après vérification ; aucun autre conteneur du poste n'a été touché.
+
+### Ce que cela confirme
+
+Les deux images sont générables, l'image FastAPI démarre, répond sur sa route publique et refuse
+les appels non authentifiés, et le service compose optionnel fonctionne. Le chemin de
+déploiement reste limité à la construction d'images : aucun registry, aucun staging et aucune
+production ne sont configurés.

@@ -671,3 +671,12 @@ Règle de séquencement : une étape bloquante est documentée ; seuls les trava
 | Validation | `docker compose --profile ai config --quiet` OK, YAML CI valide, FastAPI **206 passed**. |
 | Limite locale | Daemon Docker arrêté : build non vérifié ici. Le job CI a réellement échoué (`requirements.txt` non copié) puis a été corrigé et renforcé d'un démarrage + sonde `/api/v1/health`. Aucun déploiement staging/prod configuré. |
 | Reste ouvert | Déploiement réel, statut CI distant (`gh` indisponible), `#F3` (actions Matériaux en toasts). |
+
+### Addendum — vérification Docker locale (daemon démarré)
+
+| Élément | Détail |
+| --- | --- |
+| Généré et vérifié | Images NestJS et FastAPI construites ; conteneur FastAPI `healthy`, `/api/v1/health` → 200, route protégée sans jeton → 401 ; service compose `ai` démarré isolément et healthy. Détails dans le rapport section 44. |
+| Écart constaté | `docker compose --profile ai up -d` complet échoue sur `api` : le `.env` local n'est pas une configuration NestJS production valide (reCAPTCHA, SMTP, refresh token). |
+| Nature | Écart de configuration préexistant et local, non lié au service FastAPI. Aucun secret ni `.env` n'a été modifié. |
+| Reste ouvert | Fournir un `.env` de production valide, un registry et un déploiement staging/prod ; statut CI distant ; `#F3`. |
