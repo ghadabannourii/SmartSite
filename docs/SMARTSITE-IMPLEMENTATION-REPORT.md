@@ -1606,9 +1606,14 @@ démarrage (comportement fail-closed déjà livré en H2).
 | `git diff --check` | Aucune erreur. |
 
 **Limite locale** : le CLI Docker est installé mais le **daemon n'est pas démarré** sur cette
-machine (`failed to connect to ... dockerDesktopLinuxEngine`). Le build de l'image n'a donc **pas
-pu être exécuté localement** ; seul le job CI `fastapi-docker` le validera. Aucun déploiement
-staging/production n'est configuré ni exécuté.
+machine (`failed to connect to ... dockerDesktopLinuxEngine`). Le build n'a donc pas pu être
+exécuté localement. Le job CI `fastapi-docker` a réellement tourné et a **échoué** au premier
+ passage : `ERROR: Could not open requirements file: 'requirements.txt'`. Le `Dockerfile`
+ n'incluait pas le manifeste dans le contexte de build. Correctif appliqué : `COPY requirements.txt
+ ./` avant l'installation pip (également meilleur pour le cache de couches). Le job a été renforcé
+ avec `load: true` et une étape qui démarre le conteneur et appelle
+ `GET /api/v1/health`, afin de détecter aussi les images qui compilent mais ne démarrent pas.
+Aucun déploiement staging/production n'est configuré ni exécuté.
 
 ### Reste ouvert
 

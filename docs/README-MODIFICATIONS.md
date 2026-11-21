@@ -791,4 +791,4 @@ Validation FastAPI : **206 passed**. Détails dans la section 42 du rapport.
 | `.github/workflows/ci.yml` | Modifié | Job `fastapi-docker` (build sans push) ; gate 13 jobs, message « aucun déploiement » explicite. |
 | `backend-fastapi/README.md` | Mis à jour | Commandes Docker/compose. |
 
-Validation : `docker compose --profile ai config --quiet` OK, YAML CI valide (13 jobs), FastAPI **206 passed**. Build d'image **non vérifié localement** (daemon Docker arrêté) : le job CI `fastapi-docker` le couvre. Détails dans la section 43 du rapport.
+Validation : `docker compose --profile ai config --quiet` OK, YAML CI valide (13 jobs), FastAPI **206 passed**. Le job CI `fastapi-docker` a échoué une première fois (`requirements.txt` absent du contexte de build) ; correctif `COPY requirements.txt ./` + étape de démarrage et de sonde `/api/v1/health` ajoutée. Détails dans la section 43 du rapport.

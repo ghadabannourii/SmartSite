@@ -669,5 +669,5 @@ Règle de séquencement : une étape bloquante est documentée ; seuls les trava
 | Correctif | `backend-fastapi/Dockerfile` + `.dockerignore`, service `ai` optionnel (profil `ai`) dans `backend/docker-compose.yml`, job `fastapi-docker` dans la CI canonique (13 jobs), message du gate explicitement « aucun déploiement ». |
 | Non-régression | Le `docker compose up` standard ne démarre toujours que mongo + api ; aucun secret ajouté (`env_file: .env` réutilisé). |
 | Validation | `docker compose --profile ai config --quiet` OK, YAML CI valide, FastAPI **206 passed**. |
-| Limite locale | Daemon Docker arrêté : build d'image non vérifié ici, délégué au job CI. Aucun déploiement staging/prod configuré. |
+| Limite locale | Daemon Docker arrêté : build non vérifié ici. Le job CI a réellement échoué (`requirements.txt` non copié) puis a été corrigé et renforcé d'un démarrage + sonde `/api/v1/health`. Aucun déploiement staging/prod configuré. |
 | Reste ouvert | Déploiement réel, statut CI distant (`gh` indisponible), `#F3` (actions Matériaux en toasts). |

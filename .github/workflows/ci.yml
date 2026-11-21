@@ -311,10 +311,25 @@ jobs:
         with:
           context: ./backend-fastapi
           file: ./backend-fastapi/Dockerfile
-          push: false
+          load: true
           tags: smartsite-ai:ci-${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Smoke test the image (public health route)
+        run: |
+          docker run -d --name smartsite-ai-smoke -p 18001:8001 \
+            smartsite-ai:ci-${{ github.sha }}
+          for attempt in $(seq 1 20); do
+            if curl --fail --silent --show-error http://127.0.0.1:18001/api/v1/health; then
+              echo "FastAPI image health check passed"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "FastAPI image failed to become healthy"
+          docker logs smartsite-ai-smoke
+          exit 1
 
   # ── 9. Deploy gate (main/backend branch only) ─────────────────────────────────
   deploy-gate:
