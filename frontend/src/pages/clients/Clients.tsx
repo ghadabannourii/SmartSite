@@ -14,6 +14,7 @@ import { projectsService } from '@/services/projects.service';
 import ClientForm from './ClientForm';
 import type { Client, Project } from '@/types';
 import { toast } from 'sonner';
+import { projectsForClient } from '@/utils/client-projects';
 
 const ACTIVE_STATUSES = ['active', 'on-track', 'at-risk', 'delayed', 'planning'];
 
@@ -43,7 +44,7 @@ export default function Clients() {
   useEffect(() => { load(); }, [search, statusFilter]);
 
   const activeProjectCount = (client: Client) =>
-    projects.filter(p => client.projectIds.includes(p.id) && ACTIVE_STATUSES.includes(p.status)).length;
+    projectsForClient(projects, client).filter(p => ACTIVE_STATUSES.includes(p.status)).length;
 
   const requestDelete = (client: Client) => {
     const active = activeProjectCount(client);
@@ -101,7 +102,7 @@ export default function Clients() {
       ) : (
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {clients.map(client => {
-            const projectCount = projects.filter(p => client.projectIds.includes(p.id)).length;
+            const projectCount = projectsForClient(projects, client).length;
             const active = activeProjectCount(client);
             return (
               <div key={client.id} className="glass-card p-5 hover:shadow-lg transition-all group">
