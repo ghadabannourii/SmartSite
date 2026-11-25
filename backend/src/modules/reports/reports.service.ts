@@ -568,6 +568,13 @@ export class ReportsService {
 
   private dateRange(query: ReportQueryDto): { from: Date; to: Date } {
     const to = query.to ? new Date(query.to) : new Date();
+    // `from`/`to` are sent as date-only strings by the frontend. `new Date('YYYY-MM-DD')`
+    // means midnight UTC, which silently excludes every record created on the last
+    // day of the requested range. Keep full ISO timestamps exact, but make a
+    // date-only upper bound inclusive of the whole day.
+    if (/^\d{4}-\d{2}-\d{2}$/.test(query.to ?? '') && Number.isFinite(to.getTime())) {
+      to.setUTCHours(23, 59, 59, 999);
+    }
     let from: Date;
     if (query.from) {
       from = new Date(query.from);

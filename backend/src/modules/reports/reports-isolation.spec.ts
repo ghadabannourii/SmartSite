@@ -25,6 +25,7 @@ function makeUser(role: AuthenticatedUser['role'], clientId?: string): Authentic
 
 function createService(accessibleProjectIds: Types.ObjectId[] | null = null) {
   const poAggregate = vi.fn().mockResolvedValue([]);
+  const projectAggregate = vi.fn().mockResolvedValue([]);
   const materialChain = {
     select: vi.fn().mockReturnThis(),
     lean: vi.fn().mockResolvedValue([]),
@@ -32,7 +33,7 @@ function createService(accessibleProjectIds: Types.ObjectId[] | null = null) {
   const materialFind = vi.fn().mockReturnValue(materialChain);
 
   const service = new ReportsService(
-    { aggregate: vi.fn() } as never,
+    { aggregate: projectAggregate } as never,
     { aggregate: vi.fn(), countDocuments: vi.fn() } as never,
     { aggregate: vi.fn() } as never,
     { find: materialFind } as never,
@@ -42,7 +43,7 @@ function createService(accessibleProjectIds: Types.ObjectId[] | null = null) {
     { accessibleProjectIds: vi.fn().mockResolvedValue(accessibleProjectIds) } as never,
   );
 
-  return { service, poAggregate, materialFind };
+  return { service, poAggregate, projectAggregate, materialFind };
 }
 
 function procurementMatch(poAggregate: ReturnType<typeof vi.fn>): Record<string, unknown> {
@@ -122,5 +123,43 @@ describe('CLIENT isolation in report aggregations', () => {
 
     expect(materialFind).toHaveBeenCalledTimes(1);
     expect(materialFind.mock.calls[0][0]).toMatchObject({ deletedAt: null });
+  });
+});
+
+function createdAtRange(projectAggregate: ReturnType<typeof vi.fn>) {
+  const pipeline = projectAggregate.mock.calls[0]?.[0] as Array<{
+    $match?: { createdAt?: { $gte: Date; $lte: Date } };
+  }>;
+  return pipeline[0].$match?.createdAt;
+}
+
+describe('report date ranges', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('includes records created later on an inclusive date-only upper bound', async () => {
+    const { service, projectAggregate } = createService();
+
+    await service.projectProgressTimeSeries(
+      { from: '2026-11-01', to: '2026-11-25' },
+      makeUser('DIRECTOR'),
+    );
+
+    expect(createdAtRange(projectAggregate)).toEqual({
+      $gte: new Date('2026-11-01T00:00:00.000Z'),
+      $lte: new Date('2026-11-25T23:59:59.999Z'),
+    });
+  });
+
+  it('keeps an explicit ISO timestamp upper bound exact', async () => {
+    const { service, projectAggregate } = createService();
+
+    await service.projectProgressTimeSeries(
+      { from: '2026-11-01', to: '2026-11-25T12:34:56.000Z' },
+      makeUser('DIRECTOR'),
+    );
+
+    expect(createdAtRange(projectAggregate)?.$lte.toISOString()).toBe('2026-11-25T12:34:56.000Z');
   });
 });
