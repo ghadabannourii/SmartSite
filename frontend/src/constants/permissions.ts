@@ -73,6 +73,8 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     'notifications.read',
   ],
   PROCUREMENT_MANAGER: [
+    // Needed by the purchase-order form to select the chantier.
+    'projects.read',
     'suppliers.read', 'suppliers.create', 'suppliers.update',
     'materials.read', 'materials.create', 'materials.update',
     'inventory.read', 'inventory.adjust',

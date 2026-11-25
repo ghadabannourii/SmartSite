@@ -56,8 +56,10 @@ export default function Projects() {
     setLoading(true);
     Promise.all([
       projectsService.list({ page, pageSize: 12, search, status: statusFilter || undefined }),
-      clientsService.getAll(),
-      projectsService.getDeleted(),
+      // A user can read projects without being allowed to read the client
+      // directory. Those enrichment calls must never hide the project list.
+      clientsService.getAll().catch((): Client[] => []),
+      projectsService.getDeleted().catch((): StoredProject[] => []),
     ]).then(([result, clientList, deleted]) => {
       setProjects(result.data);
       setTotal(result.total);

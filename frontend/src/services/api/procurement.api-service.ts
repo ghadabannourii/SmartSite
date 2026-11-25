@@ -192,12 +192,25 @@ function emptyPage<T>(page = 1, pageSize = 10): PaginatedResult<T> {
   return { data: [], total: 0, page, pageSize, totalPages: 0 };
 }
 
-function poItems(items: unknown): PurchaseOrderItem[] | null {
+/** Write payload: the backend DTO computes totals and rejects derived fields. */
+function poItems(
+  items: unknown,
+): Array<{ materialId: string; quantity: number; unitPrice?: number }> | null {
   if (!Array.isArray(items) || items.length === 0) return null;
-  return items.map((value) => {
+  const mapped = items.map((value) => {
     const item = (value && typeof value === 'object' ? value : {}) as Raw;
-    return mapPOItem(item);
+    const materialId = str(item.materialId);
+    if (!isOpaqueId(materialId)) return null;
+    const quantity = num(item.quantity);
+    if (!Number.isFinite(quantity) || quantity <= 0) return null;
+    const unitPrice = num(item.unitPrice);
+    return Number.isFinite(unitPrice) && unitPrice >= 0
+      ? { materialId, quantity, unitPrice }
+      : { materialId, quantity };
   });
+  return mapped.some((item) => item === null) ? null : mapped as Array<{
+    materialId: string; quantity: number; unitPrice?: number;
+  }>;
 }
 
 function actionBody(note?: string): Raw {
@@ -413,6 +426,21 @@ export const procurementApiService = {
   ): Promise<Delivery> {
     if (!isOpaqueId(id)) throw new Error('Livraison introuvable.');
     if (!Array.isArray(items) || items.length === 0) throw new Error('Aucune quantité à réceptionner.');
+    // The backend accepts /receive only from INSPECTION_PENDING. Reach that
+    // state through the real dispatch/inspect endpoints instead of showing a
+    // misleading 409, and reject terminal deliveries client-side.
+    const current = await this.getDeliveryById(id);
+    if (!current) throw new Error('Livraison introuvable.');
+    if (['DELIVERED', 'PARTIALLY_DELIVERED', 'REJECTED'].includes(current.status)) {
+      throw new Error('Cette livraison est déjà réceptionnée ou clôturée.');
+    }
+    const encodedId = encodeURIComponent(id);
+    if (current.status === 'SCHEDULED') {
+      await apiRequest<Raw>(`/deliveries/${encodedId}/dispatch`, { method: 'POST', body: {} });
+    }
+    if (current.status === 'SCHEDULED' || current.status === 'IN_TRANSIT') {
+      await apiRequest<Raw>(`/deliveries/${encodedId}/inspect`, { method: 'POST', body: {} });
+    }
     const body = {
       items: items.map((item) => ({
         materialId: item.materialId,
@@ -420,9 +448,10 @@ export const procurementApiService = {
         ...(item.rejectedQuantity ? { rejectedQuantity: item.rejectedQuantity } : {}),
         ...(item.damagedQuantity ? { damagedQuantity: item.damagedQuantity } : {}),
       })),
-      ...actionBody(notes),
+      // ReceiveDeliveryDto uses `notes` (plural); action routes use `note`.
+      ...(notes ? { notes } : {}),
     };
-    const raw = await apiRequest<Raw>(`/deliveries/${encodeURIComponent(id)}/receive`, {
+    const raw = await apiRequest<Raw>(`/deliveries/${encodedId}/receive`, {
       method: 'POST',
       body,
     });

@@ -258,7 +258,7 @@ interface ReceiveRow {
   remaining: number;
 }
 
-function ReceiveDialog({ delivery, materials, onClose, onDone }: {
+export function ReceiveDialog({ delivery, materials, onClose, onDone }: {
   delivery: DeliveryWithReceipts | null;
   materials: Material[];
   onClose: () => void;
@@ -272,7 +272,11 @@ function ReceiveDialog({ delivery, materials, onClose, onDone }: {
   useEffect(() => {
     if (!delivery) return;
     setRows(delivery.items.map(i => {
-      const remaining = Math.max(0, i.orderedQuantity - (i.deliveredQuantity ?? 0));
+      // API: `deliveredQuantity` is the quantity expected on this delivery,
+      // not an already-accepted total. Demo: it is the cumulated receipt.
+      const remaining = isApiMode()
+        ? Math.max(0, i.deliveredQuantity ?? 0)
+        : Math.max(0, i.orderedQuantity - (i.deliveredQuantity ?? 0));
       return { materialId: i.materialId, received: remaining, accepted: remaining, rejected: 0, damaged: 0, remaining };
     }));
     setNotes('');
@@ -333,7 +337,8 @@ function ReceiveDialog({ delivery, materials, onClose, onDone }: {
             Saisissez les quantités de cette réception. Seules les quantités acceptées créditent le stock ; les quantités rejetées/endommagées sont tracées.
           </DialogDescription>
         </DialogHeader>
-        <div className="space-y-3">
+        {/* FormActions renders type="submit": without this form the button is inert. */}
+        <form onSubmit={(event) => { event.preventDefault(); void submit(); }} className="space-y-3">
           {(delivery.receipts?.length ?? 0) > 0 && (
             <p className="text-[11px] text-muted-foreground">
               {delivery.receipts?.length} réception(s) déjà enregistrée(s) · reste {rows.reduce((s, r) => s + r.remaining, 0)} unité(s) à recevoir.
@@ -346,13 +351,15 @@ function ReceiveDialog({ delivery, materials, onClose, onDone }: {
           )}
           {delivery.items.map((it, idx) => {
             const row = rows[idx];
-            const already = it.deliveredQuantity ?? 0;
+            const expected = it.deliveredQuantity ?? 0;
             return (
               <div key={it.materialId} className="rounded-xl border border-border p-3 space-y-2">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span className="text-sm font-medium">{name(it.materialId)}</span>
                   <span className="text-xs text-muted-foreground">
-                    Commandé : {it.orderedQuantity} · Déjà reçu : {already} · Restant : {row?.remaining ?? 0}
+                    {isApiMode()
+                      ? `À réceptionner : ${row?.remaining ?? 0} · Attendu : ${expected}`
+                      : `Commandé : ${it.orderedQuantity} · Déjà reçu : ${expected} · Restant : ${row?.remaining ?? 0}`}
                   </span>
                 </div>
                 {row && (
@@ -372,7 +379,7 @@ function ReceiveDialog({ delivery, materials, onClose, onDone }: {
           })}
           <Field label="Notes de réception"><TextArea value={notes} onChange={e => setNotes(e.target.value)} rows={2} placeholder="Observations, réserves…" /></Field>
           <FormActions onCancel={onClose} submitting={saving} submitLabel="Confirmer la réception" />
-        </div>
+        </form>
       </DialogContent>
     </Dialog>
   );
@@ -599,6 +606,13 @@ export default function Procurement() {
     },
   ];
 
+  // API mode: the backend only receives from INSPECTION_PENDING (the adapter
+  // performs dispatch/inspect first); a PARTIALLY_DELIVERED delivery is already
+  // closed. Demo mode keeps its incremental-reception behaviour unchanged.
+  const receivableStatuses = isApiMode()
+    ? ['SCHEDULED', 'IN_TRANSIT', 'INSPECTION_PENDING']
+    : ['SCHEDULED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED'];
+
   const delColumns: Column<Delivery>[] = [
     { key: 'ref', label: 'Référence', render: d => <span className="font-mono text-xs">{d.reference}</span> },
     { key: 'po', label: 'BC associé', render: d => <span className="font-mono text-xs text-muted-foreground">{orders.find(o => o.id === d.purchaseOrderId)?.reference ?? d.purchaseOrderId}</span> },
@@ -609,11 +623,11 @@ export default function Procurement() {
     {
       key: 'actions', label: '',
       render: d => (
-        (d.status === 'SCHEDULED' || d.status === 'IN_TRANSIT' || d.status === 'PARTIALLY_DELIVERED') ? (
+        receivableStatuses.includes(d.status) ? (
           <Can permission="deliveries.receive" disabledHint="Réception requise">
             <button onClick={() => setReceiveTarget(d)} className="px-2 py-1 rounded bg-primary/10 text-primary text-xs hover:bg-primary/20 flex items-center gap-1"><PackageCheck className="w-3.5 h-3.5" /> Réceptionner</button>
           </Can>
-        ) : <span className="text-xs text-muted-foreground">—</span>
+        ) : <span className="text-xs text-muted-foreground">{isApiMode() && d.status === 'PARTIALLY_DELIVERED' ? 'Réception terminée' : '—'}</span>
       ),
     },
   ];

@@ -1,5 +1,5 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform } from 'class-transformer';
 import {
   IsBoolean,
   IsIn,
@@ -52,7 +52,9 @@ export class FileUploadQueryDto {
 
   @ApiPropertyOptional()
   @IsOptional()
-  @Type(() => Boolean)
+  @Transform(({ value }) =>
+    value === undefined || value === null ? value : value === true || value === 'true',
+  )
   @IsBoolean()
   isPublic?: boolean;
 }

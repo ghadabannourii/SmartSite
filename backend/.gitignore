@@ -49,6 +49,9 @@ lerna-debug.log*
 .temp
 .tmp
 
+# Local QA runtime artifacts (mail outbox, generated files)
+/var
+
 # Runtime data
 pids
 *.pid

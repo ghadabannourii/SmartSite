@@ -371,11 +371,15 @@ export default function Planning() {
 
   const load = async () => {
     setLoading(true);
+    // A denied or failing secondary lookup must not discard real tasks.
+    // Every widget falls back independently, and `finally` always ends loading.
     const [result, s, projs, emps] = await Promise.all([
-      planningService.getAll(),
-      planningService.getStats(),
-      projectsService.getAll(),
-      employeesService.getAll(),
+      planningService.getAll().catch(() => [] as StoredTask[]),
+      planningService.getStats().catch(() => ({
+        total: 0, todo: 0, inProgress: 0, done: 0, blocked: 0, overdue: 0, late: 0,
+      })),
+      projectsService.getAll().catch(() => [] as Project[]),
+      employeesService.getAll().catch(() => [] as Employee[]),
     ]);
     setTasks(result); setStats(s); setProjects(projs); setEmployees(emps);
     setLoading(false);

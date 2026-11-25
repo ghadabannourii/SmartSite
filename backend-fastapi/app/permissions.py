@@ -75,10 +75,11 @@ _ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
     ),
     "PROCUREMENT_MANAGER": frozenset(
         {
-            "suppliers.read", "suppliers.create", "suppliers.update", "materials.read",
-            "materials.create", "materials.update", "inventory.read",
-            "inventory.adjust", "orders.read", "orders.create", "orders.approve",
-            "orders.cancel", "deliveries.read", "deliveries.receive", "reports.read",
+            "projects.read", "suppliers.read", "suppliers.create",
+            "suppliers.update", "materials.read", "materials.create",
+            "materials.update", "inventory.read", "inventory.adjust",
+            "orders.read", "orders.create", "orders.approve", "orders.cancel",
+            "deliveries.read", "deliveries.receive", "reports.read",
             "reports.export", "settings.read", "notifications.read",
         }
     ),

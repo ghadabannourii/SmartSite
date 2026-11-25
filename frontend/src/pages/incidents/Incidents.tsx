@@ -240,11 +240,16 @@ export default function Incidents() {
     setLoading(true);
     setError(null);
     try {
+      // Keep the real list even when a derived widget (stats, all-rows lookup
+      // or corrective-action alerts) is denied or fails for the current role.
       const [result, s, all, overdue] = await Promise.all([
         incidentsService.list({ page, pageSize: 10, search, severity: severityFilter || undefined, status: statusFilter || undefined, category: categoryFilter || undefined, projectId: projectFilter || undefined }),
-        incidentsService.getStats(),
-        incidentsService.list({ pageSize: 500 }).then(r => r.data),
-        incidentsService.notifyOverdueAlerts(),
+        incidentsService.getStats().catch(() => ({
+          total: 0, open: 0, critical: 0, investigating: 0,
+          resolved: 0, totalInjuries: 0, overdue: 0,
+        })),
+        incidentsService.list({ pageSize: 500 }).then(r => r.data).catch(() => [] as Incident[]),
+        incidentsService.notifyOverdueAlerts().catch(() => [] as IncidentOverdueAlert[]),
       ]);
       if (!mountedRef.current) return;
       setIncidents(result.data);

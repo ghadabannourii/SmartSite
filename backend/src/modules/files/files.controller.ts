@@ -1,4 +1,5 @@
 import {
+  Body,
   Controller,
   Delete,
   Get,
@@ -73,22 +74,26 @@ export class FilesController {
   )
   async upload(
     @UploadedFile() file: Express.Multer.File,
+    @Body() body: FileUploadQueryDto,
     @Query() query: FileUploadQueryDto,
     @CurrentUser() actor: AuthenticatedUser,
   ) {
-    const result = await this.files.upload(file, query, actor);
+    // Multipart form fields arrive in the body, but the same metadata is also
+    // accepted as query parameters for clients that cannot send multipart fields.
+    const metadata: FileUploadQueryDto = { ...query, ...body };
+    const result = await this.files.upload(file, metadata, actor);
     await this.audit.record(
       {
         action: 'CREATE',
         module: 'Files',
         resourceId: String(result.id),
         resourceType: 'File',
-        description: `Upload du fichier "${file.originalname}" (${query.entityType ?? 'general'})`,
+        description: `Upload du fichier "${file.originalname}" (${metadata.entityType ?? 'general'})`,
         after: {
           originalName: file.originalname,
           size: file.size,
           mimeType: file.mimetype,
-          entityType: query.entityType,
+          entityType: metadata.entityType,
         },
       },
       actor,

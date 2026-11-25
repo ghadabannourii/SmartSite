@@ -16,6 +16,12 @@ import { ConfigService } from '@nestjs/config';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
+import {
+  authThrottle,
+  internalThrottle,
+  refreshThrottle,
+  strictThrottle,
+} from '../../config/throttle.js';
 import { CurrentUser, Public } from '../../common/decorators/index.js';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface.js';
 import { BusinessException, ERROR_CODES } from '../../common/exceptions/business.exception.js';
@@ -35,9 +41,10 @@ import {
 } from './dto/auth.dto.js';
 import { TokenService } from './token.service.js';
 
-const AUTH_THROTTLE = { default: { limit: 10, ttl: 60_000 } };
-const STRICT_THROTTLE = { default: { limit: 5, ttl: 60_000 } };
-const REFRESH_THROTTLE = { default: { limit: 30, ttl: 60_000 } };
+const AUTH_THROTTLE = authThrottle();
+const STRICT_THROTTLE = strictThrottle();
+const REFRESH_THROTTLE = refreshThrottle();
+const INTERNAL_THROTTLE = internalThrottle();
 
 @ApiTags('Auth')
 @Controller('auth')
@@ -220,7 +227,7 @@ export class AuthController {
    * token is read from the environment and never exposed to browsers.
    */
   @Public()
-  @Throttle(STRICT_THROTTLE)
+  @Throttle(INTERNAL_THROTTLE)
   @HttpCode(200)
   @Post('internal/session')
   introspectSession(

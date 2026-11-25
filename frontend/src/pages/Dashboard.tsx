@@ -27,6 +27,33 @@ const CHART_COLORS = {
 
 const PIE_COLORS = ['#22c55e', '#f97316', '#ef4444', '#8b5cf6', '#06b6d4'];
 
+/** Safe fallback for one module: a permission denial must not zero the others. */
+function emptyDashboardStats(): Awaited<ReturnType<typeof reportsService.getDashboardStats>> {
+  return {
+    projStats: {
+      total: 0, active: 0, planning: 0, completed: 0, onHold: 0,
+      avgProgress: 0, totalBudget: 0, totalSpent: 0,
+      statusCounts: {
+        planning: 0, active: 0, 'on-track': 0, 'at-risk': 0,
+        delayed: 0, completed: 0, archived: 0,
+      },
+    },
+    matStats: {
+      totalItems: 0, totalValue: 0, availableValue: 0,
+      lowStockCount: 0, criticalCount: 0, outOfStockCount: 0,
+    },
+    incStats: {
+      total: 0, open: 0, critical: 0, investigating: 0,
+      resolved: 0, totalInjuries: 0, overdue: 0,
+    },
+    empStats: { total: 0, available: 0, assigned: 0, onLeave: 0, teams: 0 },
+    poStats: {
+      totalOrders: 0, pendingApproval: 0, totalValue: 0,
+      delivered: 0, partiallyDelivered: 0,
+    },
+  };
+}
+
 interface RoleKpi {
   title: string;
   value: string | number;
@@ -76,14 +103,16 @@ export default function Dashboard() {
 
   useEffect(() => {
     const lastWeek = new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10);
+    // Each widget owns its failure: `/audit-logs` is 403 for roles without
+    // audit.read, but projects/tasks/notifications must still render real data.
     Promise.all([
-      reportsService.getDashboardStats(),
-      reportsService.getMonthlyProgressData(),
-      reportsService.getProjectStatusDistribution(),
-      projectsService.getAll(),
-      user ? notificationsService.list(user.id) : Promise.resolve([] as Notification[]),
-      planningService.getStats(),
-      auditService.list({ from: lastWeek, pageSize: 1 }),
+      reportsService.getDashboardStats().catch(emptyDashboardStats),
+      reportsService.getMonthlyProgressData().catch(() => [] as Array<{ month: string; planned: number; actual: number }>),
+      reportsService.getProjectStatusDistribution().catch(() => [] as Array<{ name: string; value: number; color: string }>),
+      projectsService.getAll().catch(() => [] as Project[]),
+      user ? notificationsService.list(user.id).catch(() => [] as Notification[]) : Promise.resolve([] as Notification[]),
+      planningService.getStats().catch(() => null),
+      auditService.list({ from: lastWeek, pageSize: 1 }).catch(() => ({ total: 0 })),
       isApiMode() ? Promise.resolve([] as AIPrediction[]) : aiMockService.getPredictions(),
     ]).then(([s, prog, dist, projects, notifs, tasks, audit, preds]) => {
       setStats(s);
@@ -99,38 +128,8 @@ export default function Dashboard() {
       setPredictions(preds);
       setLoading(false);
     }).catch(() => {
-      setStats({
-        projStats: {
-          total: 0, active: 0, planning: 0, completed: 0, onHold: 0,
-          avgProgress: 0, totalBudget: 0, totalSpent: 0,
-          statusCounts: {
-            planning: 0, active: 0, 'on-track': 0, 'at-risk': 0,
-            delayed: 0, completed: 0, archived: 0,
-          },
-        },
-        matStats: {
-          totalItems: 0, totalValue: 0, availableValue: 0,
-          lowStockCount: 0, criticalCount: 0, outOfStockCount: 0,
-        },
-        incStats: {
-          total: 0, open: 0, critical: 0, investigating: 0,
-          resolved: 0, totalInjuries: 0, overdue: 0,
-        },
-        empStats: { total: 0, available: 0, assigned: 0, onLeave: 0, teams: 0 },
-        poStats: {
-          totalOrders: 0, pendingApproval: 0, totalValue: 0,
-          delivered: 0, partiallyDelivered: 0,
-        },
-      });
-      setProgressData([]);
-      setStatusDist([]);
-      setAllProjects([]);
-      setRecentProjects([]);
-      setRecentNotifs([]);
-      setUnreadCount(0);
-      setTaskStats(null);
-      setAuditEvents(0);
-      setPredictions([]);
+      // Defensive: only reached if a catch handler itself throws.
+      setStats(emptyDashboardStats());
       setLoading(false);
     });
   }, [user]);
@@ -221,7 +220,11 @@ export default function Dashboard() {
         <div className="mb-6">
           <div className="flex items-center justify-between mb-2">
             <h2 className="text-sm font-semibold">Selon vos accès</h2>
-            <span className="text-xs text-muted-foreground">Valeurs calculées sur les données de la démo</span>
+            <span className="text-xs text-muted-foreground">
+              {isApiMode()
+                ? 'Valeurs calculées sur les données réelles de l’API'
+                : 'Valeurs calculées sur les données de la démo'}
+            </span>
           </div>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             {roleKpis.map(kpi => <StatCard key={kpi.title} {...kpi} />)}
@@ -353,7 +356,9 @@ export default function Dashboard() {
               <Link to="/ai-predictions" className="text-xs text-primary hover:underline">Voir tout</Link>
             </div>
             <p className="px-5 pt-3 text-[10px] text-muted-foreground">
-              Simulation locale · SmartSite-Rules v2.4 (démo) · calculée sur les données de la plateforme
+              {isApiMode()
+                ? 'Aucune prédiction simulée en mode API : le service IA doit fournir les données réelles.'
+                : 'Simulation locale · SmartSite-Rules v2.4 (démo) · calculée sur les données de la plateforme'}
             </p>
             <div className="divide-y divide-border/50">
               {predictions.slice(0, 3).map(pred => (
