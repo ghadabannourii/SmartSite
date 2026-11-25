@@ -194,6 +194,7 @@ Tests de régression ajoutés : `procurement-reception-submit.test.tsx`, `procur
 | Frontend (`npm test -- --run`) | **24 fichiers / 169 tests OK** |
 | FastAPI (`python -m pytest -q`) | **206 passed**, 1 avertissement pytest-asyncio (sans échec) |
 | TypeScript (`npx tsc --noEmit -p tsconfig.app.json`) | **vert** |
+| CI `deploy-gate` | **corrigé** : le `working-directory: backend` global a été supprimé et déclaré explicitement sur les 5 jobs backend ; le gate informational s’exécute désormais à la racine |
 
 Les suites base et étendue ont été relancées sur une base déjà peuplée : elles réutilisent désormais les entités existantes au lieu de recréer des doublons, ce qui explique le passage de 109 à 117 contrôles réussis pour la suite base sans nouvelle modification applicative.
 
