@@ -17,18 +17,28 @@ export interface ApiPageMeta {
 }
 
 export interface ApiPage<T> {
-  data: T[];
+  // Some endpoints return an empty envelope rather than an empty array.
+  data?: T[] | null;
   meta?: ApiPageMeta;
 }
 
-export function toPaginated<T>(page: ApiPage<T>, fallbackPageSize = 20): PaginatedResult<T> {
-  const meta = page.meta ?? {};
+export function toPaginated<T>(
+  page: ApiPage<T> | T[] | null | undefined,
+  fallbackPageSize = 20,
+): PaginatedResult<T> {
+  const envelope = (Array.isArray(page) ? undefined : page) as ApiPage<T> | null | undefined;
+  const rows = Array.isArray(page)
+    ? page
+    : Array.isArray(envelope?.data)
+      ? envelope.data
+      : [];
+  const meta = envelope?.meta ?? {};
   const pageSize = Number(meta.pageSize ?? meta.limit ?? fallbackPageSize) || fallbackPageSize;
-  const total = Number(meta.total ?? page.data.length) || 0;
+  const total = Number(meta.total ?? rows.length) || 0;
   const pageNumber = Number(meta.page ?? 1) || 1;
   const totalPages = Number(meta.totalPages ?? Math.ceil(total / pageSize)) || 0;
   return {
-    data: Array.isArray(page.data) ? page.data : [],
+    data: rows,
     total,
     page: pageNumber,
     pageSize,

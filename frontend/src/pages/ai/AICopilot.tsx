@@ -6,6 +6,8 @@ import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { usePermission } from '@/hooks/usePermission';
 import { aiMockService } from '@/services/mock/ai.mock-service';
 import { projectsMockService } from '@/services/mock/projects.mock-service';
+import { isApiMode } from '@/lib/auth-config';
+import { projectsService } from '@/services/projects.service';
 import { useAuthStore } from '@/stores/auth-store';
 import type { Conversation, Message, Project, ToolCall } from '@/types';
 import { cn } from '@/lib/utils';
@@ -118,6 +120,8 @@ function MessageBubble({ message }: { message: Message }) {
   );
 }
 
+const API_MODE = isApiMode();
+
 export default function AICopilot() {
   const { user } = useAuthStore();
   const canUse = usePermission('ai.use');
@@ -133,11 +137,18 @@ export default function AICopilot() {
   const [renameValue, setRenameValue] = useState('');
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
-  const suggestedPrompts = aiMockService.getSuggestedPrompts();
+  // FastAPI exposes predictions/RAG/vision only: no conversation endpoint.
+  const suggestedPrompts = API_MODE ? [] : aiMockService.getSuggestedPrompts();
 
   const scrollToBottom = () => messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
 
   const loadConversations = async () => {
+    if (API_MODE) {
+      setConversations([]);
+      setActiveConv(null);
+      setLoading(false);
+      return;
+    }
     if (!user) return;
     const convs = await aiMockService.listConversations(user.id);
     setConversations(convs);
@@ -147,11 +158,18 @@ export default function AICopilot() {
 
   useEffect(() => { loadConversations(); }, [user]);
   useEffect(() => {
+    if (API_MODE) {
+      projectsService.getAll().then(setProjects).catch(() => setProjects([]));
+      return;
+    }
     projectsMockService.getAll().then(setProjects).catch(() => setProjects([]));
   }, []);
   useEffect(() => { scrollToBottom(); }, [activeConv?.messages]);
 
+  const apiOnlyNotice = () => toast.info('Conversations indisponibles en mode API : FastAPI ne expose pas cet endpoint.');
+
   const createConversation = async () => {
+    if (API_MODE) { apiOnlyNotice(); return; }
     if (!user || !canUse) { toast.error('Utilisation du copilot non autorisée'); return; }
     const conv = await aiMockService.createConversation(user.id);
     setConversations(prev => [conv, ...prev]);
@@ -159,6 +177,7 @@ export default function AICopilot() {
   };
 
   const deleteConversation = async () => {
+    if (API_MODE) { apiOnlyNotice(); setDeleteId(null); return; }
     if (!deleteId || !canUse) { toast.error('Suppression non autorisée'); return; }
     const id = deleteId;
     await aiMockService.deleteConversation(id);
@@ -175,6 +194,7 @@ export default function AICopilot() {
   };
 
   const commitRename = async (id: string) => {
+    if (API_MODE) { apiOnlyNotice(); setRenamingId(null); return; }
     if (!canUse) { toast.error('Renommage non autorisé'); return; }
     try {
       const updated = await aiMockService.renameConversation(id, renameValue);
@@ -191,6 +211,7 @@ export default function AICopilot() {
   };
 
   const sendMessage = async (content: string) => {
+    if (API_MODE) { apiOnlyNotice(); return; }
     if (!content.trim() || sending) return;
     if (!canUse) { toast.error('Utilisation du copilot non autorisée'); return; }
     let conv = activeConv;
@@ -235,11 +256,13 @@ export default function AICopilot() {
               <Bot className="w-4 h-4 text-primary" />
               <span className="text-sm font-semibold">AI Copilot</span>
             </div>
-            <Can permission="ai.use" disabledHint="Utilisation du copilot non autorisée">
-              <button onClick={createConversation} className="p-1.5 rounded-lg hover:bg-muted/50 text-muted-foreground" title="Nouvelle conversation">
-                <Plus className="w-4 h-4" />
-              </button>
-            </Can>
+            {!API_MODE && (
+              <Can permission="ai.use" disabledHint="Utilisation du copilot non autorisée">
+                <button onClick={createConversation} className="p-1.5 rounded-lg hover:bg-muted/50 text-muted-foreground" title="Nouvelle conversation">
+                  <Plus className="w-4 h-4" />
+                </button>
+              </Can>
+            )}
           </div>
           <div className="flex-1 overflow-y-auto py-2 px-2">
             {loading ? (
@@ -299,7 +322,9 @@ export default function AICopilot() {
           </div>
           <div className="px-3 py-2 border-t border-border">
             <p className="text-[9px] text-muted-foreground text-center">SmartSite AI Copilot v2.4</p>
-            <p className="text-[9px] text-muted-foreground text-center">Simulation locale · règles déterministes</p>
+            <p className="text-[9px] text-muted-foreground text-center">
+              {API_MODE ? 'Mode API · conversations non exposées' : 'Simulation locale · règles déterministes'}
+            </p>
           </div>
         </div>
 
@@ -318,7 +343,11 @@ export default function AICopilot() {
                 <p className="text-sm font-semibold">SmartSite AI Copilot</p>
                 <div className="flex items-center gap-1">
                   <div className="w-1.5 h-1.5 rounded-full bg-green-400" />
-                  <p className="text-[10px] text-muted-foreground">Simulation locale · données de démonstration</p>
+                  <p className="text-[10px] text-muted-foreground">
+                    {API_MODE
+                      ? 'Mode API · utilisez RAG, Prédictions ou Vision IA'
+                      : 'Simulation locale · données de démonstration'}
+                  </p>
                 </div>
               </div>
             </div>
@@ -344,7 +373,11 @@ export default function AICopilot() {
                     <Bot className="w-8 h-8 text-purple-400" />
                   </div>
                   <h2 className="font-bold text-lg mb-1">SmartSite AI Copilot</h2>
-                  <p className="text-sm text-muted-foreground max-w-sm">Posez-moi n'importe quelle question sur vos projets de construction, matériaux, équipes ou incidents.</p>
+                  <p className="text-sm text-muted-foreground max-w-sm">
+                    {API_MODE
+                      ? 'Les conversations ne sont pas exposées par le service IA. Consultez les pages RAG, Prédictions et Vision IA pour exploiter les endpoints réels.'
+                      : "Posez-moi n'importe quelle question sur vos projets de construction, matériaux, équipes ou incidents."}
+                  </p>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full max-w-lg">
                   {suggestedPrompts.slice(0, 4).map(prompt => (
@@ -402,8 +435,10 @@ export default function AICopilot() {
                   value={input}
                   onChange={e => setInput(e.target.value)}
                   onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(input); } }}
-                  placeholder={canUse ? 'Posez votre question... (Entrée pour envoyer)' : 'Accès au copilot non autorisé'}
-                  disabled={!canUse}
+                  placeholder={API_MODE
+                    ? 'Conversations indisponibles en mode API'
+                    : canUse ? 'Posez votre question... (Entrée pour envoyer)' : 'Accès au copilot non autorisé'}
+                  disabled={API_MODE || !canUse}
                   rows={1}
                   className="w-full px-4 py-2.5 rounded-xl bg-muted/40 border border-border text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary/40 resize-none"
                   style={{ minHeight: '44px', maxHeight: '120px' }}
@@ -411,7 +446,7 @@ export default function AICopilot() {
               </div>
               <button
                 onClick={() => sendMessage(input)}
-                disabled={!canUse || !input.trim() || sending}
+                disabled={API_MODE || !canUse || !input.trim() || sending}
                 className="w-11 h-11 rounded-xl bg-primary text-primary-foreground flex items-center justify-center hover:bg-primary/90 disabled:opacity-40 transition-colors flex-shrink-0"
               >
                 {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}

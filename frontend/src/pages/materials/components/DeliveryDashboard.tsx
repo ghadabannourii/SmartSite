@@ -14,7 +14,14 @@ import {
 import { deliveryTrackingService, type DeliveryOrder } from '@/services/mock/delivery-tracking.service';
 import { MOCK_SUPPLIERS } from '@/mocks/suppliers.mock';
 import { MOCK_PROJECTS } from '@/mocks/projects.mock';
+import { isApiMode } from '@/lib/auth-config';
 import { cn } from '@/lib/utils';
+
+const API_MODE = isApiMode();
+const EMPTY_STATS = {
+  total: 0, pending: 0, inTransit: 0, delivered: 0, delayed: 0,
+  totalDistanceKm: 0, avgDurationMin: 0, activeSites: 0,
+};
 
 // ── Leaflet icons ─────────────────────────────────────────
 const mkIcon = (emoji: string, size = 30) => L.divIcon({
@@ -159,17 +166,19 @@ interface Props {
 
 export function DeliveryDashboard({ onClose, onOpenOrder }: Props) {
   const [orders, setOrders] = useState<DeliveryOrder[]>([]);
-  const [stats, setStats] = useState(deliveryTrackingService.getStats());
+  const [stats, setStats] = useState(API_MODE ? EMPTY_STATS : deliveryTrackingService.getStats());
   const [tab, setTab] = useState<'map' | 'list' | 'sites'>('map');
   const [selectedOrder, setSelectedOrder] = useState<DeliveryOrder | null>(null);
   const refreshRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const load = () => {
+    if (API_MODE) return;
     setOrders(deliveryTrackingService.getAll());
     setStats(deliveryTrackingService.getStats());
   };
 
   useEffect(() => {
+    if (API_MODE) return;
     load();
     refreshRef.current = setInterval(load, 1200);
     return () => { if (refreshRef.current) clearInterval(refreshRef.current); };
@@ -212,6 +221,23 @@ export function DeliveryDashboard({ onClose, onOpenOrder }: Props) {
     { id: 'list', label: 'Liste des commandes', icon: <List className="w-4 h-4" /> },
     { id: 'sites', label: 'Sites & Fournisseurs', icon: <Building2 className="w-4 h-4" /> },
   ] as const;
+
+  if (API_MODE) {
+    return (
+      <div className="fixed inset-0 z-[1000] bg-background flex items-center justify-center p-6">
+        <div className="glass-card max-w-md w-full p-6 text-center space-y-3">
+          <Truck className="w-10 h-10 mx-auto text-muted-foreground" />
+          <h2 className="font-bold text-lg">Suivi de livraison indisponible en mode API</h2>
+          <p className="text-sm text-muted-foreground">
+            Le suivi temps réel, la position des camions et le paiement sont simulés localement. Le backend expose les livraisons et leur réception, mais pas ce suivi. Consultez la page Achats pour les livraisons réelles.
+          </p>
+          <button onClick={onClose} className="px-4 py-2 rounded-xl bg-primary text-primary-foreground text-sm font-medium">
+            Fermer
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="fixed inset-0 z-[1000] bg-background flex flex-col overflow-hidden">

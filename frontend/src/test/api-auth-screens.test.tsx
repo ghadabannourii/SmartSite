@@ -131,7 +131,7 @@ describe('Login — parcours OTP réel', () => {
     });
     expect(screen.getByText('s***@smartsite.tn')).toBeInTheDocument();
     expect(screen.queryByPlaceholderText('votre@email.tn')).toBeNull();
-    expect(screen.getByRole('button', { name: /Renvoyer dans 60 s/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Renvoyer dans \d+ s/ })).toBeDisabled();
     expect(api.login).toHaveBeenCalledWith('sara@smartsite.tn', 'Strong@2026!');
     expect(useAuthStore.getState().isAuthenticated).toBe(false);
   });
@@ -353,8 +353,8 @@ describe('Settings — comportement API', () => {
 
     render(<MemoryRouter><Settings /></MemoryRouter>);
 
-    expect(await screen.findByText(/étape 3/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Enregistrer/ })).toBeDisabled();
+    expect(await screen.findByText(/Mise à jour via PATCH \/users/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Enregistrer/ })).not.toBeDisabled();
     expect(screen.queryByText('Demo@2026')).toBeNull();
 
     // Radix Tabs activates on mousedown (automatic activation mode).

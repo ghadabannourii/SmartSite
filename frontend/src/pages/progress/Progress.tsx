@@ -21,7 +21,7 @@ import {
 } from '@/services/progress.service';
 import { planningService } from '@/services/planning.service';
 import { projectsService } from '@/services/projects.service';
-import { materialsMockService } from '@/services/mock/materials.mock-service';
+import { materialsService } from '@/services/materials.service';
 import { isApiMode } from '@/lib/auth-config';
 import { useAuthStore } from '@/stores/auth-store';
 import type { Material, Project, StockMovement, Task } from '@/types';
@@ -176,7 +176,11 @@ function ReportDetailsDialog({ open, report, tasks, materials, movements, histor
             <div>
               <h4 className="text-sm font-medium mb-2">Matériaux consommés</h4>
               {movements.length === 0 ? (
-                <p className="text-xs text-muted-foreground">Aucune consommation de matériau liée.</p>
+                <p className="text-xs text-muted-foreground">
+                  {isApiMode()
+                    ? 'Matériaux liés indisponibles via l’API (aucun endpoint dédié).'
+                    : 'Aucune consommation de matériau liée.'}
+                </p>
               ) : (
                 <ul className="space-y-1">
                   {movements.map(m => (
@@ -238,12 +242,12 @@ export default function Progress() {
     setError(null);
     try {
       const [projs, tks, reps, mats, progressStats] = await Promise.all([
-        projectsService.getAll(),
-        planningService.getAll(),
-        progressService.listProgress(),
-        // No materials API adapter in this batch: never mix demo ids into API mode.
-        isApiMode() ? Promise.resolve([] as Material[]) : materialsMockService.getAll(),
-        progressService.getStats(),
+        projectsService.getAll().catch(() => [] as Project[]),
+        planningService.getAll().catch(() => [] as Task[]),
+        progressService.listProgress().catch(() => [] as StoredProgressUpdate[]),
+        // The facade reads real /materials/all in API mode and localStorage in demo.
+        materialsService.getAll().catch(() => [] as Material[]),
+        progressService.getStats().catch(() => ({ total: 0, validated: 0, pending: 0, averageProgress: 0 })),
       ]);
       setProjects(projs); setTasks(tks); setReports(reps); setMaterials(mats); setStats(progressStats);
     } catch (err: unknown) {
@@ -252,7 +256,7 @@ export default function Progress() {
       setLoading(false);
     }
   };
-  useEffect(() => { load(); }, []);
+  useEffect(() => { void load(); }, []);
 
   const projName = (id?: string) => projects.find(p => p.id === id)?.name ?? '—';
 

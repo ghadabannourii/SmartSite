@@ -9,8 +9,8 @@
 // The backend scopes every read/write to the authenticated recipient, so the
 // facade never sends a demo `u1` id. The frontend type uses `userId` where the
 // API exposes `recipientId`; that mapping happens here, once.
-// Admin-only POST /notifications is deliberately not exposed to the UI.
-// No localStorage and no invented endpoint.
+// Admin-only POST /notifications is exposed through the facade only where the
+// UI holds notifications.manage. No localStorage and no invented endpoint.
 // ============================================================
 import { apiRequest, ApiError } from '@/lib/api';
 import { toPaginated } from './pagination';
@@ -129,6 +129,22 @@ export const notificationsApiService = {
 
   async deleteAll(): Promise<void> {
     await apiRequest('/notifications/all', { method: 'DELETE' });
+  },
+
+  /** Admin-only POST /notifications; the caller must hold notifications.manage. */
+  async create(payload: Omit<Notification, 'id' | 'read' | 'createdAt'>): Promise<Notification> {
+    const raw = await apiRequest<Record<string, unknown>>('/notifications', {
+      method: 'POST',
+      body: {
+        title: payload.title,
+        message: payload.message,
+        category: payload.category,
+        priority: payload.priority,
+        recipientId: payload.userId,
+        ...(payload.link ? { link: payload.link } : {}),
+      },
+    });
+    return mapApiNotification(raw);
   },
 
   /** A 404 is a normal outcome after a concurrent deletion. */

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect } from 'react';
 import { ClipboardList, Download, Eye } from 'lucide-react';
 import DashboardLayout from '@/components/dashboard/DashboardLayout';
 import { PageHeader } from '@/components/common/PageHeader';
@@ -7,10 +7,12 @@ import { DataTable, type Column } from '@/components/common/DataTable';
 import { Field, TextInput } from '@/components/common/FormFields';
 import { Can } from '@/components/common/PermissionGate';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
-import { auditMockService } from '@/services/mock/audit.mock-service';
+import { isApiMode } from '@/lib/auth-config';
+import { auditService } from '@/services/audit.service';
+import { usersService } from '@/services/users.service';
 import { usersMockService } from '@/services/mock/users.mock-service';
 import { currentUserId } from '@/services/mock/current-user';
-import type { AuditLog } from '@/types';
+import type { AuditLog, User } from '@/types';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 
@@ -32,7 +34,19 @@ export default function AuditLogs() {
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [modules, setModules] = useState<string[]>([]);
-  const userMap = usersMockService.peekAll();
+  const [apiUsers, setApiUsers] = useState<User[]>([]);
+  const userMap = isApiMode() ? apiUsers : usersMockService.peekAll();
+
+  useEffect(() => {
+    if (!isApiMode()) return;
+    let cancelled = false;
+    usersService.list({ pageSize: 100 }).then((res) => {
+      if (!cancelled) setApiUsers(res.data);
+    }).catch(() => {
+      if (!cancelled) setApiUsers([]);
+    });
+    return () => { cancelled = true; };
+  }, []);
 
   const [search, setSearch] = useState('');
   const [moduleFilter, setModuleFilter] = useState('');
@@ -45,9 +59,10 @@ export default function AuditLogs() {
   const pageSize = 20;
   const [detail, setDetail] = useState<AuditLog | null>(null);
 
-  const load = useCallback(async () => {
+  useEffect(() => {
+    let cancelled = false;
     setLoading(true);
-    const res = await auditMockService.list({
+    auditService.list({
       search: search || undefined,
       module: moduleFilter || undefined,
       action: actionFilter || undefined,
@@ -56,16 +71,22 @@ export default function AuditLogs() {
       from: fromDate || undefined,
       to: toDate || undefined,
       page, pageSize,
+    }).then((res) => {
+      if (cancelled) return;
+      setLogs(res.data);
+      setTotal(res.total);
+      setLoading(false);
     });
-    setLogs(res.data);
-    setTotal(res.total);
-    setLoading(false);
+    return () => { cancelled = true; };
   }, [search, moduleFilter, actionFilter, severityFilter, userFilter, fromDate, toDate, page]);
 
-  useEffect(() => { load(); }, [load]);
   useEffect(() => {
-    auditMockService.modules().then(setModules);
+    let cancelled = false;
+    auditService.modules().then((values) => {
+      if (!cancelled) setModules(values);
+    });
     setPage(1);
+    return () => { cancelled = true; };
   }, []);
 
   const userName = (id: string) => {
@@ -75,13 +96,13 @@ export default function AuditLogs() {
 
   const handleExport = async () => {
     // Re-fetch full (unpaged) result set matching the current filters for export.
-    const res = await auditMockService.list({
+    const res = await auditService.list({
       search: search || undefined, module: moduleFilter || undefined, action: actionFilter || undefined,
       severity: (severityFilter || undefined) as AuditLog['severity'] | undefined,
       userId: userFilter || undefined, from: fromDate || undefined, to: toDate || undefined,
       page: 1, pageSize: total || 1,
     });
-    const csv = auditMockService.toCsv(res.data);
+    const csv = auditService.toCsv(res.data);
     const blob = new Blob(['' + csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -89,10 +110,12 @@ export default function AuditLogs() {
     a.download = `audit-logs-${new Date().toISOString().split('T')[0]}.csv`;
     a.click();
     URL.revokeObjectURL(url);
-    await auditMockService.log({
-      userId: currentUserId(), action: 'EXPORT', module: 'Audit', resourceId: undefined, resourceType: 'AuditLog',
-      description: `Export CSV du journal (${res.data.length} entrées)`, severity: 'info',
-    });
+    if (!isApiMode()) {
+      await auditService.log({
+        userId: currentUserId(), action: 'EXPORT', module: 'Audit', resourceId: undefined, resourceType: 'AuditLog',
+        description: `Export CSV du journal (${res.data.length} entrées)`, severity: 'info',
+      });
+    }
     toast.success('Journal exporté en CSV');
   };
 

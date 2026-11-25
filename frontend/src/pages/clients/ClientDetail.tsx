@@ -9,12 +9,24 @@ import { StatusBadge } from '@/components/common/StatusBadge';
 import { PageSkeleton } from '@/components/common/LoadingSkeleton';
 import { Can } from '@/components/common/PermissionGate';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { clientsMockService } from '@/services/mock/clients.mock-service';
-import { projectsMockService } from '@/services/mock/projects.mock-service';
-import { procurementMockService } from '@/services/mock/procurement.mock-service';
-import { usersMockService } from '@/services/mock/users.mock-service';
+import { clientsService } from '@/services/clients.service';
+import { projectsService } from '@/services/projects.service';
+import { procurementService } from '@/services/procurement.service';
+import { usersService } from '@/services/users.service';
+import { isApiMode } from '@/lib/auth-config';
 import ClientForm from './ClientForm';
 import type { Client, Project, PurchaseOrder, User } from '@/types';
+
+/** Real /users records only; demo keeps its synchronous local directory. */
+async function listApiUsers(): Promise<User[]> {
+  const first = await usersService.list({ page: 1, pageSize: 100 });
+  const rows = [...first.data];
+  for (let page = 2; page <= first.totalPages; page += 1) {
+    const next = await usersService.list({ page, pageSize: 100 });
+    rows.push(...next.data);
+  }
+  return rows;
+}
 
 function paymentLabel(po: PurchaseOrder): { label: string; status: string } {
   if (po.status === 'DELIVERED') return { label: 'Payé', status: 'DELIVERED' };
@@ -36,20 +48,37 @@ export default function ClientDetail() {
 
   useEffect(() => {
     if (!id) return;
-    clientsMockService.getById(id).then(async c => {
+    let active = true;
+    void clientsService.getById(id).then(async c => {
+      if (!active) return;
       setClient(c);
       if (!c) { setLoading(false); return; }
       const [allProjects, allPOs] = await Promise.all([
-        projectsMockService.getAll(),
-        procurementMockService.getAllPOs(),
+        projectsService.getAll().catch(() => [] as Project[]),
+        procurementService.getAllPOs().catch(() => [] as PurchaseOrder[]),
       ]);
+      if (!active) return;
       const clientProjects = allProjects.filter(p => p.clientId === c.id || c.projectIds.includes(p.id));
       const projectIds = new Set(clientProjects.map(p => p.id));
       setProjects(clientProjects);
       setOrders(allPOs.filter(po => po.projectId && projectIds.has(po.projectId)));
-      setUsers(usersMockService.peekAll());
+      if (isApiMode()) {
+        const apiUsers = await listApiUsers().catch(() => [] as User[]);
+        if (!active) return;
+        setUsers(apiUsers);
+      } else {
+        setUsers(usersService.peekAll());
+      }
+      setLoading(false);
+    }).catch(() => {
+      if (!active) return;
+      setClient(null);
+      setProjects([]);
+      setOrders([]);
+      setUsers([]);
       setLoading(false);
     });
+    return () => { active = false; };
   }, [id, reloadKey]);
 
   if (loading) return <DashboardLayout><PageSkeleton /></DashboardLayout>;
@@ -190,23 +219,27 @@ export default function ClientDetail() {
             </div>
             <ReceiptText className="w-8 h-8 text-primary/60" />
           </div>
-          <div className="space-y-3">
-            {orders.map(o => {
-              const pay = paymentLabel(o);
-              const project = projects.find(p => p.id === o.projectId);
-              return (
-                <div key={o.id} className="glass-card p-4 flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-lg bg-muted/30 flex items-center justify-center"><ReceiptText className="w-4 h-4 text-muted-foreground" /></div>
-                  <div className="flex-1 min-w-0">
-                    <p className="font-medium text-sm truncate">{o.reference} · {project?.name ?? '—'}</p>
-                    <p className="text-xs text-muted-foreground">{o.createdAt.slice(0, 10)} · {o.totalAmount.toLocaleString('fr-FR')} DT TTC</p>
+          {isApiMode() ? (
+            <p className="text-muted-foreground text-sm text-center py-8">Historique des paiements indisponible en mode API (aucun endpoint dédié).</p>
+          ) : (
+            <div className="space-y-3">
+              {orders.map(o => {
+                const pay = paymentLabel(o);
+                const project = projects.find(p => p.id === o.projectId);
+                return (
+                  <div key={o.id} className="glass-card p-4 flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-lg bg-muted/30 flex items-center justify-center"><ReceiptText className="w-4 h-4 text-muted-foreground" /></div>
+                    <div className="flex-1 min-w-0">
+                      <p className="font-medium text-sm truncate">{o.reference} · {project?.name ?? '—'}</p>
+                      <p className="text-xs text-muted-foreground">{o.createdAt.slice(0, 10)} · {o.totalAmount.toLocaleString('fr-FR')} DT TTC</p>
+                    </div>
+                    <StatusBadge status={pay.status} label={pay.label} size="sm" />
                   </div>
-                  <StatusBadge status={pay.status} label={pay.label} size="sm" />
-                </div>
-              );
-            })}
-            {orders.length === 0 && <p className="text-muted-foreground text-sm text-center py-8">Historique de paiement indisponible (aucune commande)</p>}
-          </div>
+                );
+              })}
+              {orders.length === 0 && <p className="text-muted-foreground text-sm text-center py-8">Historique de paiement indisponible (aucune commande)</p>}
+            </div>
+          )}
         </TabsContent>
       </Tabs>
 

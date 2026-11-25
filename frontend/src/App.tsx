@@ -7,6 +7,7 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-route
 import { isApiMode } from '@/lib/auth-config';
 import { routeGuard } from '@/constants/route-access';
 import { permissionsFor, useAuthStore } from '@/stores/auth-store';
+import { usePermissionsStore } from '@/stores/permissions-store';
 import { homePathFor } from '@/utils/home-route';
 import type { Permission, UserRole } from '@/types';
 import { PageSkeleton } from '@/components/common/LoadingSkeleton';
@@ -123,10 +124,18 @@ export function SessionBootstrap({ children }: { children: React.ReactNode }) {
   const isRestoring = useAuthStore(s => s.isRestoring);
   const restoreSession = useAuthStore(s => s.restoreSession);
   const apiMode = isApiMode();
+  const user = useAuthStore(s => s.user);
+  const reloadPermissions = usePermissionsStore(s => s.reload);
 
   useEffect(() => {
     if (apiMode && isRestoring) void restoreSession();
   }, [apiMode, isRestoring, restoreSession]);
+
+  useEffect(() => {
+    // API mode: the editable admin matrix is fetched from /permissions once a
+    // session exists. Guards themselves keep trusting /auth/me permissions.
+    if (apiMode && (user?.permissions ?? []).includes('permissions.read')) void reloadPermissions();
+  }, [apiMode, user, reloadPermissions]);
 
   if (apiMode && isRestoring) {
     return (

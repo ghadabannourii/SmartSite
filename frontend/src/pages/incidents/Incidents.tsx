@@ -13,10 +13,12 @@ import { Field, FieldGrid, FormActions, SelectInput, TextArea, TextInput } from 
 import { Can } from '@/components/common/PermissionGate';
 import { MapView } from '@/components/common/MapView';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
-import { incidentsMockService, type IncidentOverdueAlert } from '@/services/mock/incidents.mock-service';
-import { projectsMockService } from '@/services/mock/projects.mock-service';
+import { incidentsService, type IncidentOverdueAlert } from '@/services/incidents.service';
+import { projectsService } from '@/services/projects.service';
+import { usersService } from '@/services/users.service';
 import { usersMockService } from '@/services/mock/users.mock-service';
 import { currentUserId } from '@/services/mock/current-user';
+import { isApiMode } from '@/lib/auth-config';
 import type { Incident, IncidentCategory, IncidentSeverity, Project, User } from '@/types';
 import { toast } from 'sonner';
 
@@ -111,7 +113,7 @@ function DeclareIncidentDialog({ open, onOpenChange, projects, actors, allIncide
             status: 'pending' as const,
           }]
         : [];
-      const incident = await incidentsMockService.create({
+      const incident = await incidentsService.create({
         reference: nextReference(allIncidents),
         title: draft.title.trim(),
         description: draft.description.trim(),
@@ -239,10 +241,10 @@ export default function Incidents() {
     setError(null);
     try {
       const [result, s, all, overdue] = await Promise.all([
-        incidentsMockService.list({ page, pageSize: 10, search, severity: severityFilter || undefined, status: statusFilter || undefined, category: categoryFilter || undefined, projectId: projectFilter || undefined }),
-        incidentsMockService.getStats(),
-        incidentsMockService.list({ pageSize: 500 }).then(r => r.data),
-        incidentsMockService.notifyOverdueAlerts(),
+        incidentsService.list({ page, pageSize: 10, search, severity: severityFilter || undefined, status: statusFilter || undefined, category: categoryFilter || undefined, projectId: projectFilter || undefined }),
+        incidentsService.getStats(),
+        incidentsService.list({ pageSize: 500 }).then(r => r.data),
+        incidentsService.notifyOverdueAlerts(),
       ]);
       if (!mountedRef.current) return;
       setIncidents(result.data);
@@ -261,10 +263,16 @@ export default function Incidents() {
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
     let active = true;
-    projectsMockService.getAll()
+    projectsService.getAll()
       .then(list => { if (active) setProjects(list); })
       .catch(() => { if (active) setProjects([]); });
-    setActors(usersMockService.peekAll().filter(u => u.status === 'active'));
+    if (isApiMode()) {
+      usersService.list({ pageSize: 100, status: 'active' })
+        .then(page => { if (active) setActors(page.data); })
+        .catch(() => { if (active) setActors([]); });
+    } else {
+      setActors(usersMockService.peekAll().filter(u => u.status === 'active'));
+    }
     return () => { active = false; };
   }, []);
 
@@ -280,7 +288,7 @@ export default function Incidents() {
   const handleDelete = async () => {
     if (!deleteTarget) return;
     try {
-      await incidentsMockService.delete(deleteTarget.id);
+      await incidentsService.delete(deleteTarget.id);
       toast.success('Incident supprimé');
       setDeleteTarget(null);
       load();

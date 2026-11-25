@@ -18,7 +18,9 @@ import { Can } from '@/components/common/PermissionGate';
 import { usePermission } from '@/hooks/usePermission';
 import { useAuthStore } from '@/stores/auth-store';
 import { usePermissionsStore, effectivePermissions } from '@/stores/permissions-store';
-import { auditMockService } from '@/services/mock/audit.mock-service';
+import { isApiMode } from '@/lib/auth-config';
+import { auditService } from '@/services/audit.service';
+import { usersService } from '@/services/users.service';
 import { usersMockService } from '@/services/mock/users.mock-service';
 import { PERMISSION_GROUPS, SENSITIVE_PERMISSIONS, ACTION_LABELS } from '@/constants/permission-catalog';
 import { ROLE_LABELS, ROLE_COLORS } from '@/constants/permissions';
@@ -107,7 +109,7 @@ function MatrixTab() {
   const [traces, setTraces] = useState<AuditLog[]>([]);
 
   useEffect(() => {
-    auditMockService.list({ module: 'Permissions', pageSize: 6 }).then(r => setTraces(r.data));
+    auditService.list({ module: 'Permissions', pageSize: 6 }).then(r => setTraces(r.data)).catch(() => setTraces([]));
   }, [matrix, overrides]);
 
   const groups = useMemo(() => {
@@ -385,7 +387,19 @@ function UsersTab() {
   const [revoked, setRevoked] = useState<Permission[]>([]);
   const [query, setQuery] = useState('');
 
-  useEffect(() => { setUsers(usersMockService.peekAll()); }, []);
+  useEffect(() => {
+    if (!isApiMode()) {
+      setUsers(usersMockService.peekAll());
+      return;
+    }
+    let cancelled = false;
+    usersService.list({ pageSize: 100 }).then((res) => {
+      if (!cancelled) setUsers(res.data);
+    }).catch(() => {
+      if (!cancelled) setUsers([]);
+    });
+    return () => { cancelled = true; };
+  }, []);
 
   const selected = users.find(u => u.id === selectedId) ?? null;
   const override = overrides.find(o => o.userId === selectedId);

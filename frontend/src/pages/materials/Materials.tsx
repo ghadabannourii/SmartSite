@@ -27,17 +27,21 @@ import { useModulePermissions } from '@/hooks/usePermission';
 import { Field, FieldGrid, FormActions, SelectInput, TextArea, TextInput } from '@/components/common/FormFields';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { materialsMockService, availableStock, type StockAlert } from '@/services/mock/materials.mock-service';
-import { projectsMockService } from '@/services/mock/projects.mock-service';
+import { availableStock, materialsService, type StockAlert } from '@/services/materials.service';
+import { projectsService } from '@/services/projects.service';
+import { suppliersService } from '@/services/suppliers.service';
 import { MOCK_SUPPLIERS } from '@/mocks/suppliers.mock';
 import { MOCK_WAREHOUSES } from '@/mocks/warehouses.mock';
+import { isApiMode } from '@/lib/auth-config';
 import { useAuthStore } from '@/stores/auth-store';
 import type {
   Material, MaterialCategory, MaterialUnit, MovementType, Project,
-  StockMovement, Warehouse,
+  StockMovement, Supplier, Warehouse,
 } from '@/types';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
+
+const API_MODE = isApiMode();
 
 const CATEGORY_LABELS: Record<MaterialCategory, string> = {
   concrete: 'Béton', steel: 'Acier', wood: 'Bois', electrical: 'Électricité',
@@ -76,6 +80,34 @@ function occupancyPct(w: Warehouse): number {
   return w.capacity > 0 ? Math.round((w.currentUsage / w.capacity) * 100) : 0;
 }
 
+/** Demo keeps the static mock references; API mode loads real reference data. */
+function useReferenceData() {
+  const [suppliers, setSuppliers] = useState<Supplier[]>(API_MODE ? [] : MOCK_SUPPLIERS);
+  const [warehouses, setWarehouses] = useState<Warehouse[]>(API_MODE ? [] : MOCK_WAREHOUSES);
+
+  useEffect(() => {
+    if (!API_MODE) return;
+    let active = true;
+    void Promise.all([
+      suppliersService.getAll().catch(() => [] as Supplier[]),
+      materialsService.listWarehouses().catch(() => [] as Warehouse[]),
+    ])
+      .then(([nextSuppliers, nextWarehouses]) => {
+        if (!active) return;
+        setSuppliers(nextSuppliers);
+        setWarehouses(nextWarehouses);
+      })
+      .catch(() => {
+        if (!active) return;
+        setSuppliers([]);
+        setWarehouses([]);
+      });
+    return () => { active = false; };
+  }, []);
+
+  return { suppliers, warehouses };
+}
+
 // ─── Catalogue form ────────────────────────────────────────────
 const materialSchema = z.object({
   code: z.string().min(3, 'Code trop court'),
@@ -101,8 +133,9 @@ const EMPTY_MATERIAL: MaterialForm = {
   currentStock: 0, reservedStock: 0, minimumStock: 0, maximumStock: 0, supplierId: '', warehouseId: '', specifications: '',
 };
 
-function MaterialDialog({ open, onOpenChange, initial, onSaved }: {
-  open: boolean; onOpenChange: (o: boolean) => void; initial: Material | null; onSaved: () => void;
+function MaterialDialog({ open, onOpenChange, initial, suppliers, warehouses, onSaved }: {
+  open: boolean; onOpenChange: (o: boolean) => void; initial: Material | null;
+  suppliers: Supplier[]; warehouses: Warehouse[]; onSaved: () => void;
 }) {
   const [form, setForm] = useState<MaterialForm>(EMPTY_MATERIAL);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -120,9 +153,9 @@ function MaterialDialog({ open, onOpenChange, initial, onSaved }: {
         warehouseId: initial.warehouseId, specifications: initial.specifications ?? '',
       });
     } else {
-      setForm({ ...EMPTY_MATERIAL, supplierId: MOCK_SUPPLIERS[0]?.id ?? '', warehouseId: MOCK_WAREHOUSES[0]?.id ?? '' });
+      setForm({ ...EMPTY_MATERIAL, supplierId: suppliers[0]?.id ?? '', warehouseId: warehouses[0]?.id ?? '' });
     }
-  }, [open, initial]);
+  }, [open, initial, suppliers, warehouses]);
 
   const set = <K extends keyof MaterialForm>(key: K, value: MaterialForm[K]) => {
     setForm(f => ({ ...f, [key]: value }));
@@ -157,8 +190,8 @@ function MaterialDialog({ open, onOpenChange, initial, onSaved }: {
         warehouseId: parsed.data.warehouseId,
         specifications: parsed.data.specifications || undefined,
       };
-      if (isEdit && initial) await materialsMockService.update(initial.id, payload);
-      else await materialsMockService.create(payload);
+      if (isEdit && initial) await materialsService.update(initial.id, payload);
+      else await materialsService.create(payload);
       toast.success(isEdit ? 'Matériau mis à jour' : 'Matériau créé');
       onSaved();
       onOpenChange(false);
@@ -212,10 +245,10 @@ function MaterialDialog({ open, onOpenChange, initial, onSaved }: {
           </Field>
           <FieldGrid>
             <Field label="Fournisseur" required error={errors.supplierId}>
-              <SelectInput value={form.supplierId} onChange={e => set('supplierId', e.target.value)} placeholder="Choisir…" options={MOCK_SUPPLIERS.map(s => ({ value: s.id, label: s.name }))} invalid={!!errors.supplierId} />
+              <SelectInput value={form.supplierId} onChange={e => set('supplierId', e.target.value)} placeholder="Choisir…" options={suppliers.map(s => ({ value: s.id, label: s.name }))} invalid={!!errors.supplierId} />
             </Field>
             <Field label="Entrepôt" required error={errors.warehouseId}>
-              <SelectInput value={form.warehouseId} onChange={e => set('warehouseId', e.target.value)} placeholder="Choisir…" options={MOCK_WAREHOUSES.map(w => ({ value: w.id, label: w.name }))} invalid={!!errors.warehouseId} />
+              <SelectInput value={form.warehouseId} onChange={e => set('warehouseId', e.target.value)} placeholder="Choisir…" options={warehouses.map(w => ({ value: w.id, label: w.name }))} invalid={!!errors.warehouseId} />
             </Field>
           </FieldGrid>
           <Field label="Spécifications">
@@ -229,8 +262,8 @@ function MaterialDialog({ open, onOpenChange, initial, onSaved }: {
 }
 
 // ─── Movement form ─────────────────────────────────────────────
-function MovementDialog({ open, onOpenChange, materials, defaultMaterialId, defaultWarehouseId, defaultType, onSaved }: {
-  open: boolean; onOpenChange: (o: boolean) => void; materials: Material[];
+function MovementDialog({ open, onOpenChange, materials, warehouses, defaultMaterialId, defaultWarehouseId, defaultType, onSaved }: {
+  open: boolean; onOpenChange: (o: boolean) => void; materials: Material[]; warehouses: Warehouse[];
   defaultMaterialId?: string; defaultWarehouseId?: string; defaultType?: MovementType; onSaved: () => void;
 }) {
   const { user } = useAuthStore();
@@ -246,7 +279,13 @@ function MovementDialog({ open, onOpenChange, materials, defaultMaterialId, defa
   const [saving, setSaving] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
 
-  useEffect(() => { projectsMockService.getAll().then(setProjects); }, []);
+  useEffect(() => {
+    let active = true;
+    void projectsService.getAll()
+      .then(rows => { if (active) setProjects(rows); })
+      .catch(() => { if (active) setProjects([]); });
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -259,8 +298,8 @@ function MovementDialog({ open, onOpenChange, materials, defaultMaterialId, defa
     setMaterialId(mat?.id ?? '');
     setMovementType(defaultType ?? 'IN');
     setQuantity(1);
-    setWarehouseId(defaultWarehouseId ?? mat?.warehouseId ?? MOCK_WAREHOUSES[0]?.id ?? '');
-  }, [open, defaultMaterialId, defaultWarehouseId, defaultType, materials]);
+    setWarehouseId(defaultWarehouseId ?? mat?.warehouseId ?? warehouses[0]?.id ?? '');
+  }, [open, defaultMaterialId, defaultWarehouseId, defaultType, materials, warehouses]);
 
   const selected = materials.find(m => m.id === materialId);
 
@@ -284,7 +323,7 @@ function MovementDialog({ open, onOpenChange, materials, defaultMaterialId, defa
 
     setSaving(true);
     try {
-      await materialsMockService.recordMovement({
+      await materialsService.recordMovement({
         materialId: selected.id,
         movementType,
         quantity: movementType === 'ADJUSTMENT' ? quantity : Math.abs(quantity),
@@ -293,7 +332,7 @@ function MovementDialog({ open, onOpenChange, materials, defaultMaterialId, defa
         warehouseId,
         destinationWarehouseId: movementType === 'TRANSFER' ? destinationWarehouseId : undefined,
         projectId: projectId || undefined,
-        userId: user?.id ?? 'u1',
+        userId: user?.id ?? (API_MODE ? '' : 'u1'),
         reference: reference.trim() || undefined,
         reason: reason.trim(),
       });
@@ -346,12 +385,12 @@ function MovementDialog({ open, onOpenChange, materials, defaultMaterialId, defa
               <TextInput type="number" value={quantity} onChange={e => setQuantity(Number(e.target.value))} />
             </Field>
             <Field label="Entrepôt" required>
-              <SelectInput value={warehouseId} onChange={e => setWarehouseId(e.target.value)} options={MOCK_WAREHOUSES.map(w => ({ value: w.id, label: w.name }))} />
+              <SelectInput value={warehouseId} onChange={e => setWarehouseId(e.target.value)} options={warehouses.map(w => ({ value: w.id, label: w.name }))} />
             </Field>
           </FieldGrid>
           {movementType === 'TRANSFER' && (
             <Field label="Entrepôt de destination" required>
-              <SelectInput value={destinationWarehouseId} onChange={e => setDestinationWarehouseId(e.target.value)} placeholder="Choisir…" options={MOCK_WAREHOUSES.filter(w => w.id !== warehouseId).map(w => ({ value: w.id, label: w.name }))} />
+              <SelectInput value={destinationWarehouseId} onChange={e => setDestinationWarehouseId(e.target.value)} placeholder="Choisir…" options={warehouses.filter(w => w.id !== warehouseId).map(w => ({ value: w.id, label: w.name }))} />
             </Field>
           )}
           <Field label="Projet (optionnel)">
@@ -372,8 +411,9 @@ function MovementDialog({ open, onOpenChange, materials, defaultMaterialId, defa
 }
 
 // ─── Order (requisition) form with supplier proximity map ─────
-function OrderDialog({ open, onOpenChange, material, onSaved }: {
-  open: boolean; onOpenChange: (o: boolean) => void; material: Material | null; onSaved: () => void;
+function OrderDialog({ open, onOpenChange, material, suppliers, warehouses, onSaved }: {
+  open: boolean; onOpenChange: (o: boolean) => void; material: Material | null;
+  suppliers: Supplier[]; warehouses: Warehouse[]; onSaved: () => void;
 }) {
   const { user } = useAuthStore();
   const [projects, setProjects] = useState<Project[]>([]);
@@ -385,18 +425,24 @@ function OrderDialog({ open, onOpenChange, material, onSaved }: {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => { projectsMockService.getAll().then(setProjects); }, []);
+  useEffect(() => {
+    let active = true;
+    void projectsService.getAll()
+      .then(rows => { if (active) setProjects(rows); })
+      .catch(() => { if (active) setProjects([]); });
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     if (!open || !material) return;
     setError(null);
     setQuantity(recommendedQty(material));
     const defaultProject = projects[0];
-    setProjectId(defaultProject?.id ?? MOCK_WAREHOUSES.find(w => w.id === material.warehouseId)?.projectId ?? '');
+    setProjectId(defaultProject?.id ?? warehouses.find(w => w.id === material.warehouseId)?.projectId ?? '');
     setSelectedSupplierId(material.supplierId);
     setJustification(`Réapprovisionnement – seuil bas (${availableStock(material)} disponible/${material.minimumStock} ${UNIT_LABELS[material.unit]}).`);
     setRequiredDate(new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10));
-  }, [open, material, projects]);
+  }, [open, material, projects, warehouses]);
 
   // Get site coordinates from the selected project
   const selectedProject = projects.find(p => p.id === projectId);
@@ -407,10 +453,10 @@ function OrderDialog({ open, onOpenChange, material, onSaved }: {
     if (quantity <= 0) { setError('Quantité invalide.'); return; }
     setSaving(true);
     try {
-      await materialsMockService.createRequest({
+      await materialsService.createRequest({
         reference: `MR-${Date.now().toString().slice(-6)}`,
         projectId,
-        requestedById: user?.id ?? 'u1',
+        requestedById: user?.id ?? (API_MODE ? '' : 'u1'),
         status: 'SUBMITTED',
         items: [{ materialId: material.id, quantity }],
         requiredDate,
@@ -463,7 +509,7 @@ function OrderDialog({ open, onOpenChange, material, onSaved }: {
 
             {/* Supplier proximity selector with map */}
             <SupplierProximitySelector
-              suppliers={MOCK_SUPPLIERS.filter(s => s.status === 'active')}
+              suppliers={suppliers.filter(s => s.status === 'active')}
               siteLat={selectedProject?.latitude}
               siteLng={selectedProject?.longitude}
               siteName={selectedProject?.name ?? 'Chantier sélectionné'}
@@ -543,6 +589,7 @@ export default function Materials() {
   const [stockAlerts, setStockAlerts] = useState<StockAlert[]>([]);
   const [stats, setStats] = useState({ totalItems: 0, totalValue: 0, availableValue: 0, lowStockCount: 0, criticalCount: 0, outOfStockCount: 0 });
   const [loading, setLoading] = useState(true);
+  const { suppliers, warehouses } = useReferenceData();
 
   const [tab, setTab] = useState('catalog');
 
@@ -569,22 +616,30 @@ export default function Materials() {
 
   const load = async () => {
     setLoading(true);
-    const [mats, movs, st, alerts] = await Promise.all([
-      materialsMockService.getAll(),
-      materialsMockService.getMovements(),
-      materialsMockService.getInventoryStats(),
-      materialsMockService.listAlerts(),
-    ]);
-    setMaterials(mats);
-    setMovements(movs);
-    setStats(st);
-    setStockAlerts(alerts);
-    setLoading(false);
+    try {
+      const [mats, movs, st, alerts] = await Promise.all([
+        materialsService.getAll(),
+        materialsService.getMovements(),
+        materialsService.getInventoryStats(),
+        materialsService.listAlerts(),
+      ]);
+      setMaterials(mats);
+      setMovements(movs);
+      setStats(st);
+      setStockAlerts(alerts);
+    } catch {
+      setMaterials([]);
+      setMovements([]);
+      setStats({ totalItems: 0, totalValue: 0, availableValue: 0, lowStockCount: 0, criticalCount: 0, outOfStockCount: 0 });
+      setStockAlerts([]);
+    } finally {
+      setLoading(false);
+    }
   };
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => { void load(); }, []);
 
-  const warehouseById = useMemo(() => new Map(MOCK_WAREHOUSES.map(w => [w.id, w])), []);
+  const warehouseById = useMemo(() => new Map(warehouses.map(w => [w.id, w])), [warehouses]);
   const materialById = useMemo(() => new Map(materials.map(m => [m.id, m])), [materials]);
 
   const filteredMaterials = useMemo(() => materials.filter(m => {
@@ -612,7 +667,7 @@ export default function Materials() {
   const handleDelete = async () => {
     if (!deleteTarget) return;
     try {
-      await materialsMockService.delete(deleteTarget.id);
+      await materialsService.delete(deleteTarget.id);
       toast.success('Matériau supprimé');
       setDeleteTarget(null);
       load();
@@ -746,7 +801,7 @@ export default function Materials() {
             filters={[
               { key: 'category', label: 'Catégorie', value: categoryFilter, onChange: setCategoryFilter, options: CATEGORY_KEYS.map(c => ({ value: c, label: CATEGORY_LABELS[c] })) },
               { key: 'unit', label: 'Unité', value: unitFilter, onChange: setUnitFilter, options: UNIT_KEYS.map(u => ({ value: u, label: UNIT_LABELS[u] })) },
-              { key: 'project', label: 'Projet', value: projectFilter, onChange: setProjectFilter, options: MOCK_WAREHOUSES.filter(w => w.projectId).map(w => ({ value: w.projectId!, label: w.name.replace('Dépôt Chantier – ', '') })) },
+              { key: 'project', label: 'Projet', value: projectFilter, onChange: setProjectFilter, options: warehouses.filter(w => w.projectId).map(w => ({ value: w.projectId!, label: w.name.replace('Dépôt Chantier – ', '') })) },
               { key: 'stock', label: 'Statut stock', value: stockFilter, onChange: setStockFilter, options: (['ok', 'low', 'critical', 'out'] as StockStatus[]).map(s => ({ value: s, label: STOCK_LABELS[s] })) },
             ]}
           />
@@ -762,7 +817,7 @@ export default function Materials() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
               <SelectInput value={mvMaterial} onChange={e => setMvMaterial(e.target.value)} className="max-w-[200px]" options={[{ value: '', label: 'Tous les matériaux' }, ...materials.map(m => ({ value: m.id, label: m.name }))]} />
-              <SelectInput value={mvWarehouse} onChange={e => setMvWarehouse(e.target.value)} className="max-w-[180px]" options={[{ value: '', label: 'Tous les entrepôts' }, ...MOCK_WAREHOUSES.map(w => ({ value: w.id, label: w.name }))]} />
+              <SelectInput value={mvWarehouse} onChange={e => setMvWarehouse(e.target.value)} className="max-w-[180px]" options={[{ value: '', label: 'Tous les entrepôts' }, ...warehouses.map(w => ({ value: w.id, label: w.name }))]} />
               <SelectInput value={mvType} onChange={e => setMvType(e.target.value)} className="max-w-[150px]" options={[{ value: '', label: 'Tous les types' }, ...MOVEMENT_TYPES.map(t => ({ value: t, label: MOVEMENT_LABELS[t] }))]} />
               <input type="month" value={mvMonth} onChange={e => setMvMonth(e.target.value)} className="h-9 px-3 rounded-xl bg-muted/40 border border-border text-sm text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary/40" />
               {(mvMaterial || mvWarehouse || mvType || mvMonth) && (
@@ -786,7 +841,7 @@ export default function Materials() {
             <>
               <MapView
                 height="440px"
-                points={MOCK_WAREHOUSES.map(w => {
+                points={warehouses.map(w => {
                   const occ = occupancyPct(w);
                   return {
                     id: w.id, name: w.name, latitude: w.latitude, longitude: w.longitude, address: w.address,
@@ -799,12 +854,12 @@ export default function Materials() {
                   };
                 })}
                 radiusOf={p => {
-                  const w = MOCK_WAREHOUSES.find(x => x.id === p.id);
+                  const w = warehouses.find(x => x.id === p.id);
                   return w ? Math.max(300, Math.round(w.capacity / 2)) : undefined;
                 }}
               />
               <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {MOCK_WAREHOUSES.map(w => {
+                {warehouses.map(w => {
                   const occ = occupancyPct(w);
                   const stored = materials.filter(m => m.warehouseId === w.id);
                   return (
@@ -953,12 +1008,20 @@ export default function Materials() {
         </TabsContent>
       </Tabs>
 
-      <MaterialDialog open={materialDialog.open} initial={materialDialog.initial} onOpenChange={o => !o && setMaterialDialog({ open: false, initial: null })} onSaved={load} />
+      <MaterialDialog
+        open={materialDialog.open} initial={materialDialog.initial}
+        suppliers={suppliers} warehouses={warehouses}
+        onOpenChange={o => !o && setMaterialDialog({ open: false, initial: null })} onSaved={load}
+      />
       <MovementDialog
         open={movementDialog.open} onOpenChange={o => !o && setMovementDialog({ open: false })}
-        materials={materials} defaultMaterialId={movementDialog.materialId} defaultWarehouseId={movementDialog.warehouseId} defaultType={movementDialog.type} onSaved={load}
+        materials={materials} warehouses={warehouses}
+        defaultMaterialId={movementDialog.materialId} defaultWarehouseId={movementDialog.warehouseId} defaultType={movementDialog.type} onSaved={load}
       />
-      <OrderDialog open={!!orderTarget} material={orderTarget} onOpenChange={o => !o && setOrderTarget(null)} onSaved={load} />
+      <OrderDialog
+        open={!!orderTarget} material={orderTarget} suppliers={suppliers} warehouses={warehouses}
+        onOpenChange={o => !o && setOrderTarget(null)} onSaved={load}
+      />
 
       <ConfirmDialog
         open={!!deleteTarget} onOpenChange={o => !o && setDeleteTarget(null)}

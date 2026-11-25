@@ -13,12 +13,14 @@ import { Can } from '@/components/common/PermissionGate';
 import { Field, FieldGrid, FormActions, SelectInput, TextArea, TextInput } from '@/components/common/FormFields';
 import { MapView } from '@/components/common/MapView';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
-import { incidentsMockService, type IncidentTransition, type IncidentOverdueAlert } from '@/services/mock/incidents.mock-service';
-import { projectsMockService } from '@/services/mock/projects.mock-service';
-import { employeesMockService } from '@/services/mock/employees.mock-service';
+import { incidentsService, type IncidentTransition, type IncidentOverdueAlert } from '@/services/incidents.service';
+import { projectsService } from '@/services/projects.service';
+import { employeesService } from '@/services/employees.service';
+import { usersService } from '@/services/users.service';
 import { usersMockService } from '@/services/mock/users.mock-service';
-import { notificationsMockService } from '@/services/mock/notifications.mock-service';
+import { notificationsService } from '@/services/notifications.service';
 import { currentUserId } from '@/services/mock/current-user';
+import { isApiMode } from '@/lib/auth-config';
 import type { Incident, IncidentStatus, IncidentCategory, Project, Employee, CorrectiveAction, User } from '@/types';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
@@ -69,29 +71,31 @@ export default function IncidentDetail() {
     setLoading(true);
     setError(null);
     try {
-      const inc = await incidentsMockService.getById(id);
+      const inc = await incidentsService.getById(id);
       setIncident(inc);
       if (inc) {
         const [c, t, ps, es, alerts] = await Promise.all([
-          incidentsMockService.getCoords(id),
-          incidentsMockService.listTransitions(id),
-          projectsMockService.getAll(),
-          employeesMockService.getAll(),
-          incidentsMockService.getOverdueAlerts(),
+          incidentsService.getCoords(id),
+          incidentsService.listTransitions(id),
+          projectsService.getAll(),
+          employeesService.getAll(),
+          incidentsService.getOverdueAlerts(),
         ]);
         setCoords(c);
         setTransitions(t);
         setProject(ps.find(p => p.id === inc.projectId) ?? null);
         setEmployees(es);
         setOverdue(alerts.filter(a => a.incidentId === id));
-        setActors(usersMockService.peekAll().filter(u => u.status === 'active'));
+        setActors(isApiMode()
+          ? (await usersService.list({ pageSize: 100, status: 'active' })).data
+          : usersMockService.peekAll().filter(u => u.status === 'active'));
         const actorIds = Array.from(new Set([
           inc.reportedById,
           ...inc.correctiveActions.map(a => a.assignedToId),
           ...t.map(tr => tr.byId),
         ])).filter(Boolean);
         const resolved = await Promise.all(actorIds.map(async actorId => {
-          const actor = await incidentsMockService.getActorById(actorId);
+          const actor = await incidentsService.getActorById(actorId);
           return [actorId, actor ? `${actor.firstName} ${actor.lastName}` : ''] as const;
         }));
         setActorNames(Object.fromEntries(resolved.filter(([, name]) => name)));
@@ -114,7 +118,7 @@ export default function IncidentDetail() {
   const changeStatus = async (to: IncidentStatus) => {
     if (!incident) return;
     try {
-      await incidentsMockService.changeStatus(incident.id, to, userId);
+      await incidentsService.changeStatus(incident.id, to, userId);
       toast.success('Statut mis à jour');
       load();
     } catch (err: unknown) {
@@ -132,13 +136,13 @@ export default function IncidentDetail() {
 
     try {
       if (editingAction) {
-        await incidentsMockService.updateCorrectiveAction(incident.id, editingAction.id, {
+        await incidentsService.updateCorrectiveAction(incident.id, editingAction.id, {
           description: actionDraft.description, assignedToId: actionDraft.assignedToId, dueDate: actionDraft.dueDate, status: actionDraft.status,
           completedAt: actionDraft.status === 'completed' ? (editingAction.completedAt ?? new Date().toISOString()) : undefined,
         });
         toast.success('Action mise à jour');
       } else {
-        await incidentsMockService.addCorrectiveAction(incident.id, {
+        await incidentsService.addCorrectiveAction(incident.id, {
           description: actionDraft.description, assignedToId: actionDraft.assignedToId, dueDate: actionDraft.dueDate, status: 'pending',
         });
         toast.success('Action ajoutée');
@@ -158,7 +162,7 @@ export default function IncidentDetail() {
   };
 
   const openEditAction = async (a: CorrectiveAction) => {
-    const actor = await incidentsMockService.getActorById(a.assignedToId);
+    const actor = await incidentsService.getActorById(a.assignedToId);
     setEditingAction(a);
     setActionDraft({
       description: a.description,
@@ -174,7 +178,7 @@ export default function IncidentDetail() {
     if (!incident) return;
     const next = a.status === 'completed' ? 'in_progress' : 'completed';
     try {
-      await incidentsMockService.updateCorrectiveAction(incident.id, a.id, {
+      await incidentsService.updateCorrectiveAction(incident.id, a.id, {
         status: next, completedAt: next === 'completed' ? new Date().toISOString() : undefined,
       });
       load();
@@ -186,7 +190,7 @@ export default function IncidentDetail() {
   const removeAction = async (a: CorrectiveAction) => {
     if (!incident) return;
     try {
-      await incidentsMockService.deleteCorrectiveAction(incident.id, a.id);
+      await incidentsService.deleteCorrectiveAction(incident.id, a.id);
       toast.success('Action supprimée');
       load();
     } catch (err: unknown) {
@@ -198,7 +202,7 @@ export default function IncidentDetail() {
     if (!incident) return;
     const name = attachName.trim() || `rapport_${incident.reference}.pdf`;
     try {
-      await incidentsMockService.update(incident.id, { photos: [...incident.photos, name] });
+      await incidentsService.update(incident.id, { photos: [...incident.photos, name] });
       toast.success('Rapport joint');
       setAttachOpen(false);
       setAttachName('');
@@ -211,8 +215,8 @@ export default function IncidentDetail() {
   const notify = async () => {
     if (!incident || !project) return;
     try {
-      const manager = await incidentsMockService.getActorById(project.projectManagerId);
-      await notificationsMockService.push({
+      const manager = await incidentsService.getActorById(project.projectManagerId);
+      await notificationsService.push({
         title: `Incident ${incident.reference}`,
         message: `${incident.title} – ${STATUS_LABELS[incident.status]} sur ${project.name}`,
         category: 'incident',
@@ -229,7 +233,7 @@ export default function IncidentDetail() {
   const handleDelete = async () => {
     if (!incident) return;
     try {
-      await incidentsMockService.delete(incident.id);
+      await incidentsService.delete(incident.id);
       toast.success('Incident supprimé');
       navigate('/incidents');
     } catch (err: unknown) {
@@ -428,7 +432,7 @@ export default function IncidentDetail() {
           </div>
 
           <div className="glass-card p-5 space-y-2">
-            <Can permission="incidents.update">
+            <Can permission={isApiMode() ? 'notifications.manage' : 'incidents.update'}>
               <button onClick={notify} className="w-full flex items-center justify-center gap-2 h-9 rounded-xl bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90">
                 <Bell className="w-4 h-4" /> Notifier le chef de projet
               </button>

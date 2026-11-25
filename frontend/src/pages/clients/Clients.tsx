@@ -9,8 +9,8 @@ import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { EmptyState } from '@/components/common/EmptyState';
 import { Can } from '@/components/common/PermissionGate';
 import { useModulePermissions } from '@/hooks/usePermission';
-import { clientsMockService } from '@/services/mock/clients.mock-service';
-import { projectsMockService } from '@/services/mock/projects.mock-service';
+import { clientsService } from '@/services/clients.service';
+import { projectsService } from '@/services/projects.service';
 import ClientForm from './ClientForm';
 import type { Client, Project } from '@/types';
 import { toast } from 'sonner';
@@ -33,8 +33,8 @@ export default function Clients() {
   const load = () => {
     setLoading(true);
     Promise.all([
-      clientsMockService.list({ pageSize: 50, search, status: statusFilter || undefined }),
-      projectsMockService.getAll(),
+      clientsService.list({ pageSize: 50, search, status: statusFilter || undefined }),
+      projectsService.getAll(),
     ])
       .then(([r, projs]) => { setClients(r.data); setTotal(r.total); setProjects(projs); })
       .finally(() => setLoading(false));
@@ -63,7 +63,7 @@ export default function Clients() {
       return;
     }
     try {
-      await clientsMockService.delete(deleteTarget.id);
+      await clientsService.delete(deleteTarget.id);
       toast.success('Client supprimé');
     } catch {
       toast.error('Suppression impossible');

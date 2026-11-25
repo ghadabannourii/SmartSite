@@ -18,6 +18,14 @@ import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { Field, TextInput, TextArea, SelectInput } from '@/components/common/FormFields';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useAuthStore } from '@/stores/auth-store';
+import { isApiMode } from '@/lib/auth-config';
+import {
+  resolveApiPortalContext,
+  getApiPortalProgress,
+  getApiPortalReports,
+  getApiPortalDocuments,
+  downloadApiFile,
+} from '@/services/api/portal.api-service';
 import { projectsMockService } from '@/services/mock/projects.mock-service';
 import { resolveClientContext } from '@/services/mock/clients.mock-service';
 import { usersMockService } from '@/services/mock/users.mock-service';
@@ -91,15 +99,38 @@ interface PortalContext {
   error: string | null;
 }
 
-function usePortalContext(): PortalContext {
+function usePortalContext(apiClientId?: string | null): PortalContext {
   const [state, setState] = useState<PortalContext>({
     loading: true, client: null, clientId: null, projectIds: [], projects: [], error: null,
   });
+  // Demo mode resolves the context from localStorage once, as before; only
+  // API mode re-resolves when the authenticated client id becomes available.
+  const contextKey = isApiMode() ? apiClientId : null;
 
   useEffect(() => {
     let alive = true;
     (async () => {
       try {
+        if (isApiMode()) {
+          const context = await resolveApiPortalContext(contextKey);
+          if (!alive) return;
+          if (!context) {
+            setState({
+              loading: false, client: null, clientId: null, projectIds: [], projects: [],
+              error: 'Accès au portail indisponible',
+            });
+            return;
+          }
+          setState({
+            loading: false,
+            client: context.client,
+            clientId: context.clientId,
+            projectIds: context.projectIds,
+            projects: context.projects,
+            error: null,
+          });
+          return;
+        }
         const context = resolveClientContext();
         if (!context) {
           if (alive) setState({
@@ -126,12 +157,14 @@ function usePortalContext(): PortalContext {
         if (!alive) return;
         setState({
           loading: false, client: null, clientId: null, projectIds: [], projects: [],
-          error: error instanceof Error ? error.message : 'Chargement impossible.',
+          error: isApiMode()
+            ? 'Accès au portail indisponible'
+            : error instanceof Error ? error.message : 'Chargement impossible.',
         });
       }
     })();
     return () => { alive = false; };
-  }, []);
+  }, [contextKey]);
 
   return state;
 }
@@ -268,7 +301,7 @@ function PortalShortcut({ to, label }: { to: string; label: string }) {
 }
 
 // ─── Avancement détaillé (données réelles) ────────────────────
-function ClientProgress({ projects }: { projects: Project[] }) {
+function ClientProgress({ projects, clientId }: { projects: Project[]; clientId: string }) {
   const [series, setSeries] = useState<{ period: string; planned: number; actual: number }[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -277,21 +310,29 @@ function ClientProgress({ projects }: { projects: Project[] }) {
   useEffect(() => {
     let alive = true;
     setLoading(true);
-    reportsMockService.getReportDataset({
-      from: new Date(Date.now() - range * DAY).toISOString().slice(0, 10),
-      to: new Date().toISOString().slice(0, 10),
-      groupBy: 'period',
-      projectIds: projects.map(p => p.id),
-    }).then(dataset => {
+    (async () => {
+      if (isApiMode()) {
+        const data = await getApiPortalProgress(projects, range, clientId);
+        if (!alive) return;
+        setSeries(data.series);
+        setError(null);
+        return;
+      }
+      const dataset = await reportsMockService.getReportDataset({
+        from: new Date(Date.now() - range * DAY).toISOString().slice(0, 10),
+        to: new Date().toISOString().slice(0, 10),
+        groupBy: 'period',
+        projectIds: projects.map(p => p.id),
+      });
       if (!alive) return;
       setSeries(dataset.periods.map(p => ({ period: p.period, planned: p.planned, actual: p.actual })));
       setError(null);
-    }).catch(e => {
+    })().catch(e => {
       if (!alive) return;
       setError(e instanceof Error ? e.message : 'Calcul impossible.');
     }).finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [range, projects.map(p => p.id).join(',')]);
+  }, [range, clientId, projects.map(p => p.id).join(',')]);
 
   return (
     <div className="space-y-5">
@@ -353,7 +394,9 @@ function ClientProgress({ projects }: { projects: Project[] }) {
         ] as Column<Project>[]}
       />
       <PortalNotice>
-        Les valeurs proviennent des entités de démonstration stockées dans le navigateur : rien n'est chiffré ni transmis à un serveur.
+        {isApiMode()
+          ? 'Les valeurs proviennent des rapports réels de vos projets (avancement et dates contractuelles) servis par l’API.'
+          : 'Les valeurs proviennent des entités de démonstration stockées dans le navigateur : rien n\'est chiffré ni transmis à un serveur.'}
       </PortalNotice>
     </div>
   );
@@ -446,7 +489,9 @@ function ClientMilestones({ projects }: { projects: Project[] }) {
         </div>
       </div>
       <PortalNotice>
-        Jalons de démonstration ({project.code}) : en production, ils seront issus du marché signé et validés par le maître d'œuvre.
+        {isApiMode()
+          ? `Jalons estimés pour ${project.code} à partir des dates réelles du marché : ils restent à valider par le maître d'œuvre.`
+          : `Jalons de démonstration (${project.code}) : en production, ils seront issus du marché signé et validés par le maître d'œuvre.`}
       </PortalNotice>
     </div>
   );
@@ -468,14 +513,16 @@ function ClientReports({ projects, clientId, projectIds }: { projects: Project[]
     setLoading(true);
     setError(null);
     try {
-      const data = await reportsMockService.listClientReports(clientId);
+      const data = isApiMode()
+        ? await getApiPortalReports(projects, clientId)
+        : await reportsMockService.listClientReports(clientId);
       setReports(data.filter(r => projectIds.includes(r.projectId)));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Chargement des rapports impossible.');
     } finally {
       setLoading(false);
     }
-  }, [clientId, projectIds.join(',')]);
+  }, [clientId, projectIds.join(','), projects]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -509,21 +556,47 @@ function ClientReports({ projects, clientId, projectIds }: { projects: Project[]
     '-----------',
     ...r.highlights.map(h => `- ${h}`),
     '',
-    `Généré le ${new Date().toLocaleString('fr-FR')} depuis le portail client (démo).`,
+    `Généré le ${new Date().toLocaleString('fr-FR')} depuis le portail client ${isApiMode() ? '(données API)' : '(démo)'}.`,
   ].join('\n');
+
+  /** CSV export for API reports: no mock artefact is created or looked up. */
+  const apiReportCsv = (r: ClientProgressReport) => {
+    const cell = (value: string | number) => `"${String(value).replace(/"/g, '""')}"`;
+    return [
+      ['Champ', 'Valeur'].map(cell).join(','),
+      ['Référence', r.reference].map(cell).join(','),
+      ['Rapport', r.title].map(cell).join(','),
+      ['Projet', `${r.projectCode} - ${r.projectName}`].map(cell).join(','),
+      ['Période', `${r.periodStart} → ${r.periodEnd}`].map(cell).join(','),
+      ['Avancement %', r.progress].map(cell).join(','),
+      ['Avancement attendu %', r.plannedProgress].map(cell).join(','),
+      ['Budget DT', r.budget].map(cell).join(','),
+      ['Dépensé DT', r.spent].map(cell).join(','),
+      ['Tâches soldées', `${r.tasksDone}/${r.tasksTotal}`].map(cell).join(','),
+      ['Incidents déclarés', r.incidentsReported].map(cell).join(','),
+      ['Statut', r.status === 'approved' ? 'Approuvé' : 'Soumis'].map(cell).join(','),
+      '',
+      ['Point clé'].map(cell).join(','),
+      ...r.highlights.map(h => [h].map(cell).join(',')),
+    ].join('\n');
+  };
 
   const handleDownload = async (r: ClientProgressReport, format: 'txt' | 'csv') => {
     setBusyId(r.id);
     try {
-      const content = format === 'csv' ? await reportsMockService.reportCsv(r.id) : reportText(r);
+      const content = format === 'csv'
+        ? isApiMode() ? apiReportCsv(r) : await reportsMockService.reportCsv(r.id)
+        : reportText(r);
       downloadBlob(
         `${r.reference}_${r.projectCode}.${format}`,
         format === 'csv' ? 'text/csv' : 'text/plain',
         content,
       );
-      const updated = await reportsMockService.registerReportDownload(r.id);
-      if (updated) {
-        setReports(prev => prev.map(x => x.id === r.id ? { ...x, downloads: updated.downloads, lastDownloadedAt: updated.lastDownloadedAt } : x));
+      if (!isApiMode()) {
+        const updated = await reportsMockService.registerReportDownload(r.id);
+        if (updated) {
+          setReports(prev => prev.map(x => x.id === r.id ? { ...x, downloads: updated.downloads, lastDownloadedAt: updated.lastDownloadedAt } : x));
+        }
       }
       toast.success(`Rapport ${r.reference} téléchargé (${format.toUpperCase()})`);
     } catch (e) {
@@ -541,6 +614,11 @@ function ClientReports({ projects, clientId, projectIds }: { projects: Project[]
           <p className="text-xs text-muted-foreground">
             {approvedCount} rapport(s) approuvé(s) sur {reports.length} — téléchargement au format texte ou CSV.
           </p>
+          {isApiMode() && (
+            <p className="text-[11px] text-muted-foreground mt-0.5">
+              Données réelles : projets, avancement, tâches et incidents servis par l'API.
+            </p>
+          )}
         </div>
         <button
           onClick={() => {
@@ -674,7 +752,7 @@ function ClientReports({ projects, clientId, projectIds }: { projects: Project[]
 }
 
 // ─── Documents contractuels ───────────────────────────────────
-function ClientDocuments({ clientId, projectIds }: { clientId: string; projectIds: string[] }) {
+function ClientDocuments({ clientId, projectIds, projects }: { clientId: string; projectIds: string[]; projects: Project[] }) {
   const [docs, setDocs] = useState<PortalDocument[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -690,7 +768,9 @@ function ClientDocuments({ clientId, projectIds }: { clientId: string; projectId
   useEffect(() => {
     let alive = true;
     (async () => {
-      const scoped = await reportsMockService.listPortalDocuments(clientId);
+      const scoped = isApiMode()
+        ? await getApiPortalDocuments(projects, clientId)
+        : await reportsMockService.listPortalDocuments(clientId);
       if (!alive) return;
       setDocs(scoped.filter(d => !d.projectId || projectIds.includes(d.projectId)));
       setLoading(false);
@@ -700,7 +780,7 @@ function ClientDocuments({ clientId, projectIds }: { clientId: string; projectId
       setLoading(false);
     });
     return () => { alive = false; };
-  }, [clientId, projectIds.join(',')]);
+  }, [clientId, projectIds.join(','), projects]);
 
   const filtered = useMemo(() => docs.filter(d => {
     if (kind && d.kind !== kind) return false;
@@ -723,7 +803,19 @@ function ClientDocuments({ clientId, projectIds }: { clientId: string; projectId
   const projectOptions = useMemo(() => Array.from(new Map(docs.map(d => [d.projectId ?? '—', d.projectName ?? 'Document société'])))
     .map(([value, label]) => ({ value, label })), [docs]);
 
-  const download = (d: PortalDocument) => {
+  const download = async (d: PortalDocument) => {
+    if (isApiMode()) {
+      setDownloading(d.id);
+      try {
+        await downloadApiFile(d.id, d.name);
+        toast.success(`${d.name} téléchargé`);
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : 'Téléchargement impossible.');
+      } finally {
+        setDownloading(null);
+      }
+      return;
+    }
     setDownloading(d.id);
     const content = [
       `SMARTSITE AI – DOCUMENT CONTRACTUEL`,
@@ -808,7 +900,9 @@ function ClientDocuments({ clientId, projectIds }: { clientId: string; projectId
 
       {filtered.length === 0 ? (
         <EmptyState icon={<FolderOpen className="w-8 h-8" />} title="Aucun document"
-          description="Aucun document ne correspond aux filtres appliqués."
+          description={isApiMode()
+            ? 'Aucun fichier réel n’est déposé pour vos projets, ou aucun ne correspond aux filtres appliqués.'
+            : 'Aucun document ne correspond aux filtres appliqués.'}
           action={<button onClick={() => { setSearch(''); setKind(''); setProjectFilter(''); setApprovedOnly(false); }}
             className="px-4 py-2 rounded-xl bg-primary text-primary-foreground text-sm">Réinitialiser les filtres</button>} />
       ) : (
@@ -836,7 +930,7 @@ function ClientDocuments({ clientId, projectIds }: { clientId: string; projectId
                           <div className="flex items-center gap-2">
                             <p className="text-sm font-medium truncate">{d.name}</p>
                             <span className="text-[10px] px-1.5 py-0.5 rounded-full border border-border text-muted-foreground">{d.version}</span>
-                            {d.approved ? <StatusBadge status="APPROVED" size="sm" label="Approuvé" />
+                            {d.approved ? <StatusBadge status="APPROVED" size="sm" label={isApiMode() ? 'Disponible' : 'Approuvé'} />
                               : <StatusBadge status="SUBMITTED" size="sm" label="À valider" />}
                           </div>
                           <p className="text-[11px] text-muted-foreground truncate mt-0.5">{d.description}</p>
@@ -852,7 +946,8 @@ function ClientDocuments({ clientId, projectIds }: { clientId: string; projectId
                             <Eye className="w-3.5 h-3.5" />
                           </button>
                           <button onClick={() => download(d)} disabled={downloading === d.id}
-                            className="p-1.5 rounded-lg border border-border hover:bg-muted/50 disabled:opacity-50" title="Télécharger (aperçu texte)">
+                            className="p-1.5 rounded-lg border border-border hover:bg-muted/50 disabled:opacity-50"
+                            title={isApiMode() ? 'Télécharger le fichier réel' : 'Télécharger (aperçu texte)'}>
                             {downloading === d.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
                           </button>
                         </div>
@@ -867,8 +962,9 @@ function ClientDocuments({ clientId, projectIds }: { clientId: string; projectId
       )}
 
       <PortalNotice>
-        Bibliothèque de démonstration : les fichiers sont reconstitués à partir des entités du chantier et téléchargés en aperçu texte.
-        Aucun document réel n'est stocké sur ce poste et aucune donnée ne quitte le navigateur.
+        {isApiMode()
+          ? `Fichiers réels issus de la GED (${docs.length} document(s) dans votre périmètre), limités à vos projets. Le téléchargement récupère le fichier d'origine.`
+          : 'Bibliothèque de démonstration : les fichiers sont reconstitués à partir des entités du chantier et téléchargés en aperçu texte. Aucun document réel n\'est stocké sur ce poste et aucune donnée ne quitte le navigateur.'}
       </PortalNotice>
 
       <Dialog open={preview !== null} onOpenChange={open => { if (!open) setPreview(null); }}>
@@ -885,15 +981,25 @@ function ClientDocuments({ clientId, projectIds }: { clientId: string; projectId
                 <span className="px-2 py-0.5 rounded-full border border-border text-muted-foreground">{KIND_LABELS[preview.kind]}</span>
                 <span className="px-2 py-0.5 rounded-full border border-border text-muted-foreground">{preview.projectName ?? 'Transverse'}</span>
                 {preview.approved
-                  ? <StatusBadge status="APPROVED" size="sm" label="Approuvé" />
+                  ? <StatusBadge status="APPROVED" size="sm" label={isApiMode() ? 'Disponible' : 'Approuvé'} />
                   : <StatusBadge status="SUBMITTED" size="sm" label="En attente de validation" />}
               </div>
               <p className="text-xs text-muted-foreground mb-2">{preview.description}</p>
-              <pre className="text-[11px] leading-relaxed whitespace-pre-wrap bg-muted/30 border border-border rounded-xl p-4 max-h-[40vh] overflow-y-auto">
+              {isApiMode() ? (
+                <div className="text-[11px] leading-relaxed bg-muted/30 border border-border rounded-xl p-4 max-h-[40vh] overflow-y-auto space-y-1">
+                  <p><span className="font-semibold">Type MIME :</span> {preview.mime}</p>
+                  <p><span className="font-semibold">Taille :</span> {fmtSize(preview.size)}</p>
+                  <p>Aperçu texte indisponible pour un fichier réel. Téléchargez-le pour le consulter.</p>
+                </div>
+              ) : (
+                <pre className="text-[11px] leading-relaxed whitespace-pre-wrap bg-muted/30 border border-border rounded-xl p-4 max-h-[40vh] overflow-y-auto">
 {preview.content}
-              </pre>
+                </pre>
+              )}
               <p className="text-[11px] text-muted-foreground mt-1">
-                Rendu texte simplifié — le format d'origine ({preview.extension.toUpperCase()}) sera servi par la GED en production.
+                {isApiMode()
+                  ? `Fichier réel au format ${preview.extension.toUpperCase()}, servi par la GED.`
+                  : `Rendu texte simplifié — le format d'origine (${preview.extension.toUpperCase()}) sera servi par la GED en production.`}
               </p>
               <DialogFooter>
                 <button onClick={() => download(preview)} className="flex items-center gap-2 px-3 py-2 rounded-xl bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90">
@@ -913,7 +1019,36 @@ const THREAD_CATEGORY: Record<PortalThread['category'], string> = {
   question: 'Question', suivi: 'Suivi de chantier', document: 'Document', facturation: 'Facturation',
 };
 
-function ClientMessages({ projects, clientId, projectIds, viewer }: { projects: Project[]; clientId: string; projectIds: string[]; viewer: User | null }) {
+type ClientMessagesProps = {
+  projects: Project[];
+  clientId: string;
+  projectIds: string[];
+  viewer: User | null;
+};
+
+/** The API has no messaging resource: show a real empty state, never demo threads. */
+function ClientMessages(props: ClientMessagesProps) {
+  if (isApiMode()) {
+    return (
+      <div className="space-y-5">
+        <div>
+          <h2 className="text-lg font-bold">Messagerie</h2>
+          <p className="text-xs text-muted-foreground">
+            Aucune conversation n'est disponible depuis l'API pour le moment.
+          </p>
+        </div>
+        <EmptyState icon={<MessageSquare className="w-8 h-8" />} title="Aucune conversation"
+          description="Le backend ne propose pas encore de fil de messagerie pour le portail client. Aucun message de démonstration n'est affiché." />
+        <PortalNotice>
+          La messagerie n'est pas branchée sur l'API : les échanges restent vides et aucun fil simulé n'est créé.
+        </PortalNotice>
+      </div>
+    );
+  }
+  return <DemoClientMessages {...props} />;
+}
+
+function DemoClientMessages({ projects, clientId, projectIds, viewer }: ClientMessagesProps) {
   const [threads, setThreads] = useState<Awaited<ReturnType<typeof notificationsMockService.listThreads>>>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -1268,6 +1403,11 @@ function ClientProfile({ client, projects, viewerId }: { client: Client | null; 
   useEffect(() => {
     const pmId = projects[0]?.projectManagerId;
     if (!pmId) return;
+    if (isApiMode()) {
+      // CLIENT has no users.read permission: fail closed instead of reading
+      // the demo directory or calling an endpoint the backend would reject.
+      return;
+    }
     usersMockService.getById(pmId).then(setManager);
   }, [projects[0]?.projectManagerId]);
 
@@ -1276,6 +1416,9 @@ function ClientProfile({ client, projects, viewerId }: { client: Client | null; 
     try {
       await updateUser(form);
       toast.success('Profil mis à jour');
+    } catch (e) {
+      if (isApiMode()) toast.error(e instanceof Error ? e.message : 'Mise à jour impossible.');
+      else throw e;
     } finally {
       setSaving(false);
     }
@@ -1322,12 +1465,20 @@ function ClientProfile({ client, projects, viewerId }: { client: Client | null; 
                   <p className="text-[11px] text-muted-foreground">{manager.jobTitle ?? 'Direction de projet'} · {manager.phone}</p>
                 </div>
               </div>
-            ) : <p className="text-xs text-muted-foreground">Aucun chef de projet rattaché.</p>}
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                {isApiMode() && client?.contactPerson
+                  ? `Interlocuteur référencé : ${client.contactPerson}.`
+                  : 'Aucun chef de projet rattaché.'}
+              </p>
+            )}
           </div>
         </div>
       </div>
       <PortalNotice>
-        Modifications enregistrées dans le référentiel utilisateurs de démonstration ; vos identifiants de connexion ne changent pas.
+        {isApiMode()
+          ? 'Les informations contractuelles proviennent de l’API ; la mise à jour des coordonnées est soumise aux permissions de votre compte.'
+          : 'Modifications enregistrées dans le référentiel utilisateurs de démonstration ; vos identifiants de connexion ne changent pas.'}
       </PortalNotice>
     </div>
   );
@@ -1347,11 +1498,17 @@ export default function ClientPortal() {
   const { user } = useAuthStore();
   const location = useLocation();
   const path = location.pathname;
-  const ctx = usePortalContext();
+  const ctx = usePortalContext(user?.clientId);
   const [docCount, setDocCount] = useState<{ pending: number; unread: number }>({ pending: 0, unread: 0 });
 
   useEffect(() => {
     if (ctx.loading || !ctx.clientId) return;
+    if (isApiMode()) {
+      // No approval workflow and no messaging resource in the API: never
+      // count demo documents or demo threads here.
+      setDocCount({ pending: 0, unread: 0 });
+      return;
+    }
     let alive = true;
     (async () => {
       const [docs, threads] = await Promise.all([
@@ -1398,10 +1555,10 @@ export default function ClientPortal() {
   const clientId = ctx.clientId;
 
   const renderContent = () => {
-    if (path.endsWith('/progress')) return <ClientProgress projects={ctx.projects} />;
+    if (path.endsWith('/progress')) return <ClientProgress projects={ctx.projects} clientId={clientId} />;
     if (path.endsWith('/milestones')) return <ClientMilestones projects={ctx.projects} />;
     if (path.endsWith('/reports')) return <ClientReports projects={ctx.projects} clientId={clientId} projectIds={ctx.projectIds} />;
-    if (path.endsWith('/documents')) return <ClientDocuments clientId={clientId} projectIds={ctx.projectIds} />;
+    if (path.endsWith('/documents')) return <ClientDocuments clientId={clientId} projectIds={ctx.projectIds} projects={ctx.projects} />;
     if (path.endsWith('/messages')) return <ClientMessages projects={ctx.projects} clientId={clientId} projectIds={ctx.projectIds} viewer={user} />;
     if (path.endsWith('/profile')) return <ClientProfile client={ctx.client} projects={ctx.projects} viewerId={user?.id ?? ''} />;
     return <ClientOverview client={ctx.client} projects={ctx.projects} pendingDocs={docCount.pending} unreadMessages={docCount.unread} />;

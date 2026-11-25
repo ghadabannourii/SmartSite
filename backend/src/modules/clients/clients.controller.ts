@@ -14,6 +14,7 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { CurrentUser, Permissions } from '../../common/decorators/index.js';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface.js';
 import { ParseObjectIdPipe } from '../../common/pipes/parse-object-id.pipe.js';
+import { BusinessException } from '../../common/exceptions/business.exception.js';
 import { AuditService } from '../audit/audit.service.js';
 import { ClientsService } from './clients.service.js';
 import { CreateClientDto, ListClientsQueryDto, UpdateClientDto } from './dto/clients.dto.js';
@@ -70,8 +71,13 @@ export class ClientsController {
   }
 
   @Get(':id')
-  @Permissions('clients.read')
-  findOne(@Param('id', ParseObjectIdPipe) id: string) {
+  async findOne(@Param('id', ParseObjectIdPipe) id: string, @CurrentUser() actor: AuthenticatedUser) {
+    // A CLIENT may read its own company record for the portal without being
+    // granted the global clients.read permission (which would expose every
+    // client). All other reads still require clients.read.
+    if (!actor.permissions.includes('clients.read') && actor.clientId !== id) {
+      throw BusinessException.forbidden('Permission requise: clients.read');
+    }
     return this.clients.findOne(id);
   }
 

@@ -1,12 +1,12 @@
 // ============================================================
 // SmartSite AI – Client form (dialog, no dedicated route)
-// Create / edit a client, wired to clientsMockService.
+// Create / edit a client, wired to the API-aware clientsService.
 // ============================================================
 import { useEffect, useState } from 'react';
 import { z } from 'zod';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Field, FieldGrid, FormActions, SelectInput, TextArea, TextInput } from '@/components/common/FormFields';
-import { clientsMockService } from '@/services/mock/clients.mock-service';
+import { clientsService } from '@/services/clients.service';
 import type { Client } from '@/types';
 import { toast } from 'sonner';
 
@@ -83,11 +83,11 @@ export default function ClientForm({ open, onOpenChange, client, onSaved }: Prop
     try {
       const payload: Omit<Client, 'id' | 'createdAt'> = { ...form, projectIds: client?.projectIds ?? [] };
       if (isEdit && client) {
-        const updated = await clientsMockService.update(client.id, payload);
+        const updated = await clientsService.update(client.id, payload);
         toast.success('Client mis à jour');
         onSaved?.(updated);
       } else {
-        const created = await clientsMockService.create(payload);
+        const created = await clientsService.create(payload);
         toast.success('Client créé');
         onSaved?.(created);
       }

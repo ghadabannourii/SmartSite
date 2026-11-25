@@ -13,12 +13,16 @@ import { MAIN_NAV_GROUPS, CLIENT_NAV_GROUPS, type NavGroup } from '@/constants/n
 import { filterNavGroups } from '@/utils/nav-access';
 import { useAuthStore } from '@/stores/auth-store';
 import { usePermissionsStore, effectivePermissions } from '@/stores/permissions-store';
+import { isApiMode } from '@/lib/auth-config';
+import type {
+  Client, Employee, Incident, Material, PaginatedResult, Permission, Project, Supplier,
+} from '@/types';
 import { projectsService } from '@/services/projects.service';
-import { materialsMockService } from '@/services/mock/materials.mock-service';
+import { materialsService } from '@/services/materials.service';
 import { clientsService } from '@/services/clients.service';
-import { suppliersMockService } from '@/services/mock/suppliers.mock-service';
+import { suppliersService } from '@/services/suppliers.service';
 import { employeesService } from '@/services/employees.service';
-import { incidentsMockService } from '@/services/mock/incidents.mock-service';
+import { incidentsService } from '@/services/incidents.service';
 
 interface Hit {
   id: string;
@@ -40,10 +44,14 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
   const matrix = usePermissionsStore(s => s.matrix);
   const overrides = usePermissionsStore(s => s.overrides);
 
-  const permissions = useMemo(
-    () => (user ? effectivePermissions({ matrix, overrides }, user.role, user.id) : []),
-    [user, matrix, overrides],
-  );
+  const permissions = useMemo(() => {
+    if (!user) return [];
+    // In API mode the server profile is authoritative; the local matrix is
+    // only used for the editable admin preview in demo mode.
+    return isApiMode()
+      ? (user.permissions ?? [])
+      : effectivePermissions({ matrix, overrides }, user.role, user.id);
+  }, [user, matrix, overrides]);
 
   const navItems = useMemo(() => {
     const groups: NavGroup[] = user?.role === 'CLIENT'
@@ -67,30 +75,39 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
     setSearching(true);
     const timer = window.setTimeout(async () => {
       const pageSize = 4;
-      const [projects, materials, clients, suppliers, employees, incidents] = await Promise.all([
-        projectsService.list({ search: term, pageSize }),
-        materialsMockService.list({ search: term, pageSize }),
-        clientsService.list({ search: term, pageSize }),
-        suppliersMockService.list({ search: term, pageSize }),
-        employeesService.list({ search: term, pageSize }),
-        incidentsMockService.list({ search: term, pageSize }),
-      ]);
-      if (cancelled) return;
-      setHits([
-        ...projects.data.map(p => ({ id: p.id, label: p.name, hint: `${p.code} · ${p.location}`, path: `/projects/${p.id}`, icon: 'Building2' })),
-        ...materials.data.map(m => ({ id: m.id, label: m.name, hint: `${m.code} · ${m.currentStock} ${m.unit}`, path: '/materials', icon: 'Package' })),
-        ...clients.data.map(c => ({ id: c.id, label: c.companyName, hint: c.contactPerson, path: `/clients/${c.id}`, icon: 'Briefcase' })),
-        ...suppliers.data.map(s => ({ id: s.id, label: s.name, hint: `${s.city} · ${s.category}`, path: `/suppliers/${s.id}`, icon: 'Truck' })),
-        ...employees.data.map(e => ({ id: e.id, label: `${e.firstName} ${e.lastName}`, hint: e.position, path: '/employees', icon: 'Users' })),
-        ...incidents.data.map(i => ({ id: i.id, label: i.title, hint: `${i.reference} · ${i.severity}`, path: `/incidents/${i.id}`, icon: 'ShieldAlert' })),
-      ]);
-      setSearching(false);
+      const empty = <T,>(): PaginatedResult<T> => ({
+        data: [], total: 0, page: 1, pageSize, totalPages: 0,
+      });
+      const can = (permission: Permission) => permissions.includes(permission);
+      try {
+        const [projects, materials, clients, suppliers, employees, incidents] = await Promise.all([
+          can('projects.read') ? projectsService.list({ search: term, pageSize }) : Promise.resolve(empty<Project>()),
+          can('materials.read') ? materialsService.list({ search: term, pageSize }) : Promise.resolve(empty<Material>()),
+          can('clients.read') ? clientsService.list({ search: term, pageSize }) : Promise.resolve(empty<Client>()),
+          can('suppliers.read') ? suppliersService.list({ search: term, pageSize }) : Promise.resolve(empty<Supplier>()),
+          can('employees.read') ? employeesService.list({ search: term, pageSize }) : Promise.resolve(empty<Employee>()),
+          can('incidents.read') ? incidentsService.list({ search: term, pageSize }) : Promise.resolve(empty<Incident>()),
+        ]);
+        if (cancelled) return;
+        setHits([
+          ...projects.data.map(p => ({ id: p.id, label: p.name, hint: `${p.code} · ${p.location}`, path: `/projects/${p.id}`, icon: 'Building2' })),
+          ...materials.data.map(m => ({ id: m.id, label: m.name, hint: `${m.code} · ${m.currentStock} ${m.unit}`, path: '/materials', icon: 'Package' })),
+          ...clients.data.map(c => ({ id: c.id, label: c.companyName, hint: c.contactPerson, path: `/clients/${c.id}`, icon: 'Briefcase' })),
+          ...suppliers.data.map(s => ({ id: s.id, label: s.name, hint: `${s.city} · ${s.category}`, path: `/suppliers/${s.id}`, icon: 'Truck' })),
+          ...employees.data.map(e => ({ id: e.id, label: `${e.firstName} ${e.lastName}`, hint: e.position, path: '/employees', icon: 'Users' })),
+          ...incidents.data.map(i => ({ id: i.id, label: i.title, hint: `${i.reference} · ${i.severity}`, path: `/incidents/${i.id}`, icon: 'ShieldAlert' })),
+        ]);
+      } catch {
+        if (!cancelled) setHits([]);
+      } finally {
+        if (!cancelled) setSearching(false);
+      }
     }, 250);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [query, open, isClient]);
+  }, [query, open, isClient, permissions]);
 
   const visibleNav = useMemo(() => {
     const term = query.trim().toLowerCase();
@@ -127,7 +144,10 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
           <CommandList className="max-h-[22rem]">
             {showEntities && searching && (
               <div className="flex items-center gap-2 px-4 py-6 text-xs text-muted-foreground">
-                <Loader2 className="w-3.5 h-3.5 animate-spin" /> Recherche dans les données de démonstration…
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                {isApiMode()
+                  ? ' Recherche dans les données de l’API…'
+                  : ' Recherche dans les données de démonstration…'}
               </div>
             )}
 
@@ -175,7 +195,11 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
 
                 <CommandSeparator />
                 <div className="flex items-center justify-between px-4 py-2 text-[10px] text-muted-foreground/70 border-t border-border">
-                  <span>Recherche simulée sur localStorage · les actions dépendent de vos permissions</span>
+                  <span>
+                    {isApiMode()
+                      ? 'Recherche dans les données de l’API · les actions dépendent de vos permissions'
+                      : 'Recherche simulée sur localStorage · les actions dépendent de vos permissions'}
+                  </span>
                   <span className="font-mono">ESC fermer</span>
                 </div>
               </>

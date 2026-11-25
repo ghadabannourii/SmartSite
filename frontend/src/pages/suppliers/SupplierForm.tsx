@@ -1,12 +1,12 @@
 // ============================================================
 // SmartSite AI – Supplier form (dialog, no dedicated route)
-// Create / edit a supplier, wired to suppliersMockService.
+// Create / edit a supplier, wired to the suppliers service facade.
 // ============================================================
 import { useEffect, useState } from 'react';
 import { z } from 'zod';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Field, FieldGrid, FormActions, SelectInput, TextArea, TextInput } from '@/components/common/FormFields';
-import { suppliersMockService } from '@/services/mock/suppliers.mock-service';
+import { suppliersService } from '@/services/suppliers.service';
 import type { Supplier, SupplierCategory } from '@/types';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
@@ -135,12 +135,12 @@ export default function SupplierForm({ open, onOpenChange, supplier, onSaved }: 
         certifications: toList(certsRaw),
       };
       if (isEdit && supplier) {
-        const updated = await suppliersMockService.update(supplier.id, payload);
+        const updated = await suppliersService.update(supplier.id, payload);
         toast.success('Fournisseur mis à jour');
         onSaved?.(updated);
       } else {
         // New suppliers always start active/inactive; blocked states require a dedicated action.
-        const created = await suppliersMockService.create({ ...payload, status: form.status });
+        const created = await suppliersService.create({ ...payload, status: form.status });
         toast.success('Fournisseur créé');
         onSaved?.(created);
       }

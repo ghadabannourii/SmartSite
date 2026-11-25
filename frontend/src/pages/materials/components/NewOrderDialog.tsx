@@ -7,10 +7,12 @@
 import { useState, useMemo, useEffect } from 'react';
 import { X, Bot, Navigation, CheckCircle2, MapPin, Clock, Star, Package, Truck } from 'lucide-react';
 import { deliveryTrackingService } from '@/services/mock/delivery-tracking.service';
-import { isSupplierEligible, supplierBlockReason, suppliersMockService } from '@/services/mock/suppliers.mock-service';
-import { availableStock } from '@/services/mock/materials.mock-service';
+import { isSupplierEligible, supplierBlockReason, suppliersService } from '@/services/suppliers.service';
+import { availableStock } from '@/services/materials.service';
+import { projectsService } from '@/services/projects.service';
+import { isApiMode } from '@/lib/auth-config';
 import { MOCK_PROJECTS } from '@/mocks/projects.mock';
-import type { Material, Supplier } from '@/types';
+import type { Material, Project, Supplier } from '@/types';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 
@@ -28,6 +30,8 @@ const UNIT_LABELS: Record<string, string> = {
   unit: 'unité', liter: 'litre', bag: 'sac', roll: 'rouleau', box: 'boîte',
 };
 
+const API_MODE = isApiMode();
+
 interface Props {
   material: Material;
   onClose: () => void;
@@ -40,10 +44,19 @@ export function NewOrderDialog({ material, onClose, onOrderCreated }: Props) {
   const [quantity, setQuantity] = useState(0);
   const [creating, setCreating] = useState(false);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [projects, setProjects] = useState<Project[]>(API_MODE ? [] : MOCK_PROJECTS);
 
-  useEffect(() => { void suppliersMockService.getAll().then(setSuppliers); }, []);
+  useEffect(() => { void suppliersService.getAll().then(setSuppliers).catch(() => setSuppliers([])); }, []);
+  useEffect(() => {
+    if (!API_MODE) return;
+    let active = true;
+    void projectsService.getAll()
+      .then(rows => { if (active) setProjects(rows); })
+      .catch(() => { if (active) setProjects([]); });
+    return () => { active = false; };
+  }, []);
 
-  const site = MOCK_PROJECTS.find(p => p.id === siteId);
+  const site = projects.find(p => p.id === siteId);
 
   // AI-recommended quantity
   const aiQty = useMemo(() => {
@@ -74,6 +87,7 @@ export function NewOrderDialog({ material, onClose, onOrderCreated }: Props) {
   const selectedSupplier = sortedSuppliers.find(s => s.id === supplierId) ?? nearest;
 
   const handleCreate = async () => {
+    if (API_MODE) { toast.error('Commande de suivi simulée indisponible en mode API.'); return; }
     if (!siteId) { toast.error('Sélectionnez un site de départ'); return; }
     if (quantity <= 0) { toast.error('Quantité invalide'); return; }
     const sup = suppliers.find(s => s.id === (supplierId || nearest?.id));
@@ -106,6 +120,27 @@ export function NewOrderDialog({ material, onClose, onOrderCreated }: Props) {
       setCreating(false);
     }
   };
+
+  if (API_MODE) {
+    return (
+      <div className="fixed inset-0 z-[900] flex items-center justify-center bg-black/70 p-4">
+        <div className="glass-card w-full max-w-md p-6 text-center space-y-3 border border-border shadow-2xl">
+          <Truck className="w-10 h-10 mx-auto text-muted-foreground" />
+          <h2 className="font-bold text-foreground">Commande de livraison simulée indisponible en mode API</h2>
+          <p className="text-sm text-muted-foreground">
+            Le suivi temps réel et le paiement ne sont pas exposés par le backend. Créez une demande d’achat depuis la page Matériaux &amp; Inventaire ou un bon de commande depuis la page Achats.
+          </p>
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 rounded-xl bg-primary text-primary-foreground text-sm font-medium"
+          >
+            Fermer
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   const unitLabel = UNIT_LABELS[material.unit] ?? material.unit;
 
@@ -155,7 +190,7 @@ export function NewOrderDialog({ material, onClose, onOrderCreated }: Props) {
               </div>
             ) : (
               <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
-                {MOCK_PROJECTS.filter(p => p.latitude && p.longitude && ['active', 'on-track', 'at-risk'].includes(p.status)).map(p => (
+                {projects.filter(p => p.latitude && p.longitude && ['active', 'on-track', 'at-risk'].includes(p.status)).map(p => (
                   <button
                     key={p.id}
                     onClick={() => setSiteId(p.id)}

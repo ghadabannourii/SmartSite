@@ -162,6 +162,12 @@ async function send<T>(
       response.headers?.get?.('x-request-id'),
     );
   }
+
+  // Paginated endpoints put `{ data, meta }` in the envelope: keep the meta
+  // alongside the rows so adapters can rebuild their PaginatedResult.
+  if (payload?.meta !== undefined && payload.meta !== null) {
+    return { data: payload.data ?? [], meta: payload.meta } as T;
+  }
   return (payload?.data ?? null) as T;
 }
 

@@ -13,9 +13,8 @@ import { Can } from '@/components/common/PermissionGate';
 import { useModulePermissions } from '@/hooks/usePermission';
 import { Slider } from '@/components/ui/slider';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { suppliersMockService } from '@/services/mock/suppliers.mock-service';
-import type { SupplierWorkflowStatus } from '@/services/mock/suppliers.mock-service';
-import type { SupplierPerformance, SupplierRecommendation } from '@/services/mock/suppliers.mock-service';
+import { suppliersService } from '@/services/suppliers.service';
+import type { SupplierWorkflowStatus, SupplierPerformance, SupplierRecommendation } from '@/services/suppliers.service';
 import { Field, TextArea } from '@/components/common/FormFields';
 import SupplierForm from './SupplierForm';
 import type { Supplier } from '@/types';
@@ -84,7 +83,7 @@ export default function Suppliers() {
 
   const load = () => {
     setLoading(true);
-    suppliersMockService.list({ pageSize: 50, search, category: categoryFilter || undefined, status: statusFilter || undefined })
+    suppliersService.list({ pageSize: 50, search, category: categoryFilter || undefined, status: statusFilter || undefined })
       .then(r => { setSuppliers(r.data); setTotal(r.total); })
       .finally(() => setLoading(false));
   };
@@ -94,7 +93,7 @@ export default function Suppliers() {
   const handleDelete = async () => {
     if (!deleteTarget) return;
     try {
-      await suppliersMockService.delete(deleteTarget.id);
+      await suppliersService.delete(deleteTarget.id);
       toast.success('Fournisseur supprimé');
     } catch {
       toast.error('Suppression impossible');
@@ -110,7 +109,7 @@ export default function Suppliers() {
       return;
     }
     try {
-      const saved = await suppliersMockService.setStatus(
+      const saved = await suppliersService.setStatus(
         statusTarget.supplier.id,
         STATUS_ACTION_TARGET[statusTarget.action],
         statusReason.trim() || undefined,
@@ -133,12 +132,12 @@ export default function Suppliers() {
     setCompareOpen(true);
     setRec(null);
     setLoadingCompare(true);
-    suppliersMockService.performance(compareIds).then(rows => { setPerf(rows); setLoadingCompare(false); });
+    suppliersService.performance(compareIds).then(rows => { setPerf(rows); setLoadingCompare(false); });
   };
 
   const runRecommend = async () => {
     setLoadingCompare(true);
-    const rows = await suppliersMockService.recommend(compareIds, weights);
+    const rows = await suppliersService.recommend(compareIds, weights);
     setRec(rows);
     setLoadingCompare(false);
   };

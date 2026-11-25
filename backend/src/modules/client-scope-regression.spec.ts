@@ -3,6 +3,8 @@ import { Types } from 'mongoose';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface.js';
+import { BusinessException } from '../common/exceptions/business.exception.js';
+import { ClientsController } from './clients/clients.controller.js';
 import { DeliveriesService } from './deliveries/deliveries.service.js';
 import { FilesService } from './files/files.service.js';
 import { IncidentsService } from './incidents/incidents.service.js';
@@ -390,5 +392,49 @@ describe('#B6 suite — warehouses.findAll()', () => {
     await service.findAll(actor('CLIENT', CLIENT_ID), OWN_PROJECT.toString());
 
     expect(find.mock.calls[0]?.[0]).toMatchObject({ projectId: { $in: [OWN_PROJECT] } });
+  });
+});
+
+// ─── Portail client : lecture de sa propre fiche sans clients.read ──────────────
+
+describe('#B6 suite — clientsController.findOne()', () => {
+  const OTHER_CLIENT_ID = '507f1f77bcf86cd799439099';
+
+  function makeController() {
+    const findOne = vi.fn().mockResolvedValue({ id: CLIENT_ID });
+    const controller = new ClientsController(
+      { findOne } as never,
+      { record: vi.fn() } as never,
+    );
+    return { controller, findOne };
+  }
+
+  it('lets a CLIENT read its own company without clients.read', async () => {
+    const { controller, findOne } = makeController();
+
+    await expect(controller.findOne(CLIENT_ID, actor('CLIENT', CLIENT_ID))).resolves.toMatchObject({
+      id: CLIENT_ID,
+    });
+    expect(findOne).toHaveBeenCalledWith(CLIENT_ID);
+  });
+
+  it('refuses a CLIENT reading another company', async () => {
+    const { controller, findOne } = makeController();
+
+    await expect(controller.findOne(OTHER_CLIENT_ID, actor('CLIENT', CLIENT_ID))).rejects.toBeInstanceOf(
+      BusinessException,
+    );
+    expect(findOne).not.toHaveBeenCalled();
+  });
+
+  it('still lets an internal role with clients.read read any company', async () => {
+    const { controller, findOne } = makeController();
+    const internal = {
+      ...actor('DIRECTOR'),
+      permissions: ['clients.read'] as AuthenticatedUser['permissions'],
+    };
+
+    await expect(controller.findOne(OTHER_CLIENT_ID, internal)).resolves.toBeDefined();
+    expect(findOne).toHaveBeenCalledWith(OTHER_CLIENT_ID);
   });
 });

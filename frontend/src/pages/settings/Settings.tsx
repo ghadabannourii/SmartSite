@@ -323,14 +323,14 @@ export default function Settings() {
                 <div className="flex items-center gap-3">
                   <button
                     type="submit"
-                    disabled={saving || apiMode}
+                    disabled={saving}
                     className="flex items-center gap-2 px-4 py-2 rounded-xl bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 disabled:opacity-60"
                   >
                     {saved ? <><CheckCircle2 className="w-4 h-4" />Enregistré</> : saving ? 'Enregistrement…' : <><Save className="w-4 h-4" />Enregistrer</>}
                   </button>
                   <p className="text-[11px] text-muted-foreground">
                     {apiMode
-                      ? 'Mise à jour du profil disponible avec l’intégration métier (étape 3). Aucun identifiant backend n’est envoyé au catalogue démo.'
+                      ? 'Mise à jour via PATCH /users : aucun identifiant de démonstration n’est envoyé au backend.'
                       : 'Enregistré dans le compte stocké de ce navigateur.'}
                   </p>
                 </div>
@@ -398,18 +398,29 @@ export default function Settings() {
                     <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center"><Shield className="w-4 h-4 text-primary" /></div>
                     <div>
                       <p className="text-xs font-medium">Session actuelle</p>
-                      <p className="text-[10px] text-muted-foreground">Chrome / Windows · IP: 192.168.1.xx (simulé)</p>
+                      <p className="text-[10px] text-muted-foreground">
+                        {apiMode ? 'Session vérifiée par le backend NestJS (jeton en mémoire, rafraîchissement en cookie HttpOnly).' : 'Chrome / Windows · IP: 192.168.1.xx (simulé)'}
+                      </p>
                     </div>
                     <div className="ml-auto w-2 h-2 rounded-full bg-green-400" />
                   </div>
                 </div>
 
                 <div className="mt-5 rounded-xl border border-border bg-muted/20 p-4">
-                  <h4 className="flex items-center gap-2 text-sm font-medium mb-2"><Lock className="w-4 h-4 text-primary" />Sécurité de la démo</h4>
+                  <h4 className="flex items-center gap-2 text-sm font-medium mb-2"><Lock className="w-4 h-4 text-primary" />{apiMode ? 'Sécurité de la session' : 'Sécurité de la démo'}</h4>
                   <ul className="space-y-1.5 text-xs text-muted-foreground list-disc pl-4">
                     <li>La matrice RBAC (rôles + dérogations par utilisateur) se gère sur la page <span className="text-foreground">/permissions</span>.</li>
-                    <li>Comme l'annonce la bannière de l'application, les droits sont contrôlés côté navigateur : ils n'ont aucune valeur réelle.</li>
-                    <li>Mots de passe et données restent en texte lisible dans <span className="text-foreground">localStorage</span> (clés <span className="text-foreground">smartsite_*</span>) et ne quittent jamais ce poste.</li>
+                    {apiMode ? (
+                      <>
+                        <li>Les droits sont appliqués côté serveur sur chaque route <span className="text-foreground">/api/v1</span>.</li>
+                        <li>Le mot de passe est vérifié par l’API et changé via <span className="text-foreground">/auth/change-password</span>.</li>
+                      </>
+                    ) : (
+                      <>
+                        <li>Comme l'annonce la bannière de l'application, les droits sont contrôlés côté navigateur : ils n'ont aucune valeur réelle.</li>
+                        <li>Mots de passe et données restent en texte lisible dans <span className="text-foreground">localStorage</span> (clés <span className="text-foreground">smartsite_*</span>) et ne quittent jamais ce poste.</li>
+                      </>
+                    )}
                   </ul>
                   {hasPermission('permissions.read') ? (
                     <button

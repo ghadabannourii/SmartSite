@@ -10,7 +10,7 @@ import { Field, SelectInput, TextInput } from '@/components/common/FormFields';
 import { Can } from '@/components/common/PermissionGate';
 import { projectsService, type ProjectHistoryEntry } from '@/services/projects.service';
 import { planningService } from '@/services/planning.service';
-import { incidentsMockService } from '@/services/mock/incidents.mock-service';
+import { incidentsService } from '@/services/incidents.service';
 import { clientsService } from '@/services/clients.service';
 import { employeesService } from '@/services/employees.service';
 import { usersService } from '@/services/users.service';
@@ -62,7 +62,7 @@ export default function ProjectDetail() {
     Promise.all([
       projectsService.getById(id),
       planningService.getAll(id),
-      incidentsMockService.list({ projectId: id }),
+      incidentsService.list({ projectId: id }),
       clientsService.getAll(),
       employeesService.getAll(),
       projectsService.getHistory(id),

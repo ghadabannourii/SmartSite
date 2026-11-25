@@ -17,6 +17,7 @@ import { ROLE_LABELS, ROLE_COLORS } from '@/constants/permissions';
 import type { NavGroup } from '@/constants/navigation';
 import { cn } from '@/lib/utils';
 import { resetAllDemoData } from '@/services/mock/reset-demo';
+import { isApiMode } from '@/lib/auth-config';
 import type { User as CurrentUser } from '@/types';
 import { NavIcon } from '@/components/common/NavIcon';
 import { CommandPalette } from '@/components/dashboard/CommandPalette';
@@ -118,6 +119,7 @@ function NotificationDropdown({ unreadCount, userId }: { unreadCount: number; us
 
 // ─── User Menu Dropdown ─────────────────────────────────────────
 function UserMenuDropdown({ user, onLogout }: { user: CurrentUser; onLogout: () => void }) {
+  const apiMode = isApiMode();
   const [open, setOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -173,13 +175,15 @@ function UserMenuDropdown({ user, onLogout }: { user: CurrentUser; onLogout: () 
               <button onClick={() => { navigate('/settings'); setOpen(false); }} className="flex items-center gap-2 px-4 py-2 text-sm hover:bg-muted/50 w-full text-left text-muted-foreground hover:text-foreground transition-colors">
                 <Settings className="w-3.5 h-3.5" /> Paramètres
               </button>
-              <button onClick={() => { setOpen(false); setResetOpen(true); }} className="flex items-center gap-2 px-4 py-2 text-sm hover:bg-muted/50 w-full text-left text-muted-foreground hover:text-foreground transition-colors">
-                <RefreshCw className="w-3.5 h-3.5" /> Réinitialiser démo
-              </button>
+              {!apiMode && (
+                <button onClick={() => { setOpen(false); setResetOpen(true); }} className="flex items-center gap-2 px-4 py-2 text-sm hover:bg-muted/50 w-full text-left text-muted-foreground hover:text-foreground transition-colors">
+                  <RefreshCw className="w-3.5 h-3.5" /> Réinitialiser démo
+                </button>
+              )}
             </div>
             <div className="py-1 border-t border-border">
               <button onClick={() => { setOpen(false); setHelpOpen(true); }} className="flex items-center gap-2 px-4 py-2 text-sm hover:bg-muted/50 w-full text-left text-muted-foreground hover:text-foreground transition-colors">
-                <HelpCircle className="w-3.5 h-3.5" /> Aide & comptes de démo
+                <HelpCircle className="w-3.5 h-3.5" /> {apiMode ? 'Aide' : 'Aide & comptes de démo'}
               </button>
               <button onClick={onLogout} className="flex items-center gap-2 px-4 py-2 text-sm hover:bg-destructive/10 w-full text-left text-destructive transition-colors">
                 <LogOut className="w-3.5 h-3.5" /> Déconnexion
@@ -204,7 +208,9 @@ function UserMenuDropdown({ user, onLogout }: { user: CurrentUser; onLogout: () 
           <DialogHeader>
             <DialogTitle>Utiliser la démonstration</DialogTitle>
             <DialogDescription className="text-muted-foreground">
-              Données 100 % simulées en localStorage, aucun backend. Chaque compte donne une navigation et des actions différentes selon ses permissions.
+              {apiMode
+                ? 'Données réelles servies par le backend SmartSite AI. Vos droits et vos données dépendent du compte connecté.'
+                : 'Données 100 % simulées en localStorage, aucun backend. Chaque compte donne une navigation et des actions différentes selon ses permissions.'}
             </DialogDescription>
           </DialogHeader>
 
@@ -219,23 +225,27 @@ function UserMenuDropdown({ user, onLogout }: { user: CurrentUser; onLogout: () 
               </div>
             </div>
 
-            <p className="text-xs uppercase tracking-wide text-muted-foreground pt-2">Comptes disponibles</p>
-            <div className="max-h-56 overflow-y-auto rounded-xl border border-border divide-y divide-border">
-              {MOCK_USERS.map(account => (
-                <div key={account.id} className="flex items-center justify-between gap-3 px-3 py-2">
-                  <div className="min-w-0">
-                    <p className="text-xs font-medium truncate">{account.firstName} {account.lastName}</p>
-                    <p className="text-[11px] text-muted-foreground truncate font-mono">{account.email}</p>
-                  </div>
-                  <span className={cn('text-[10px] px-2 py-0.5 rounded-full border whitespace-nowrap', ROLE_COLORS[account.role])}>
-                    {ROLE_LABELS[account.role]}
-                  </span>
+            {!apiMode && (
+              <>
+                <p className="text-xs uppercase tracking-wide text-muted-foreground pt-2">Comptes disponibles</p>
+                <div className="max-h-56 overflow-y-auto rounded-xl border border-border divide-y divide-border">
+                  {MOCK_USERS.map(account => (
+                    <div key={account.id} className="flex items-center justify-between gap-3 px-3 py-2">
+                      <div className="min-w-0">
+                        <p className="text-xs font-medium truncate">{account.firstName} {account.lastName}</p>
+                        <p className="text-[11px] text-muted-foreground truncate font-mono">{account.email}</p>
+                      </div>
+                      <span className={cn('text-[10px] px-2 py-0.5 rounded-full border whitespace-nowrap', ROLE_COLORS[account.role])}>
+                        {ROLE_LABELS[account.role]}
+                      </span>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-            <p className="text-[11px] text-muted-foreground">
-              Mot de passe des comptes de démonstration uniquement : <span className="font-mono text-foreground">{DEMO_PASSWORD}</span>
-            </p>
+                <p className="text-[11px] text-muted-foreground">
+                  Mot de passe des comptes de démonstration uniquement : <span className="font-mono text-foreground">{DEMO_PASSWORD}</span>
+                </p>
+              </>
+            )}
           </div>
         </DialogContent>
       </Dialog>

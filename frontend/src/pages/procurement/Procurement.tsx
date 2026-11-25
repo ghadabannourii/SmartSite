@@ -14,11 +14,13 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { Field, FieldGrid, FormActions, SelectInput, TextArea, TextInput } from '@/components/common/FormFields';
 import { Can } from '@/components/common/PermissionGate';
-import { procurementMockService, type DeliveryWithReceipts } from '@/services/mock/procurement.mock-service';
-import { availableStock, materialsMockService } from '@/services/mock/materials.mock-service';
-import { isSupplierEligible, suppliersMockService } from '@/services/mock/suppliers.mock-service';
+import { procurementService } from '@/services/procurement.service';
+import type { DeliveryWithReceipts } from '@/services/procurement.service';
+import { availableStock, materialsService } from '@/services/materials.service';
+import { isSupplierEligible, suppliersService } from '@/services/suppliers.service';
 import { SupplierProximitySelector } from '@/components/common/SupplierProximitySelector';
-import { projectsMockService } from '@/services/mock/projects.mock-service';
+import { projectsService } from '@/services/projects.service';
+import { isApiMode } from '@/lib/auth-config';
 import { useAuthStore } from '@/stores/auth-store';
 import type {
   PurchaseOrder, Delivery, MaterialRequest, MaterialRequestStatus, Material, Supplier, Project,
@@ -32,6 +34,8 @@ const PO_STATUS_LABELS: Record<string, string> = {
   PARTIALLY_DELIVERED: 'Livraison partielle', DELIVERED: 'Livré', CLOSED: 'Clôturé',
   REJECTED: 'Rejeté', CANCELLED: 'Annulé',
 };
+
+const EMPTY_STATS = { totalOrders: 0, pendingApproval: 0, totalValue: 0, delivered: 0 };
 
 /** Single "next step" per request status; SUBMITTED is handled explicitly (approve/reject). */
 const REQ_NEXT: Partial<Record<MaterialRequestStatus, { status: MaterialRequestStatus; label: string; permission: Permission }>> = {
@@ -65,6 +69,8 @@ interface PODraft {
   status: 'DRAFT' | 'PENDING_APPROVAL'; taxRate: number; notes: string; lines: LineDraft[];
   /** Set when the PO is created from an approved material request. */
   requestId?: string;
+  /** Demo keeps its direct transition; API mode must first reach PROCUREMENT. */
+  requestStatus?: MaterialRequestStatus;
 }
 
 const EMPTY_DRAFT: PODraft = {
@@ -115,14 +121,20 @@ function CreatePODialog({ open, onOpenChange, initial, suppliers, projects, mate
 
     setSaving(true);
     try {
+      // In API mode the backend links/locks the request when it reaches
+      // PROCUREMENT, so an APPROVED request needs this explicit first step.
+      // Demo keeps its single direct PURCHASE_ORDER transition after creation.
+      if (isApiMode() && draft.requestId && draft.requestStatus === 'APPROVED') {
+        await materialsService.transitionRequest(draft.requestId, 'PROCUREMENT');
+      }
       const items: PurchaseOrderItem[] = validLines.map(l => ({
         materialId: l.materialId, quantity: l.quantity, unitPrice: l.unitPrice,
         totalPrice: l.quantity * l.unitPrice, deliveredQuantity: 0,
       }));
       const subtotal = items.reduce((s, i) => s + i.totalPrice, 0);
       const taxAmount = subtotal * (draft.taxRate / 100);
-      // The service generates the reference, recomputes totals and logs the creation.
-      const po = await procurementMockService.createPO({
+      // Demo generates the reference locally; the API backend owns it.
+      const po = await procurementService.createPO({
         reference: '',
         supplierId: draft.supplierId,
         projectId: draft.projectId,
@@ -295,7 +307,7 @@ function ReceiveDialog({ delivery, materials, onClose, onDone }: {
           damagedQuantity: row.damaged,
         };
       });
-      const saved = await procurementMockService.receiveDelivery(delivery.id, userId, items, notes || undefined);
+      const saved = await procurementService.receiveDelivery(delivery.id, userId, items, notes || undefined);
       toast.success(
         `Réception ${saved.status === 'PARTIALLY_DELIVERED' ? 'partielle' : 'complète'} enregistrée pour ${delivery.reference}.`,
       );
@@ -325,6 +337,11 @@ function ReceiveDialog({ delivery, materials, onClose, onDone }: {
           {(delivery.receipts?.length ?? 0) > 0 && (
             <p className="text-[11px] text-muted-foreground">
               {delivery.receipts?.length} réception(s) déjà enregistrée(s) · reste {rows.reduce((s, r) => s + r.remaining, 0)} unité(s) à recevoir.
+            </p>
+          )}
+          {isApiMode() && (delivery.receipts?.length ?? 0) === 0 && (
+            <p className="text-[11px] text-muted-foreground">
+              Historique des réceptions indisponible via l’API (aucun endpoint dédié).
             </p>
           )}
           {delivery.items.map((it, idx) => {
@@ -385,21 +402,32 @@ export default function Procurement() {
 
   const load = async () => {
     setLoading(true);
-    const [pos, s, dels, mats, sups, projs, reqs] = await Promise.all([
-      procurementMockService.getAllPOs(),
-      procurementMockService.getPOStats(),
-      procurementMockService.listDeliveries({ pageSize: 50 }),
-      materialsMockService.getAll(),
-      suppliersMockService.getAll(),
-      projectsMockService.getAll(),
-      materialsMockService.listRequests({ pageSize: 50 }),
-    ]);
-    setOrders(pos); setStats(s); setDeliveries(dels.data); setMaterials(mats);
-    setSuppliers(sups); setProjects(projs); setRequests(reqs.data);
-    setLoading(false);
+    try {
+      const [pos, s, dels, mats, sups, projs, reqs] = await Promise.all([
+        procurementService.getAllPOs().catch(() => [] as PurchaseOrder[]),
+        procurementService.getPOStats().catch(() => EMPTY_STATS),
+        procurementService.listDeliveries({ pageSize: 50 }).catch(() => ({
+          data: [] as DeliveryWithReceipts[], total: 0, page: 1, pageSize: 50, totalPages: 0,
+        })),
+        materialsService.getAll().catch(() => [] as Material[]),
+        suppliersService.getAll().catch(() => [] as Supplier[]),
+        projectsService.getAll().catch(() => [] as Project[]),
+        materialsService.listRequests({ pageSize: 50 }).catch(() => ({
+          data: [] as MaterialRequest[], total: 0, page: 1, pageSize: 50, totalPages: 0,
+        })),
+      ]);
+      setOrders(pos); setStats(s); setDeliveries(dels.data); setMaterials(mats);
+      setSuppliers(sups); setProjects(projs); setRequests(reqs.data);
+    } catch {
+      // Defensive only: every request above already has an explicit fallback.
+      setOrders([]); setStats(EMPTY_STATS); setDeliveries([]);
+      setMaterials([]); setSuppliers([]); setProjects([]); setRequests([]);
+    } finally {
+      setLoading(false);
+    }
   };
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => { void load(); }, []);
 
   const materialName = (id: string) => materials.find(m => m.id === id)?.name ?? id;
   const supplierName = (id: string) => suppliers.find(s => s.id === id)?.name.split('–')[0].trim() ?? '—';
@@ -409,13 +437,14 @@ export default function Procurement() {
 
   const onPOCreated = async (po: PurchaseOrder, requestId?: string) => {
     try {
-      // createPO generated the reference, recomputed totals and wrote the audit entry.
-      if (requestId) {
-        await materialsMockService.transitionRequest(requestId, 'PURCHASE_ORDER', { purchaseOrderId: po.id });
+      // Demo still owns the post-creation transition. API mode never calls it:
+      // POST /purchase-orders already links the request and moves PROCUREMENT → PURCHASE_ORDER.
+      if (requestId && !isApiMode()) {
+        await materialsService.transitionRequest(requestId, 'PURCHASE_ORDER', { purchaseOrderId: po.id });
       }
       toast.success(`Bon de commande ${po.reference} créé`);
       setCreateOpen(false);
-      load();
+      void load();
     } catch (error: unknown) {
       toast.error(error instanceof Error ? error.message : 'Création impossible');
     }
@@ -434,6 +463,7 @@ export default function Procurement() {
       notes: req.justification,
       lines: lines.length ? lines : EMPTY_DRAFT.lines,
       requestId: req.id,
+      requestStatus: req.status,
     };
     setDraft(preset);
     setCreateOpen(true);
@@ -442,10 +472,10 @@ export default function Procurement() {
   const handleApprove = async () => {
     if (!approveTarget) return;
     try {
-      const saved = await procurementMockService.approvePO(approveTarget.id, userId);
+      const saved = await procurementService.approvePO(approveTarget.id, userId);
       toast.success(`BC ${saved.reference} approuvé`);
       setApproveTarget(null);
-      load();
+      void load();
     } catch (error: unknown) {
       toast.error(error instanceof Error ? error.message : 'Approbation impossible');
     }
@@ -460,15 +490,15 @@ export default function Procurement() {
     }
     try {
       if (rejectTarget.type === 'po') {
-        const saved = await procurementMockService.rejectPO(rejectTarget.id, reason, userId);
+        const saved = await procurementService.rejectPO(rejectTarget.id, reason, userId);
         toast.success(`BC ${saved.reference} refusé`);
       } else {
-        const saved = await materialsMockService.rejectRequest(rejectTarget.id, userId, reason);
+        const saved = await materialsService.rejectRequest(rejectTarget.id, userId, reason);
         toast.success(`Demande ${saved.reference} rejetée`);
       }
       setRejectTarget(null);
       setRejectReason('');
-      load();
+      void load();
     } catch (error: unknown) {
       toast.error(error instanceof Error ? error.message : 'Refus impossible');
     }
@@ -477,10 +507,10 @@ export default function Procurement() {
   const handleCancel = async () => {
     if (!cancelTarget) return;
     try {
-      const saved = await procurementMockService.cancelPO(cancelTarget.id, userId);
+      const saved = await procurementService.cancelPO(cancelTarget.id, userId);
       toast.success(`BC ${saved.reference} annulé`);
       setCancelTarget(null);
-      load();
+      void load();
     } catch (error: unknown) {
       toast.error(error instanceof Error ? error.message : 'Annulation impossible');
     }
@@ -490,7 +520,7 @@ export default function Procurement() {
     try {
       const saved = await action();
       toast.success(`BC ${saved.reference} : ${verb}`);
-      load();
+      void load();
     } catch (error: unknown) {
       toast.error(error instanceof Error ? error.message : 'Action impossible');
     }
@@ -498,9 +528,9 @@ export default function Procurement() {
 
   const runRequestTransition = async (req: MaterialRequest, status: MaterialRequestStatus) => {
     try {
-      const saved = await materialsMockService.transitionRequest(req.id, status, { actorId: userId });
+      const saved = await materialsService.transitionRequest(req.id, status, { actorId: userId });
       toast.success(`Demande ${saved.reference} → ${REQ_STATUS_LABELS[status]}`);
-      load();
+      void load();
     } catch (error: unknown) {
       toast.error(error instanceof Error ? error.message : 'Transition impossible');
     }
@@ -508,9 +538,9 @@ export default function Procurement() {
 
   const handleRequestApprove = async (req: MaterialRequest) => {
     try {
-      const saved = await materialsMockService.approveRequest(req.id, userId);
+      const saved = await materialsService.approveRequest(req.id, userId);
       toast.success(`Demande ${saved.reference} approuvée`);
-      load();
+      void load();
     } catch (error: unknown) {
       toast.error(error instanceof Error ? error.message : 'Approbation impossible');
     }
@@ -536,7 +566,7 @@ export default function Procurement() {
           <button onClick={() => setSelectedPO(o)} className="p-1.5 rounded hover:bg-muted/50 text-muted-foreground" title="Voir détail"><FileText className="w-3.5 h-3.5" /></button>
           {o.status === 'DRAFT' && (
             <Can permission="orders.create" disabledHint="Soumission requise">
-              <button onClick={() => void runPOTransition(() => procurementMockService.submitPO(o.id), 'soumis')} className="px-2 py-1 rounded bg-primary/10 text-primary text-xs hover:bg-primary/20">Soumettre</button>
+              <button onClick={() => void runPOTransition(() => procurementService.submitPO(o.id), 'soumis')} className="px-2 py-1 rounded bg-primary/10 text-primary text-xs hover:bg-primary/20">Soumettre</button>
             </Can>
           )}
           {o.status === 'PENDING_APPROVAL' && (
@@ -551,12 +581,12 @@ export default function Procurement() {
           )}
           {o.status === 'APPROVED' && (
             <Can permission="orders.create" disabledHint="Envoi requis">
-              <button onClick={() => void runPOTransition(() => procurementMockService.sendPO(o.id, userId), 'envoyé')} className="px-2 py-1 rounded bg-blue-500/10 text-blue-400 text-xs hover:bg-blue-500/20">Envoyer</button>
+              <button onClick={() => void runPOTransition(() => procurementService.sendPO(o.id, userId), 'envoyé')} className="px-2 py-1 rounded bg-blue-500/10 text-blue-400 text-xs hover:bg-blue-500/20">Envoyer</button>
             </Can>
           )}
           {o.status === 'DELIVERED' && (
             <Can permission="orders.create" disabledHint="Clôture requise">
-              <button onClick={() => void runPOTransition(() => procurementMockService.closePO(o.id, userId), 'clôturé')} className="px-2 py-1 rounded bg-green-500/10 text-green-400 text-xs hover:bg-green-500/20">Clôturer</button>
+              <button onClick={() => void runPOTransition(() => procurementService.closePO(o.id, userId), 'clôturé')} className="px-2 py-1 rounded bg-green-500/10 text-green-400 text-xs hover:bg-green-500/20">Clôturer</button>
             </Can>
           )}
           {['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'SENT', 'PARTIALLY_DELIVERED'].includes(o.status) && (

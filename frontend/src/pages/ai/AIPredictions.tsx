@@ -17,12 +17,15 @@ import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { aiMockService, type PredictionAction } from '@/services/mock/ai.mock-service';
 import { projectsMockService } from '@/services/mock/projects.mock-service';
+import { aiApiService, aiErrorMessage } from '@/services/api/ai.api-service';
+import { isApiMode } from '@/lib/auth-config';
 import { useAuthStore } from '@/stores/auth-store';
 import type { AIPrediction, Project } from '@/types';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 
 const ENGINE = 'SmartSite-Rules v2.4';
+const API_MODE = isApiMode();
 
 const TYPE_ORDER = ['delay', 'budget_overrun', 'stockout', 'risk_score', 'supplier_performance', 'material_forecast', 'anomaly'];
 
@@ -223,7 +226,9 @@ function PreventiveActionsPanel({ actions, predictions }: ActionsPanelProps) {
         <EmptyState
           icon={<ClipboardList className="w-8 h-8" />}
           title="Aucune action préventive"
-          description="Depuis une prédiction, « Créer une tâche préventive » inscrit une tâche réelle dans le planning du projet concerné."
+          description={API_MODE
+            ? 'Aucune tâche préventive n’est disponible en mode API : FastAPI ne expose pas d’endpoint de création de tâches.'
+            : 'Depuis une prédiction, « Créer une tâche préventive » inscrit une tâche réelle dans le planning du projet concerné.'}
           className="py-8"
         />
       ) : (
@@ -275,6 +280,7 @@ export default function AIPredictions() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [computedAt, setComputedAt] = useState<number | null>(null);
+  const [apiMeta, setApiMeta] = useState<{ mode: string; simulated: boolean } | null>(null);
   const [typeFilter, setTypeFilter] = useState('');
   const [sortBy, setSortBy] = useState<SortKey>('confidence');
   const [pending, setPending] = useState<AIPrediction | null>(null);
@@ -285,6 +291,16 @@ export default function AIPredictions() {
     if (refresh) setRefreshing(true);
     else setLoading(true);
     try {
+      if (API_MODE) {
+        // Instantané réel (NestJS) → POST FastAPI. Aucune donnée de démo ici.
+        const result = await aiApiService.recomputePredictions();
+        setPredictions(result.predictions);
+        setActions([]);
+        setProjects(result.projects);
+        setComputedAt(result.generatedAt);
+        setApiMeta({ mode: result.mode, simulated: result.simulated });
+        return;
+      }
       // L'ensemble complet est toujours chargé : le filtre de type est appliqué ici.
       const [data, listed, projectList] = await Promise.all([
         aiMockService.getPredictions(),
@@ -295,6 +311,15 @@ export default function AIPredictions() {
       setActions(listed);
       setProjects(projectList);
       setComputedAt(Date.now());
+    } catch (error) {
+      if (!API_MODE) throw error;
+      // Pas de repli mock : une erreur 401/403 est explicitement signalée.
+      toast.error(aiErrorMessage(error, 'Recalcul des prédictions impossible.'));
+      setPredictions([]);
+      setActions([]);
+      setProjects([]);
+      setComputedAt(null);
+      setApiMeta(null);
     } finally {
       setRefreshing(false);
       setLoading(false);
@@ -304,10 +329,12 @@ export default function AIPredictions() {
   useEffect(() => { load(); }, [load]);
 
   const busy = loading || refreshing;
-  const canCreate = !!user && projects.length > 0;
-  const createHint = !user
-    ? 'Session utilisateur requise.'
-    : 'Aucun projet disponible pour rattacher la tâche préventive.';
+  const canCreate = !API_MODE && !!user && projects.length > 0;
+  const createHint = API_MODE
+    ? 'Création indisponible en mode API (aucun endpoint FastAPI dédié).'
+    : !user
+      ? 'Session utilisateur requise.'
+      : 'Aucun projet disponible pour rattacher la tâche préventive.';
 
   const typeCounts = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -333,6 +360,11 @@ export default function AIPredictions() {
   }, [predictions, typeFilter, sortBy]);
 
   const handleCreate = async () => {
+    if (API_MODE) {
+      toast.info('Création de tâche préventive indisponible en mode API.');
+      setPending(null);
+      return;
+    }
     if (!pending || !user || creatingRef.current) return;
     creatingRef.current = true;
     setCreating(true);
@@ -357,7 +389,9 @@ export default function AIPredictions() {
     <DashboardLayout>
       <PageHeader
         title="Prédictions ML"
-        subtitle="Modèles de risque recalculés sur les données du site de démonstration"
+        subtitle={API_MODE
+          ? 'Scores recalculés par le service FastAPI à partir des données NestJS'
+          : 'Modèles de risque recalculés sur les données du site de démonstration'}
         icon={<Brain className="w-5 h-5" />}
         actions={
           <div className="flex items-center gap-3">
@@ -390,14 +424,25 @@ export default function AIPredictions() {
       <div className="flex items-center gap-3 p-3 mb-3 rounded-xl bg-yellow-500/5 border border-yellow-500/20">
         <AlertTriangle className="w-4 h-4 text-yellow-400 flex-shrink-0" />
         <p className="text-xs text-muted-foreground">
-          <strong className="text-yellow-400">Mode démonstration</strong> — Le moteur <strong className="text-foreground">{ENGINE}</strong> est un
-          jeu de règles déterministes appliqué aux données de démonstration, pas un modèle ML entraîné. En production, ces scores
-          seraient produits par des modèles entraînés sur vos données réelles.
+          {API_MODE ? (
+            <>
+              <strong className="text-yellow-400">Mode API</strong> — Les scores proviennent du service FastAPI
+              {' '}(<strong className="text-foreground">{apiMeta?.mode ?? 'regles-explicables'}</strong>){apiMeta?.simulated ? ', en simulation déterministe' : ''} :
+              aucun modèle entraîné n'est exécuté, les règles portent sur les projets et matériaux réels transmis.
+            </>
+          ) : (
+            <>
+              <strong className="text-yellow-400">Mode démonstration</strong> — Le moteur <strong className="text-foreground">{ENGINE}</strong> est un
+              jeu de règles déterministes appliqué aux données de démonstration, pas un modèle ML entraîné. En production, ces scores
+              seraient produits par des modèles entraînés sur vos données réelles.
+            </>
+          )}
         </p>
       </div>
       <p className="text-[11px] text-muted-foreground mb-5">
-        Chaque actualisation relance les modèles ({predictions.length} prédictions issues de {projects.length} projet(s)) puis rafraîchit le plan d'actions.
-        « Créer une tâche préventive » écrit une tâche réelle dans le module Planning.
+        {API_MODE
+          ? `Chaque actualisation envoie un instantané réel au service FastAPI (${predictions.length} prédictions issues de ${projects.length} projet(s)). La création de tâches préventives n'est pas disponible via cet endpoint.`
+          : `Chaque actualisation relance les modèles (${predictions.length} prédictions issues de ${projects.length} projet(s)) puis rafraîchit le plan d'actions. « Créer une tâche préventive » écrit une tâche réelle dans le module Planning.`}
       </p>
 
       <PreventiveActionsPanel actions={actions} predictions={predictions} />

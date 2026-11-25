@@ -60,6 +60,26 @@ describe('HTTP client — envelope and errors', () => {
     expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ credentials: 'include' });
   });
 
+  it('keeps pagination meta next to the unwrapped rows', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          success: true,
+          message: 'ok',
+          data: [{ id: 'p1' }],
+          meta: { page: 2, limit: 10, pageSize: 10, total: 12, totalPages: 2 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(apiRequest('/projects?page=2')).resolves.toEqual({
+      data: [{ id: 'p1' }],
+      meta: { page: 2, limit: 10, pageSize: 10, total: 12, totalPages: 2 },
+    });
+  });
+
   it('maps backend error codes and messages into ApiError', async () => {
     vi.stubGlobal(
       'fetch',

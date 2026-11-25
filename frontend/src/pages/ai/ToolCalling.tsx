@@ -23,6 +23,7 @@ import { toolCallingMockService, type ToolCallRecord, type ToolCallRecordStatus,
 import { useEffectivePermissions, useModulePermissions } from '@/hooks/usePermission';
 import { useAuthStore } from '@/stores/auth-store';
 import { ROLE_LABELS } from '@/constants/permissions';
+import { isApiMode } from '@/lib/auth-config';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 
@@ -36,6 +37,9 @@ interface Execution {
 }
 
 const HISTORY_PAGE_SIZE = 8;
+// FastAPI exposes predictions/RAG/vision but no tool-calling endpoint: in API
+// mode the mock registry and its local history must never run.
+const API_MODE = isApiMode();
 
 const BOOL_OPTIONS = [{ value: 'true', label: 'Oui' }, { value: 'false', label: 'Non' }];
 
@@ -101,11 +105,13 @@ export function ToolCalling() {
   }, []);
 
   const loadStats = useCallback(async () => {
+    if (API_MODE) return;
     const next = await toolCallingMockService.getStats();
     if (mountedRef.current) setStats(next);
   }, []);
 
   const loadHistory = useCallback(async () => {
+    if (API_MODE) return;
     if (mountedRef.current) setHistoryLoading(true);
     const listed = await toolCallingMockService.list({ ...filters, page, pageSize: HISTORY_PAGE_SIZE });
     if (!mountedRef.current) return;
@@ -115,7 +121,7 @@ export function ToolCalling() {
   }, [filters, page]);
 
   useEffect(() => {
-    if (!can.read) return;
+    if (!can.read || API_MODE) return;
     const bootstrap = async () => {
       await toolCallingMockService.reseed();
       await loadStats();
@@ -165,6 +171,7 @@ export function ToolCalling() {
   };
 
   const runTool = async () => {
+    if (API_MODE) { toast.info('Exécution d’outils indisponible en mode API : le service IA ne expose pas cet endpoint.'); return; }
     if (!user) return;
     const parameters = toParameters(tool, values);
     setRunning(true);
@@ -188,6 +195,7 @@ export function ToolCalling() {
   };
 
   const handleExecute = () => {
+    if (API_MODE) { toast.info('Exécution d’outils indisponible en mode API : le service IA ne expose pas cet endpoint.'); return; }
     if (!permissions.includes(tool.permission)) {
       saveRecord(
         toParameters(tool, values), 'blocked',
@@ -307,6 +315,23 @@ export function ToolCalling() {
           icon={<Lock className="w-8 h-8" />}
           title="Consultation non autorisée"
           description="Votre rôle ne dispose pas de la permission ai.read : le registre d'outils et l'historique des appels restent invisibles."
+        />
+      </DashboardLayout>
+    );
+  }
+
+  if (API_MODE) {
+    return (
+      <DashboardLayout>
+        <PageHeader
+          title="Exécution d'outils IA"
+          subtitle="Registre d'outils de démonstration — non disponible en mode API"
+          icon={<Command className="w-5 h-5" />}
+        />
+        <EmptyState
+          icon={<Wrench className="w-8 h-8" />}
+          title="Registre d'outils indisponible en mode API"
+          description="Le service IA expose les prédictions, la recherche RAG et la vision par ordinateur, mais aucun endpoint d'exécution d'outils ni d'historique d'appels. Les pages correspondantes donnent accès aux données réelles."
         />
       </DashboardLayout>
     );

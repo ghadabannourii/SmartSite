@@ -6,15 +6,16 @@ import { PageHeader } from '@/components/common/PageHeader';
 import { StatCard } from '@/components/common/StatCard';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { usePermission } from '@/hooks/usePermission';
-import { projectsMockService } from '@/services/mock/projects.mock-service';
+import { isApiMode } from '@/lib/auth-config';
+import { projectsService } from '@/services/projects.service';
 import {
   REPORT_METRICS,
   REPORT_METRIC_LABELS,
-  reportsMockService,
+  reportsService,
   type ReportDataset,
   type ReportGroupBy,
   type ReportMetric,
-} from '@/services/mock/reports.mock-service';
+} from '@/services/reports.service';
 import type { Project } from '@/types';
 import { toast } from 'sonner';
 
@@ -30,8 +31,8 @@ const PERCENT_METRICS = new Set<ReportMetric>(['progress', 'plannedProgress', 'b
 const MONEY_METRICS = new Set<ReportMetric>(['budget', 'spent', 'ordersValue']);
 const numberFormatter = new Intl.NumberFormat('fr-FR');
 
-type ProcurementSeries = Awaited<ReturnType<typeof reportsMockService.getProcurementSeries>>;
-type IncidentSeries = Awaited<ReturnType<typeof reportsMockService.getIncidentsByCategorySeries>>;
+type ProcurementSeries = Awaited<ReturnType<typeof reportsService.getProcurementSeries>>;
+type IncidentSeries = Awaited<ReturnType<typeof reportsService.getIncidentsByCategorySeries>>;
 
 const isoDate = (date: Date) => date.toISOString().slice(0, 10);
 
@@ -96,12 +97,12 @@ export default function Reports() {
 
     try {
       const [current, prior, procurementSeries, incidentSeries] = await Promise.all([
-        reportsMockService.getReportDataset({ from, to, groupBy, preset, projectIds }),
-        reportsMockService.getReportDataset({
+        reportsService.getReportDataset({ from, to, groupBy, preset, projectIds }),
+        reportsService.getReportDataset({
           from: isoDate(previousFrom), to: isoDate(previousTo), groupBy, preset: 'comparaison', projectIds,
         }),
-        reportsMockService.getProcurementSeries(from, to),
-        reportsMockService.getIncidentsByCategorySeries(from, to),
+        reportsService.getProcurementSeries(from, to),
+        reportsService.getIncidentsByCategorySeries(from, to),
       ]);
       setDataset(current);
       setPrevious(prior);
@@ -115,7 +116,7 @@ export default function Reports() {
   }, [from, to, groupBy, projectId, preset]);
 
   useEffect(() => { void load(); }, [load]);
-  useEffect(() => { void projectsMockService.getAll().then(setProjects); }, []);
+  useEffect(() => { void projectsService.getAll().then(setProjects); }, []);
 
   const applyPreset = (value: string) => {
     setPreset(value);
@@ -137,7 +138,7 @@ export default function Reports() {
 
   const exportCsv = () => {
     if (!dataset || !canExport) return;
-    const csv = reportsMockService.toCsv(dataset.rows, visibleMetrics, GROUP_LABELS[groupBy]);
+    const csv = reportsService.toCsv(dataset.rows, visibleMetrics, GROUP_LABELS[groupBy]);
     const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -171,7 +172,9 @@ export default function Reports() {
     <DashboardLayout>
       <PageHeader
         title="Analytiques & Rapports"
-        subtitle="Agrégations calculées sur les données de la démo · comparaison avec la période précédente"
+        subtitle={isApiMode()
+          ? 'Agrégations calculées sur les données réelles · comparaison avec la période précédente'
+          : 'Agrégations calculées sur les données de la démo · comparaison avec la période précédente'}
         icon={<BarChart3 className="w-5 h-5" />}
         actions={
           <button

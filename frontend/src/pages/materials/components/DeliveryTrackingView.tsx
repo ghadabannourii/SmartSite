@@ -16,8 +16,11 @@ import {
 import { deliveryTrackingService, type DeliveryOrder, type ChatMessage, type PaymentMethod } from '@/services/mock/delivery-tracking.service';
 import { MOCK_SUPPLIERS } from '@/mocks/suppliers.mock';
 import { MOCK_PROJECTS } from '@/mocks/projects.mock';
+import { isApiMode } from '@/lib/auth-config';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
+
+const API_MODE = isApiMode();
 
 // ── Leaflet icons ───────────────────────────────────────────
 const mkIcon = (emoji: string, size = 36) => L.divIcon({
@@ -295,7 +298,9 @@ interface Props {
 }
 
 export function DeliveryTrackingView({ orderId, onBack }: Props) {
-  const [order, setOrder] = useState<DeliveryOrder | null>(deliveryTrackingService.getById(orderId));
+  const [order, setOrder] = useState<DeliveryOrder | null>(
+    API_MODE ? null : deliveryTrackingService.getById(orderId),
+  );
   const [activeTab, setActiveTab] = useState<'map' | 'chat'>('map');
   const [message, setMessage] = useState('');
   const [showPayment, setShowPayment] = useState(false);
@@ -319,7 +324,7 @@ export function DeliveryTrackingView({ orderId, onBack }: Props) {
   // ── Simulation: Site → Fournisseur ──
   // Truck starts at SITE position and moves toward SUPPLIER
   const startSimulation = useCallback(() => {
-    if (!order || simulationStarted) return;
+    if (API_MODE || !order || simulationStarted) return;
     setSimulationStarted(true);
 
     const started = deliveryTrackingService.startDelivery(order.id);
@@ -377,7 +382,7 @@ export function DeliveryTrackingView({ orderId, onBack }: Props) {
   }, []);
 
   const handleSend = () => {
-    if (!message.trim() || !order) return;
+    if (API_MODE || !message.trim() || !order) return;
     const updated = deliveryTrackingService.sendMessage(order.id, message.trim(), 'site', 'Resp. Matériaux');
     if (updated) setOrder({ ...updated });
     setMessage('');
@@ -395,12 +400,29 @@ export function DeliveryTrackingView({ orderId, onBack }: Props) {
   };
 
   const handlePaid = (method: PaymentMethod) => {
-    if (!order) return;
+    if (API_MODE || !order) return;
     const updated = deliveryTrackingService.completePayment(order.id, method);
     if (updated) setOrder({ ...updated });
     setShowPayment(false);
     toast.success(`Paiement de ${order.totalAmount.toFixed(2)} DT confirmé`);
   };
+
+  if (API_MODE) {
+    return (
+      <div className="h-full flex items-center justify-center p-6">
+        <div className="glass-card max-w-md w-full p-6 text-center space-y-3">
+          <Truck className="w-10 h-10 mx-auto text-muted-foreground" />
+          <h2 className="font-bold text-lg">Suivi de livraison indisponible en mode API</h2>
+          <p className="text-sm text-muted-foreground">
+            La simulation du trajet, le chat interne et le paiement ne sont pas exposés par le backend. Les livraisons réelles et leur réception sont gérées dans la page Achats.
+          </p>
+          <button onClick={onBack} className="px-4 py-2 rounded-xl bg-primary text-primary-foreground text-sm font-medium">
+            Retour
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (!order) {
     return (

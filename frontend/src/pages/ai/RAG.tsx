@@ -13,12 +13,21 @@ import {
 } from '@/services/mock/ai.mock-service';
 import type { RagCategory, RagFilters, RagSourceType } from '@/services/mock/rag.mock';
 import { projectsMockService } from '@/services/mock/projects.mock-service';
+import { aiApiService, aiErrorMessage } from '@/services/api/ai.api-service';
+import { isApiMode } from '@/lib/auth-config';
+import { projectsService } from '@/services/projects.service';
 import { useAuthStore } from '@/stores/auth-store';
 import type { Project, RagDocument } from '@/types';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 
 const STATUS_STEPS: RagDocument['status'][] = ['UPLOADED', 'PROCESSING', 'CHUNKING', 'EMBEDDING', 'INDEXED'];
+const API_MODE = isApiMode();
+
+const API_CATEGORY_LABELS: Record<string, string> = {
+  general: 'Général', qualite: 'Qualité', technique: 'Technique', qhse: 'QHSE',
+  achats: 'Achats', contrat: 'Contrat', planning: 'Planning', materiaux: 'Matériaux',
+};
 
 function ProcessingPipeline({ status }: { status: RagDocument['status'] }) {
   const currentIdx = STATUS_STEPS.indexOf(status);
@@ -66,33 +75,64 @@ export default function RAG() {
   const [searching, setSearching] = useState(false);
   const [response, setResponse] = useState<RagKnowledgeResponse | null>(null);
   const [history, setHistory] = useState<RagHistoryEntry[]>([]);
+  const [apiStats, setApiStats] = useState<{ documents: number; chunks: number; searches: number } | null>(null);
   const [topK, setTopK] = useState(5);
-  const [categories, setCategories] = useState<RagCategory[]>([]);
-  const [sourceTypes, setSourceTypes] = useState<RagSourceType[]>([]);
+  // Les filtres locaux restent vides en mode API : FastAPI ne les prend pas en charge.
+  const [categories, setCategories] = useState<string[]>([]);
+  const [sourceTypes, setSourceTypes] = useState<string[]>([]);
   const [projectId, setProjectId] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
 
-  const stats = aiMockService.ragStats();
-  const passages = aiMockService.ragPassages();
-  const categoryLabels = stats.categoryLabels as Record<RagCategory, string>;
-  const sourceTypeOptions = Array.from(new Set(passages.map(p => p.sourceType)));
+  const demoStats = API_MODE ? null : aiMockService.ragStats();
+  const passages = API_MODE ? [] : aiMockService.ragPassages();
+  const categoryLabels: Record<string, string> = API_MODE
+    ? Object.fromEntries(documents.map(d => [d.type, API_CATEGORY_LABELS[d.type] ?? d.type]))
+    : (demoStats?.categoryLabels as Record<RagCategory, string>) ?? {};
+  const sourceTypeOptions = API_MODE
+    ? []
+    : Array.from(new Set(passages.map(p => p.sourceType)));
 
   const load = useCallback(async () => {
-    const [docs, projectList] = await Promise.all([
-      aiMockService.listDocuments(),
-      projectsMockService.getAll(),
-    ]);
-    setDocuments(docs);
-    setProjects(projectList);
-    if (user) setHistory(await aiMockService.listSearchHistory(user.id));
-    setLoading(false);
+    try {
+      if (API_MODE) {
+        const [docs, stats, projectList, entries] = await Promise.all([
+          aiApiService.listRagDocuments(),
+          aiApiService.ragStats(),
+          projectsService.getAll(),
+          aiApiService.listRagHistory(),
+        ]);
+        setDocuments(docs);
+        setApiStats(stats);
+        setProjects(projectList);
+        setHistory(entries);
+        return;
+      }
+      const [docs, projectList] = await Promise.all([
+        aiMockService.listDocuments(),
+        projectsMockService.getAll(),
+      ]);
+      setDocuments(docs);
+      setProjects(projectList);
+      if (user) setHistory(await aiMockService.listSearchHistory(user.id));
+    } catch (error) {
+      if (!API_MODE) throw error;
+      // Aucun repli démo en cas de 401/403 ou d'erreur FastAPI.
+      toast.error(aiErrorMessage(error, 'Chargement de la base documentaire impossible.'));
+      setDocuments([]);
+      setApiStats(null);
+      setHistory([]);
+    } finally {
+      setLoading(false);
+    }
   }, [user]);
 
   useEffect(() => { load(); }, [load]);
 
   // Refresh the simulated pipeline state while documents are being indexed.
+  // FastAPI ne fait pas évoluer le statut côté client : pas de polling en mode API.
   useEffect(() => {
+    if (API_MODE) return;
     const processing = documents.some(d => ['UPLOADED', 'PROCESSING', 'CHUNKING', 'EMBEDDING'].includes(d.status));
     if (!processing) return;
     const timer = setInterval(() => { load(); }, 3000);
@@ -104,6 +144,28 @@ export default function RAG() {
     if (!file || !user) return;
     setUploading(true);
     try {
+      if (API_MODE) {
+        // FastAPI n'a pas d'endpoint binaire : seul le texte est indexable.
+        const isText = /\.txt$/i.test(file.name) || /\.md$/i.test(file.name) || file.type.startsWith('text/');
+        if (!isText) {
+          toast.error('En mode API, seuls les fichiers texte (.txt, .md) peuvent être indexés (aucun extracteur PDF/DOCX).');
+          return;
+        }
+        const content = await file.text();
+        if (content.trim().length < 10) {
+          toast.error('Le document doit contenir au moins 10 caractères pour être indexé.');
+          return;
+        }
+        const doc = await aiApiService.addRagDocument({
+          title: file.name,
+          content,
+          category: 'general',
+          ...(projectId ? { projectId } : {}),
+        });
+        toast.success(`${file.name} indexé par FastAPI (${doc.chunks ?? 0} fragment(s))`);
+        await load();
+        return;
+      }
       await aiMockService.uploadDocument({
         name: file.name,
         type: file.type || 'application/pdf',
@@ -112,8 +174,10 @@ export default function RAG() {
       });
       toast.success(`${file.name} importé — indexation locale simulée en cours`);
       await load();
-    } catch {
-      toast.error('Erreur lors de l\'import du document');
+    } catch (error) {
+      toast.error(API_MODE
+        ? aiErrorMessage(error, 'Indexation FastAPI impossible.')
+        : 'Erreur lors de l\'import du document');
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -121,17 +185,34 @@ export default function RAG() {
   };
 
   const handleDelete = async (id: string, name: string) => {
-    await aiMockService.deleteDocument(id);
-    toast.success(`${name} supprimé`);
-    await load();
+    try {
+      if (API_MODE) await aiApiService.deleteRagDocument(id);
+      else await aiMockService.deleteDocument(id);
+      toast.success(`${name} supprimé`);
+      await load();
+    } catch (error) {
+      if (!API_MODE) throw error;
+      toast.error(aiErrorMessage(error, 'Suppression impossible.'));
+    }
   };
 
   const handleSearch = async () => {
     if (!searchQuery.trim()) return;
     setSearching(true);
     try {
+      if (API_MODE) {
+        const searchResponse = await aiApiService.searchRag({
+          query: searchQuery,
+          topK,
+          ...(projectId ? { projectId } : {}),
+        });
+        setResponse(searchResponse);
+        setHistory(await aiApiService.listRagHistory());
+        return;
+      }
       const filters: RagFilters = {
-        categories, sourceTypes, projectIds: projectId ? [projectId] : [],
+        categories: categories as RagCategory[], sourceTypes: sourceTypes as RagSourceType[],
+        projectIds: projectId ? [projectId] : [],
         ...(from ? { from } : {}), ...(to ? { to } : {}),
       };
       const searchResponse = await aiMockService.searchKnowledge({
@@ -140,13 +221,19 @@ export default function RAG() {
       setResponse(searchResponse);
       if (user) setHistory(await aiMockService.listSearchHistory(user.id));
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Recherche impossible');
+      toast.error(API_MODE
+        ? aiErrorMessage(error, 'Recherche FastAPI impossible.')
+        : error instanceof Error ? error.message : 'Recherche impossible');
     } finally {
       setSearching(false);
     }
   };
 
   const clearHistory = async () => {
+    if (API_MODE) {
+      toast.info('L\'historique est conservé par FastAPI : aucun endpoint ne permet de l\'effacer.');
+      return;
+    }
     if (!user) return;
     await aiMockService.clearSearchHistory(user.id);
     setHistory([]);
@@ -161,11 +248,19 @@ export default function RAG() {
     <DashboardLayout>
       <PageHeader
         title="Document Intelligence (RAG)"
-        subtitle="Recherche lexicale simulée dans une base documentaire locale — aucun moteur vectoriel"
+        subtitle={API_MODE
+          ? 'Corpus et recherche lexicale servis par FastAPI — aucun moteur vectoriel'
+          : 'Recherche lexicale simulée dans une base documentaire locale — aucun moteur vectoriel'}
         icon={<FileSearch className="w-5 h-5" />}
         actions={
           <>
-            <input ref={fileInputRef} type="file" accept=".pdf,.docx,.txt" onChange={handleUpload} className="hidden" />
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept={API_MODE ? '.txt,.md,text/plain' : '.pdf,.docx,.txt'}
+              onChange={handleUpload}
+              className="hidden"
+            />
             <button
               onClick={() => fileInputRef.current?.click()}
               disabled={uploading}
@@ -181,8 +276,18 @@ export default function RAG() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
         <StatCard title="Documents" value={documents.length} icon={<FileText className="w-5 h-5" />} color="primary" />
         <StatCard title="Indexés" value={indexedCount} icon={<Database className="w-5 h-5" />} color="blue" />
-        <StatCard title="Fragments simulés" value={totalChunks.toLocaleString('fr-FR')} icon={<FileSearch className="w-5 h-5" />} color="cyan" />
-        <StatCard title="Passages du corpus" value={passages.length} icon={<Database className="w-5 h-5" />} color="purple" />
+        <StatCard
+          title={API_MODE ? 'Fragments indexés (API)' : 'Fragments simulés'}
+          value={API_MODE ? (apiStats?.chunks ?? 0).toLocaleString('fr-FR') : totalChunks.toLocaleString('fr-FR')}
+          icon={<FileSearch className="w-5 h-5" />}
+          color="cyan"
+        />
+        <StatCard
+          title={API_MODE ? 'Recherches (API)' : 'Passages du corpus'}
+          value={API_MODE ? (apiStats?.searches ?? 0).toLocaleString('fr-FR') : passages.length}
+          icon={<Database className="w-5 h-5" />}
+          color="purple"
+        />
       </div>
 
       <div className="flex items-center gap-1 mb-5 glass-card p-1 w-fit rounded-xl">
@@ -206,7 +311,14 @@ export default function RAG() {
           {loading ? (
             Array.from({ length: 4 }).map((_, i) => <div key={i} className="glass-card h-16 animate-pulse" />)
           ) : documents.length === 0 ? (
-            <EmptyState icon={<FileText className="w-8 h-8" />} title="Aucun document importé" description="Importez vos documents pour activer la recherche locale simulée." action={<button onClick={() => fileInputRef.current?.click()} className="px-4 py-2 rounded-xl bg-primary text-primary-foreground text-sm">Importer</button>} />
+            <EmptyState
+              icon={<FileText className="w-8 h-8" />}
+              title="Aucun document importé"
+              description={API_MODE
+                ? 'Importez un fichier texte pour l’indexer via FastAPI.'
+                : 'Importez vos documents pour activer la recherche locale simulée.'}
+              action={<button onClick={() => fileInputRef.current?.click()} className="px-4 py-2 rounded-xl bg-primary text-primary-foreground text-sm">Importer</button>}
+            />
           ) : (
             documents.map(doc => (
               <div key={doc.id} className="glass-card p-4 flex items-center gap-3">
@@ -233,7 +345,9 @@ export default function RAG() {
             ))
           )}
           <p className="text-[11px] text-muted-foreground px-1">
-            Le corpus de démonstration contient {passages.length} passages répartis sur {stats.documents} documents. L'indexation affichée est une simulation locale déterministe.
+            {API_MODE
+              ? `Corpus FastAPI : ${documents.length} document(s), ${apiStats?.chunks ?? 0} fragment(s). L'indexation est une simulation lexicale déterministe.`
+              : `Le corpus de démonstration contient ${passages.length} passages répartis sur ${demoStats?.documents ?? 0} documents. L'indexation affichée est une simulation locale déterministe.`}
           </p>
         </div>
       )}
@@ -262,31 +376,35 @@ export default function RAG() {
               </button>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <div>
-                <p className="text-[10px] uppercase tracking-wide text-muted-foreground mb-1">Catégories</p>
-                <div className="flex flex-wrap gap-1">
-                  {(Object.entries(categoryLabels) as Array<[RagCategory, string]>).map(([key, label]) => (
-                    <button key={key} onClick={() => setCategories(prev => toggle(prev, key))}
-                      className={cn('text-[10px] px-2 py-1 rounded-full border transition-colors',
-                        categories.includes(key) ? 'bg-primary/15 border-primary/30 text-primary' : 'border-border text-muted-foreground hover:text-foreground')}>
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div>
-                <p className="text-[10px] uppercase tracking-wide text-muted-foreground mb-1">Type de source</p>
-                <div className="flex flex-wrap gap-1">
-                  {sourceTypeOptions.map(type => (
-                    <button key={type} onClick={() => setSourceTypes(prev => toggle(prev, type as RagSourceType))}
-                      className={cn('text-[10px] px-2 py-1 rounded-full border transition-colors',
-                        sourceTypes.includes(type as RagSourceType) ? 'bg-primary/15 border-primary/30 text-primary' : 'border-border text-muted-foreground hover:text-foreground')}>
-                      {type}
-                    </button>
-                  ))}
-                </div>
-              </div>
+            <div className={cn('grid gap-3', API_MODE ? 'sm:grid-cols-2' : 'sm:grid-cols-2 lg:grid-cols-4')}>
+              {!API_MODE && (
+                <>
+                  <div>
+                    <p className="text-[10px] uppercase tracking-wide text-muted-foreground mb-1">Catégories</p>
+                    <div className="flex flex-wrap gap-1">
+                      {(Object.entries(categoryLabels) as Array<[RagCategory, string]>).map(([key, label]) => (
+                        <button key={key} onClick={() => setCategories(prev => toggle(prev, key))}
+                          className={cn('text-[10px] px-2 py-1 rounded-full border transition-colors',
+                            categories.includes(key) ? 'bg-primary/15 border-primary/30 text-primary' : 'border-border text-muted-foreground hover:text-foreground')}>
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <p className="text-[10px] uppercase tracking-wide text-muted-foreground mb-1">Type de source</p>
+                    <div className="flex flex-wrap gap-1">
+                      {sourceTypeOptions.map(type => (
+                        <button key={type} onClick={() => setSourceTypes(prev => toggle(prev, type as RagSourceType))}
+                          className={cn('text-[10px] px-2 py-1 rounded-full border transition-colors',
+                            sourceTypes.includes(type as RagSourceType) ? 'bg-primary/15 border-primary/30 text-primary' : 'border-border text-muted-foreground hover:text-foreground')}>
+                          {type}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
               <div className="space-y-2">
                 <select value={projectId} onChange={e => setProjectId(e.target.value)}
                   className="w-full h-9 px-2 rounded-xl bg-muted/40 border border-border text-xs">
@@ -296,22 +414,26 @@ export default function RAG() {
                 <input type="number" min={1} max={10} value={topK} onChange={e => setTopK(Math.max(1, Math.min(10, Number(e.target.value))))}
                   className="w-full h-9 px-2 rounded-xl bg-muted/40 border border-border text-xs" title="Nombre de passages" />
               </div>
-              <div className="space-y-2">
-                <input type="date" value={from} onChange={e => setFrom(e.target.value)}
-                  className="w-full h-9 px-2 rounded-xl bg-muted/40 border border-border text-xs" title="Date de début" />
-                <input type="date" value={to} onChange={e => setTo(e.target.value)}
-                  className="w-full h-9 px-2 rounded-xl bg-muted/40 border border-border text-xs" title="Date de fin" />
-              </div>
+              {!API_MODE && (
+                <div className="space-y-2">
+                  <input type="date" value={from} onChange={e => setFrom(e.target.value)}
+                    className="w-full h-9 px-2 rounded-xl bg-muted/40 border border-border text-xs" title="Date de début" />
+                  <input type="date" value={to} onChange={e => setTo(e.target.value)}
+                    className="w-full h-9 px-2 rounded-xl bg-muted/40 border border-border text-xs" title="Date de fin" />
+                </div>
+              )}
             </div>
             <p className="text-xs text-muted-foreground">
-              Moteur : {response?.meta.engine ?? 'scoring lexical local (TF-IDF + couverture + fraîcheur)'} — simulation déterministe, sans embeddings ni service distant.
+              {API_MODE
+                ? `Moteur : ${response?.meta.engine ?? 'FastAPI · simulation-lexicale'} — seuls le projet et le nombre de passages sont transmis à l'API.`
+                : `Moteur : ${response?.meta.engine ?? 'scoring lexical local (TF-IDF + couverture + fraîcheur)'} — simulation déterministe, sans embeddings ni service distant.`}
             </p>
           </div>
 
           {response && (
             <div className="glass-card p-4 space-y-3">
               <div className="flex items-center justify-between gap-3">
-                <h3 className="text-sm font-semibold flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-primary" /> Réponse synthétisée (simulation)</h3>
+                <h3 className="text-sm font-semibold flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-primary" /> {API_MODE ? 'Réponse synthétisée (FastAPI)' : 'Réponse synthétisée (simulation)'}</h3>
                 <span className="text-[10px] text-muted-foreground">
                   {response.results.length} passage(s) · {response.meta.tookMs} ms · {response.meta.filteredOut} filtré(s)
                 </span>
@@ -347,7 +469,7 @@ export default function RAG() {
                   <div className="flex flex-wrap items-center gap-3 mt-2 text-[10px] text-muted-foreground">
                     <span>📄 {r.passage.docName}</span>
                     <span>Page {r.passage.page}</span>
-                    <span>{categoryLabels[r.passage.category]}</span>
+                    <span>{categoryLabels[r.passage.category] ?? r.passage.category}</span>
                     {r.matchedTerms.length > 0 && <span>Termes : {r.matchedTerms.join(', ')}</span>}
                     {r.passage.projectId && <span>{projects.find(p => p.id === r.passage.projectId)?.code ?? r.passage.projectId}</span>}
                   </div>
@@ -363,7 +485,11 @@ export default function RAG() {
           {!response && (
             <div className="glass-card p-6 text-center">
               <Database className="w-10 h-10 text-muted-foreground mx-auto mb-3" />
-              <p className="text-sm text-muted-foreground">Tapez une requête pour interroger le corpus documentaire simulé</p>
+              <p className="text-sm text-muted-foreground">
+                {API_MODE
+                  ? 'Tapez une requête pour interroger le corpus indexé par FastAPI'
+                  : 'Tapez une requête pour interroger le corpus documentaire simulé'}
+              </p>
               <div className="flex flex-wrap justify-center gap-2 mt-4">
                 {['résistance béton', 'sécurité travaux en hauteur', 'procédure coffrage', 'classe d\'exposition XC2'].map(q => (
                   <button key={q} onClick={() => setSearchQuery(q)} className="text-xs px-3 py-1.5 rounded-full border border-border hover:border-primary/30 text-muted-foreground hover:text-foreground">{q}</button>
@@ -375,7 +501,7 @@ export default function RAG() {
           <div className="glass-card p-4">
             <div className="flex items-center justify-between mb-2">
               <h3 className="text-xs font-semibold flex items-center gap-2"><History className="w-3.5 h-3.5" /> Historique des recherches ({history.length})</h3>
-              {history.length > 0 && <button onClick={clearHistory} className="text-[10px] text-muted-foreground hover:text-destructive flex items-center gap-1"><Trash2 className="w-3 h-3" /> Effacer</button>}
+              {!API_MODE && history.length > 0 && <button onClick={clearHistory} className="text-[10px] text-muted-foreground hover:text-destructive flex items-center gap-1"><Trash2 className="w-3 h-3" /> Effacer</button>}
             </div>
             {history.length === 0 ? (
               <p className="text-[11px] text-muted-foreground">Aucune recherche enregistrée pour votre profil.</p>

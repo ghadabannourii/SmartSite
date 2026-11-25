@@ -18,6 +18,8 @@ import type { Notification } from '@/types';
 
 export type { NotificationListParams } from './api/notifications.api-service';
 
+type NotificationDraft = Omit<Notification, 'id' | 'read' | 'createdAt'>;
+
 export const notificationsService = {
   list: (userId: string, unreadOnly = false): Promise<Notification[]> =>
     isApiMode()
@@ -53,6 +55,12 @@ export const notificationsService = {
     isApiMode()
       ? notificationsApiService.deleteAll()
       : notificationsMockService.deleteAll(userId),
+
+  /** API mode requires notifications.manage; demo keeps the local push. */
+  push: (payload: NotificationDraft): Promise<Notification> =>
+    isApiMode()
+      ? notificationsApiService.create(payload)
+      : notificationsMockService.push(payload),
 
   /** Real preferences in API mode, demo localStorage otherwise. */
   getPreferences: (userId: string): Promise<UserPreferences> =>

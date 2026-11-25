@@ -9,11 +9,12 @@ import { StatusBadge } from '@/components/common/StatusBadge';
 import { PageSkeleton } from '@/components/common/LoadingSkeleton';
 import { useAuthStore } from '@/stores/auth-store';
 import { usePermission } from '@/hooks/usePermission';
-import { reportsMockService } from '@/services/mock/reports.mock-service';
+import { isApiMode } from '@/lib/auth-config';
+import { reportsService } from '@/services/reports.service';
 import { projectsService } from '@/services/projects.service';
 import { notificationsService } from '@/services/notifications.service';
 import { planningService } from '@/services/planning.service';
-import { auditMockService } from '@/services/mock/audit.mock-service';
+import { auditService } from '@/services/audit.service';
 import { aiMockService } from '@/services/mock/ai.mock-service';
 import type { AIPrediction, Project, Notification } from '@/types';
 
@@ -47,7 +48,7 @@ export default function Dashboard() {
   const canAudit = usePermission('audit.read');
   const canNotifications = usePermission('notifications.read');
   const [loading, setLoading] = useState(true);
-  const [stats, setStats] = useState<Awaited<ReturnType<typeof reportsMockService.getDashboardStats>> | null>(null);
+  const [stats, setStats] = useState<Awaited<ReturnType<typeof reportsService.getDashboardStats>> | null>(null);
   const [progressData, setProgressData] = useState<Array<{ month: string; planned: number; actual: number }>>([]);
   const [statusDist, setStatusDist] = useState<Array<{ name: string; value: number; color: string }>>([]);
   const [recentProjects, setRecentProjects] = useState<Project[]>([]);
@@ -76,14 +77,14 @@ export default function Dashboard() {
   useEffect(() => {
     const lastWeek = new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10);
     Promise.all([
-      reportsMockService.getDashboardStats(),
-      reportsMockService.getMonthlyProgressData(),
-      reportsMockService.getProjectStatusDistribution(),
+      reportsService.getDashboardStats(),
+      reportsService.getMonthlyProgressData(),
+      reportsService.getProjectStatusDistribution(),
       projectsService.getAll(),
       user ? notificationsService.list(user.id) : Promise.resolve([] as Notification[]),
       planningService.getStats(),
-      auditMockService.list({ from: lastWeek, pageSize: 1 }),
-      aiMockService.getPredictions(),
+      auditService.list({ from: lastWeek, pageSize: 1 }),
+      isApiMode() ? Promise.resolve([] as AIPrediction[]) : aiMockService.getPredictions(),
     ]).then(([s, prog, dist, projects, notifs, tasks, audit, preds]) => {
       setStats(s);
       setProgressData(prog);
@@ -96,6 +97,40 @@ export default function Dashboard() {
       setTaskStats(tasks);
       setAuditEvents(audit.total);
       setPredictions(preds);
+      setLoading(false);
+    }).catch(() => {
+      setStats({
+        projStats: {
+          total: 0, active: 0, planning: 0, completed: 0, onHold: 0,
+          avgProgress: 0, totalBudget: 0, totalSpent: 0,
+          statusCounts: {
+            planning: 0, active: 0, 'on-track': 0, 'at-risk': 0,
+            delayed: 0, completed: 0, archived: 0,
+          },
+        },
+        matStats: {
+          totalItems: 0, totalValue: 0, availableValue: 0,
+          lowStockCount: 0, criticalCount: 0, outOfStockCount: 0,
+        },
+        incStats: {
+          total: 0, open: 0, critical: 0, investigating: 0,
+          resolved: 0, totalInjuries: 0, overdue: 0,
+        },
+        empStats: { total: 0, available: 0, assigned: 0, onLeave: 0, teams: 0 },
+        poStats: {
+          totalOrders: 0, pendingApproval: 0, totalValue: 0,
+          delivered: 0, partiallyDelivered: 0,
+        },
+      });
+      setProgressData([]);
+      setStatusDist([]);
+      setAllProjects([]);
+      setRecentProjects([]);
+      setRecentNotifs([]);
+      setUnreadCount(0);
+      setTaskStats(null);
+      setAuditEvents(0);
+      setPredictions([]);
       setLoading(false);
     });
   }, [user]);
@@ -150,7 +185,7 @@ export default function Dashboard() {
     roleKpis.push({
       title: 'Événements audit (7 j)',
       value: auditEvents,
-      subtitle: 'Journal local de démonstration',
+      subtitle: isApiMode() ? 'Journal d’audit réel' : 'Journal local de démonstration',
       icon: <ClipboardList className="w-5 h-5" />,
       color: 'purple',
     });

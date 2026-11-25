@@ -9,9 +9,9 @@ import { StatusBadge } from '@/components/common/StatusBadge';
 import { PageSkeleton } from '@/components/common/LoadingSkeleton';
 import { Can } from '@/components/common/PermissionGate';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { isSupplierEligible, supplierBlockReason, suppliersMockService } from '@/services/mock/suppliers.mock-service';
-import type { SupplierPerformance, SupplierWorkflowStatus } from '@/services/mock/suppliers.mock-service';
-import { procurementMockService } from '@/services/mock/procurement.mock-service';
+import { isSupplierEligible, supplierBlockReason, suppliersService } from '@/services/suppliers.service';
+import type { SupplierPerformance, SupplierWorkflowStatus } from '@/services/suppliers.service';
+import { procurementService } from '@/services/procurement.service';
 import { Field, TextArea } from '@/components/common/FormFields';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import SupplierForm from './SupplierForm';
@@ -58,17 +58,25 @@ export default function SupplierDetail() {
     if (!id) return;
     let active = true;
     setLoading(true);
-    suppliersMockService.getById(id).then(async s => {
+    void suppliersService.getById(id).then(async s => {
       if (!active) return;
       setSupplier(s);
       if (!s) { setLoading(false); return; }
       const [perfRows, poResult] = await Promise.all([
-        suppliersMockService.performance([s.id]),
-        procurementMockService.listPOs({ supplierId: s.id, pageSize: 50 }),
+        suppliersService.performance([s.id]).catch(() => [] as SupplierPerformance[]),
+        procurementService.listPOs({ supplierId: s.id, pageSize: 50 }).catch(() => ({
+          data: [] as PurchaseOrder[], total: 0, page: 1, pageSize: 50, totalPages: 0,
+        })),
       ]);
       if (!active) return;
       setPerf(perfRows[0] ?? null);
       setOrders(poResult.data);
+      setLoading(false);
+    }).catch(() => {
+      if (!active) return;
+      setSupplier(null);
+      setPerf(null);
+      setOrders([]);
       setLoading(false);
     });
     return () => { active = false; };
@@ -81,7 +89,7 @@ export default function SupplierDetail() {
       return;
     }
     try {
-      const saved = await suppliersMockService.setStatus(supplier.id, STATUS_TARGET[statusAction], statusReason.trim() || undefined);
+      const saved = await suppliersService.setStatus(supplier.id, STATUS_TARGET[statusAction], statusReason.trim() || undefined);
       toast.success(`${saved.name} : ${STATUS_LABEL[statusAction].toLowerCase()} enregistré`);
       setStatusAction(null);
       setStatusReason('');

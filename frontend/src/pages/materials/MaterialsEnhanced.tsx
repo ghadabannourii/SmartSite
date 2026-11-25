@@ -25,7 +25,10 @@ import { Can } from '@/components/common/PermissionGate';
 import { usePermission } from '@/hooks/usePermission';
 import { EmptyState } from '@/components/common/EmptyState';
 import { StatusBadge } from '@/components/common/StatusBadge';
-import { availableStock, materialsMockService, type StockAlert } from '@/services/mock/materials.mock-service';
+import { availableStock, materialsService, type StockAlert } from '@/services/materials.service';
+import { projectsService } from '@/services/projects.service';
+import { suppliersService } from '@/services/suppliers.service';
+import { isApiMode } from '@/lib/auth-config';
 import { MOCK_SUPPLIERS } from '@/mocks/suppliers.mock';
 import { MOCK_WAREHOUSES } from '@/mocks/warehouses.mock';
 import { MOCK_PROJECTS } from '@/mocks/projects.mock';
@@ -33,7 +36,7 @@ import {
   MOCK_MATERIALS_EXTENDED, MOCK_FLOW_LOG, MOCK_SMART_SCORES, MOCK_ML_HISTORY,
   type FlowLogEntry, type SmartScoreData, type MLDataPoint,
 } from '@/mocks/materials-extended.mock';
-import type { Material, MaterialCategory, MaterialUnit, StockMovement } from '@/types';
+import type { Material, MaterialCategory, MaterialUnit, Project, StockMovement, Supplier, Warehouse } from '@/types';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { DeliveryTrackingView } from './components/DeliveryTrackingView';
@@ -41,6 +44,8 @@ import { DeliveryDashboard } from './components/DeliveryDashboard';
 import { NewOrderDialog } from './components/NewOrderDialog';
 
 // ── Constants ──────────────────────────────────────────────
+const API_MODE = isApiMode();
+
 const CAT_LABELS: Record<MaterialCategory, string> = {
   concrete: 'Béton', steel: 'Acier', wood: 'Bois', electrical: 'Électricité',
   plumbing: 'Plomberie', finishing: 'Finitions', equipment: 'Équipement',
@@ -68,6 +73,38 @@ const STATUS_CLS: Record<StockStatus, string> = {
   out: 'bg-destructive/10 text-destructive border-destructive/20',
 };
 
+/** Demo keeps the static mock references; API mode loads real reference data. */
+function useReferenceData() {
+  const [suppliers, setSuppliers] = useState<Supplier[]>(API_MODE ? [] : MOCK_SUPPLIERS);
+  const [warehouses, setWarehouses] = useState<Warehouse[]>(API_MODE ? [] : MOCK_WAREHOUSES);
+  const [projects, setProjects] = useState<Project[]>(API_MODE ? [] : MOCK_PROJECTS);
+
+  useEffect(() => {
+    if (!API_MODE) return;
+    let active = true;
+    void Promise.all([
+      suppliersService.getAll().catch(() => [] as Supplier[]),
+      materialsService.listWarehouses().catch(() => [] as Warehouse[]),
+      projectsService.getAll().catch(() => [] as Project[]),
+    ])
+      .then(([nextSuppliers, nextWarehouses, nextProjects]) => {
+        if (!active) return;
+        setSuppliers(nextSuppliers);
+        setWarehouses(nextWarehouses);
+        setProjects(nextProjects);
+      })
+      .catch(() => {
+        if (!active) return;
+        setSuppliers([]);
+        setWarehouses([]);
+        setProjects([]);
+      });
+    return () => { active = false; };
+  }, []);
+
+  return { suppliers, warehouses, projects };
+}
+
 // ── Stock bar ───────────────────────────────────────────────
 function StockBar({ current, min, max }: { current: number; min: number; max: number }) {
   if (min === 0) return <span className="text-sm text-muted-foreground">{current}</span>;
@@ -94,17 +131,22 @@ function StockBadge({ m }: { m: Material }) {
 // ══════════════════════════════════════════════════════════════
 // DETAIL MODAL
 // ══════════════════════════════════════════════════════════════
-function MaterialDetailModal({ m, onClose, onOrder }: { m: Material; onClose: () => void; onOrder: () => void }) {
-  const supplier = MOCK_SUPPLIERS.find(s => s.id === m.supplierId);
-  const warehouse = MOCK_WAREHOUSES.find(w => w.id === m.warehouseId);
-  const project = MOCK_PROJECTS.find(p => p.id === warehouse?.projectId);
+function MaterialDetailModal({ m, suppliers, warehouses, projects, onClose, onOrder }: {
+  m: Material; suppliers: Supplier[]; warehouses: Warehouse[]; projects: Project[];
+  onClose: () => void; onOrder: () => void;
+}) {
+  const supplier = suppliers.find(s => s.id === m.supplierId);
+  const warehouse = warehouses.find(w => w.id === m.warehouseId);
+  const project = projects.find(p => p.id === warehouse?.projectId);
   const s = stockStatus(m);
-  const [aiLoading, setAiLoading] = useState(true);
-  const [weatherLoading, setWeatherLoading] = useState(true);
+  const [aiLoading, setAiLoading] = useState(!API_MODE);
+  const [weatherLoading, setWeatherLoading] = useState(!API_MODE);
 
   useEffect(() => {
-    setTimeout(() => setWeatherLoading(false), 900);
-    setTimeout(() => setAiLoading(false), 1500);
+    if (API_MODE) return;
+    const weatherTimer = setTimeout(() => setWeatherLoading(false), 900);
+    const aiTimer = setTimeout(() => setAiLoading(false), 1500);
+    return () => { clearTimeout(weatherTimer); clearTimeout(aiTimer); };
   }, []);
 
   const daysLeft = s !== 'ok'
@@ -175,7 +217,9 @@ function MaterialDetailModal({ m, onClose, onOrder }: { m: Material; onClose: ()
               <p className="text-sm font-semibold text-foreground">⛅ Météo – {project?.location?.split(',')[0] ?? 'Chantier'}</p>
               <button className="text-muted-foreground hover:text-foreground"><RefreshCw className="w-3.5 h-3.5" /></button>
             </div>
-            {weatherLoading ? (
+            {API_MODE ? (
+              <p className="text-xs text-muted-foreground">Données météo simulées indisponibles en mode API.</p>
+            ) : weatherLoading ? (
               <div className="flex items-center gap-2 text-muted-foreground text-xs">
                 <div className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin" />
                 Chargement météo…
@@ -204,7 +248,9 @@ function MaterialDetailModal({ m, onClose, onOrder }: { m: Material; onClose: ()
               </p>
               <button className="text-muted-foreground hover:text-foreground"><RefreshCw className="w-3.5 h-3.5" /></button>
             </div>
-            {aiLoading ? (
+            {API_MODE ? (
+              <p className="text-xs text-muted-foreground">Prédiction IA simulée indisponible en mode API.</p>
+            ) : aiLoading ? (
               <div className="flex items-center gap-2 text-muted-foreground text-xs">
                 <div className="w-4 h-4 border-2 border-purple-400 border-t-transparent rounded-full animate-spin" />
                 Génération de prédiction…
@@ -258,7 +304,9 @@ function MaterialDetailModal({ m, onClose, onOrder }: { m: Material; onClose: ()
 // ══════════════════════════════════════════════════════════════
 // AUTO ORDERS TAB
 // ══════════════════════════════════════════════════════════════
-function AutoOrdersTab({ materials, onOrder }: { materials: Material[]; onOrder: (m: Material) => void }) {
+function AutoOrdersTab({ materials, suppliers, onOrder }: {
+  materials: Material[]; suppliers: Supplier[]; onOrder: (m: Material) => void;
+}) {
   const urgent = materials.filter(m => ['out', 'critical'].includes(stockStatus(m)));
   const monitor = materials.filter(m => stockStatus(m) === 'low');
 
@@ -317,7 +365,7 @@ function AutoOrdersTab({ materials, onOrder }: { materials: Material[]; onOrder:
           <div className="space-y-2">
             {monitor.map(m => {
               const qty = getRecommendedQty(m);
-              const supplier = MOCK_SUPPLIERS.find(s => s.id === m.supplierId);
+              const supplier = suppliers.find(s => s.id === m.supplierId);
               return (
                 <div key={m.id} className="glass-card p-4 border-l-4 border-yellow-400">
                   <div className="flex items-start justify-between gap-3">
@@ -356,16 +404,18 @@ function AutoOrdersTab({ materials, onOrder }: { materials: Material[]; onOrder:
 // ══════════════════════════════════════════════════════════════
 // CONSUMPTION TAB
 // ══════════════════════════════════════════════════════════════
-function ConsumptionTab({ materials, movements }: { materials: Material[]; movements: StockMovement[] }) {
+function ConsumptionTab({ materials, movements, warehouses, projects }: {
+  materials: Material[]; movements: StockMovement[]; warehouses: Warehouse[]; projects: Project[];
+}) {
   const [siteFilter, setSiteFilter] = useState('');
   const [subTab, setSubTab] = useState<'consumption' | 'history'>('consumption');
 
   const siteMaterials = useMemo(() => {
     const whIds = new Set(
-      MOCK_WAREHOUSES.filter(w => !siteFilter || w.projectId === siteFilter).map(w => w.id)
+      warehouses.filter(w => !siteFilter || w.projectId === siteFilter).map(w => w.id)
     );
     return materials.filter(m => whIds.has(m.warehouseId));
-  }, [materials, siteFilter]);
+  }, [materials, siteFilter, warehouses]);
 
   const outMovements = movements.filter(mv => mv.movementType === 'OUT' || mv.movementType === 'DAMAGE');
   const totalConsumed = outMovements.reduce((s, mv) => s + Math.abs(mv.quantity), 0);
@@ -388,7 +438,8 @@ function ConsumptionTab({ materials, movements }: { materials: Material[]; movem
       reference: mv.reference,
       date: mv.createdAt,
     }));
-    return [...MOCK_FLOW_LOG, ...fromMovements].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    const extra = API_MODE ? [] as FlowLogEntry[] : MOCK_FLOW_LOG;
+    return [...extra, ...fromMovements].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
   }, [movements]);
 
   const totalIn = flowEntries.filter(e => e.type === 'IN').reduce((s, e) => s + Math.abs(e.quantity), 0);
@@ -410,11 +461,11 @@ function ConsumptionTab({ materials, movements }: { materials: Material[]; movem
             className="h-8 px-2 rounded-xl border border-border bg-muted/40 text-sm focus:outline-none focus:ring-1 focus:ring-primary/40"
           >
             <option value="">Tous les sites</option>
-            {MOCK_PROJECTS.filter(p => p.latitude).map(p => <option key={p.id} value={p.id}>{p.name.split('–')[0].trim()}</option>)}
+            {projects.filter(p => p.latitude).map(p => <option key={p.id} value={p.id}>{p.name.split('–')[0].trim()}</option>)}
           </select>
-          <button className="h-8 px-2.5 rounded-xl border border-border text-xs hover:bg-muted/50 flex items-center gap-1"><RefreshCw className="w-3 h-3" />Refresh</button>
-          <button className="h-8 px-2.5 rounded-xl bg-purple-500/10 border border-purple-500/20 text-purple-400 text-xs flex items-center gap-1"><Bot className="w-3 h-3" />AI Report</button>
-          <button className="h-8 px-2.5 rounded-xl bg-primary text-primary-foreground text-xs flex items-center gap-1"><Plus className="w-3 h-3" />Add Material</button>
+          <button disabled={API_MODE} title={API_MODE ? 'Simulation indisponible en mode API' : undefined} className="h-8 px-2.5 rounded-xl border border-border text-xs hover:bg-muted/50 flex items-center gap-1 disabled:opacity-50"><RefreshCw className="w-3 h-3" />Refresh</button>
+          <button disabled={API_MODE} title={API_MODE ? 'Rapport IA simulé indisponible en mode API' : undefined} className="h-8 px-2.5 rounded-xl bg-purple-500/10 border border-purple-500/20 text-purple-400 text-xs flex items-center gap-1 disabled:opacity-50"><Bot className="w-3 h-3" />AI Report</button>
+          <button disabled={API_MODE} title={API_MODE ? 'Formulaire simulé indisponible en mode API' : undefined} className="h-8 px-2.5 rounded-xl bg-primary text-primary-foreground text-xs flex items-center gap-1 disabled:opacity-50"><Plus className="w-3 h-3" />Add Material</button>
         </div>
       </div>
 
@@ -447,7 +498,7 @@ function ConsumptionTab({ materials, movements }: { materials: Material[]; movem
         <div className="glass-card overflow-hidden border border-border">
           <div className="px-4 py-3 border-b border-border flex items-center gap-2">
             <Package className="w-4 h-4 text-primary" />
-            <span className="font-semibold text-sm">Site Materials {siteFilter ? `– ${MOCK_PROJECTS.find(p => p.id === siteFilter)?.name.split('–')[0].trim()}` : '– All'}</span>
+            <span className="font-semibold text-sm">Site Materials {siteFilter ? `– ${projects.find(p => p.id === siteFilter)?.name.split('–')[0].trim()}` : '– All'}</span>
           </div>
           <div className="divide-y divide-border/50">
             {siteMaterials.length === 0
@@ -533,10 +584,26 @@ function ConsumptionTab({ materials, movements }: { materials: Material[]; movem
 // ══════════════════════════════════════════════════════════════
 // ANOMALIES TAB
 // ══════════════════════════════════════════════════════════════
-function AnomaliesTab({ materials }: { materials: Material[] }) {
+function AnomaliesTab({ materials, movements }: { materials: Material[]; movements: StockMovement[] }) {
   const overstock = materials.filter(m => availableStock(m) > m.maximumStock && m.maximumStock > 0);
   const overReserved = materials.filter(m => m.reservedStock > m.currentStock);
-  const unusualRate = MOCK_FLOW_LOG.filter(e => e.type === 'ANOMALY');
+  const unusualRate: FlowLogEntry[] = API_MODE
+    ? movements
+        .filter(mv => mv.movementType === 'DAMAGE')
+        .map(mv => ({
+          id: mv.id,
+          materialId: mv.materialId,
+          type: 'OUT' as const,
+          quantity: mv.quantity,
+          previousStock: mv.previousStock,
+          newStock: mv.newStock,
+          projectId: mv.projectId,
+          userId: mv.userId,
+          reason: mv.reason,
+          reference: mv.reference,
+          date: mv.createdAt,
+        }))
+    : MOCK_FLOW_LOG.filter(e => e.type === 'ANOMALY');
 
   const criticalCount = unusualRate.length + overstock.length;
   const warnCount = overReserved.length;
@@ -606,14 +673,31 @@ function AnomaliesTab({ materials }: { materials: Material[] }) {
 // ══════════════════════════════════════════════════════════════
 // FORECAST TAB
 // ══════════════════════════════════════════════════════════════
-function ForecastTab({ materials }: { materials: Material[] }) {
+function ForecastTab({ materials, movements }: { materials: Material[]; movements: StockMovement[] }) {
   const chartData = useMemo(() => {
+    if (API_MODE) {
+      const acc = new Map<string, number>();
+      movements
+        .filter(mv => mv.movementType === 'OUT' || mv.movementType === 'DAMAGE')
+        .forEach(mv => {
+          const key = mv.createdAt.slice(0, 7);
+          acc.set(key, (acc.get(key) ?? 0) + Math.abs(mv.quantity));
+        });
+      return [...acc.entries()]
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .slice(-6)
+        .map(([month, quantity]) => ({
+          month: new Date(`${month}-01`).toLocaleDateString('fr-FR', { month: 'short' }),
+          prévu: null,
+          réel: quantity,
+        }));
+    }
     return ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Jun'].map((month, i) => ({
       month,
       prévu: Math.round(20000 + Math.sin(i * 0.8) * 8000 + i * 2000),
       réel: i < 3 ? Math.round(18000 + Math.sin(i * 0.8) * 7000 + i * 2200) : null,
     }));
-  }, []);
+  }, [movements]);
 
   const predictions = materials.filter(m => stockStatus(m) !== 'ok').slice(0, 6);
 
@@ -621,16 +705,20 @@ function ForecastTab({ materials }: { materials: Material[] }) {
     <div className="space-y-5">
       <div className="glass-card p-5 border border-border">
         <h3 className="font-semibold text-sm mb-4 flex items-center gap-2 text-foreground"><BarChart3 className="w-4 h-4 text-primary" /> Prévision consommation 6 mois (DT)</h3>
-        <ResponsiveContainer width="100%" height={200}>
-          <BarChart data={chartData} margin={{ left: -20 }}>
-            <CartesianGrid strokeDasharray="3 3" stroke="hsl(220,30%,18%)" vertical={false} />
-            <XAxis dataKey="month" tick={{ fontSize: 10, fill: 'hsl(215,20%,55%)' }} axisLine={false} tickLine={false} />
-            <YAxis tick={{ fontSize: 10, fill: 'hsl(215,20%,55%)' }} axisLine={false} tickLine={false} />
-            <Tooltip contentStyle={{ background: 'hsl(220,40%,10%)', border: '1px solid hsl(220,30%,18%)', borderRadius: 10, fontSize: 11 }} />
-            <Bar dataKey="prévu" fill="hsl(122,39%,49%)" radius={[4, 4, 0, 0]} name="Prévu" opacity={0.3} />
-            <Bar dataKey="réel" fill="hsl(122,39%,49%)" radius={[4, 4, 0, 0]} name="Réel" />
-          </BarChart>
-        </ResponsiveContainer>
+        {API_MODE && chartData.length === 0 ? (
+          <p className="text-sm text-muted-foreground text-center py-12">Aucune consommation réelle disponible.</p>
+        ) : (
+          <ResponsiveContainer width="100%" height={200}>
+            <BarChart data={chartData} margin={{ left: -20 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="hsl(220,30%,18%)" vertical={false} />
+              <XAxis dataKey="month" tick={{ fontSize: 10, fill: 'hsl(215,20%,55%)' }} axisLine={false} tickLine={false} />
+              <YAxis tick={{ fontSize: 10, fill: 'hsl(215,20%,55%)' }} axisLine={false} tickLine={false} />
+              <Tooltip contentStyle={{ background: 'hsl(220,40%,10%)', border: '1px solid hsl(220,30%,18%)', borderRadius: 10, fontSize: 11 }} />
+              <Bar dataKey="prévu" fill="hsl(122,39%,49%)" radius={[4, 4, 0, 0]} name="Prévu" opacity={0.3} />
+              <Bar dataKey="réel" fill="hsl(122,39%,49%)" radius={[4, 4, 0, 0]} name="Réel" />
+            </BarChart>
+          </ResponsiveContainer>
+        )}
         <div className="flex gap-4 mt-2">
           <div className="flex items-center gap-1.5 text-xs text-muted-foreground"><span className="w-3 h-0.5 rounded bg-primary/30 inline-block" />Prévu</div>
           <div className="flex items-center gap-1.5 text-xs text-muted-foreground"><span className="w-3 h-0.5 rounded bg-primary inline-block" />Réel</div>
@@ -684,7 +772,8 @@ function FlowLogTab({ materials, movements }: { materials: Material[]; movements
       reference: mv.reference,
       date: mv.createdAt,
     }));
-    return [...MOCK_FLOW_LOG, ...fromMov].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    const extra = API_MODE ? [] as FlowLogEntry[] : MOCK_FLOW_LOG;
+    return [...extra, ...fromMov].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
   }, [movements]);
 
   const filtered = allEntries.filter(e => {
@@ -788,7 +877,7 @@ function FlowLogTab({ materials, movements }: { materials: Material[]; movements
 // SMART SCORE TAB
 // ══════════════════════════════════════════════════════════════
 function SmartScoreTab({ materials }: { materials: Material[] }) {
-  const scores = MOCK_SMART_SCORES;
+  const scores = API_MODE ? [] as SmartScoreData[] : MOCK_SMART_SCORES;
 
   const radarData = (score: SmartScoreData) => [
     { name: 'Efficacité', value: score.efficiency },
@@ -810,6 +899,10 @@ function SmartScoreTab({ materials }: { materials: Material[] }) {
         </div>
         <p className="text-xs text-muted-foreground">Score composite basé sur efficacité, rotation de stock, gaspillage et performance fournisseur.</p>
       </div>
+
+      {scores.length === 0 ? (
+        <EmptyState icon={<Star className="w-8 h-8" />} title="Scores indisponibles en mode API" description="Aucune donnée de score simulée n'est utilisée avec le backend réel." />
+      ) : null}
 
       <div className="grid sm:grid-cols-2 gap-3">
         {scores.map(score => {
@@ -860,7 +953,17 @@ function SmartScoreTab({ materials }: { materials: Material[] }) {
 // ══════════════════════════════════════════════════════════════
 // ML TRAINING TAB (TensorFlow.js simulation)
 // ══════════════════════════════════════════════════════════════
-function MLTrainingTab({ materials }: { materials: Material[] }) {
+function MLTrainingTab(props: { materials: Material[] }) {
+  return API_MODE ? (
+    <EmptyState
+      icon={<Cpu className="w-8 h-8" />}
+      title="Entraînement ML indisponible en mode API"
+      description="Le jeu de données et la simulation TensorFlow.js ne sont pas utilisés avec le backend réel."
+    />
+  ) : <DemoMLTrainingTab {...props} />;
+}
+
+function DemoMLTrainingTab({ materials }: { materials: Material[] }) {
   const [selectedMat, setSelectedMat] = useState(materials.find(m => m.id === 'm6')?.id ?? materials[0]?.id ?? '');
   const [phase, setPhase] = useState<'idle' | 'loading' | 'training' | 'done'>('idle');
   const [progress, setProgress] = useState(0);
@@ -1034,25 +1137,37 @@ export default function MaterialsEnhanced() {
   const [orderMat, setOrderMat] = useState<Material | null>(null);
   const [activeOrderId, setActiveOrderId] = useState<string | null>(null);
   const [showDashboard, setShowDashboard] = useState(false);
+  const [apiOrderNotice, setApiOrderNotice] = useState<string | null>(null);
+  const { suppliers, warehouses, projects } = useReferenceData();
 
   const load = useCallback(async () => {
     setLoading(true);
-    const [serviceMats, movs, stockAlerts] = await Promise.all([
-      materialsMockService.getAll(),
-      materialsMockService.getMovements(),
-      materialsMockService.listAlerts(),
-    ]);
-    const extendedById = new Map(MOCK_MATERIALS_EXTENDED.map(m => [m.id, m]));
-    // Service wins on every canonical field (stock, reservations, prices…).
-    const merged = serviceMats.map(srv => ({ ...(extendedById.get(srv.id) ?? {}), ...srv }));
-    // The mock catalogue only enriches service records: a deleted material must stay deleted.
-    setMaterials(merged);
-    setMovements(movs);
-    setAlerts(stockAlerts);
-    setLoading(false);
+    try {
+      const [serviceMats, movs, stockAlerts] = await Promise.all([
+        materialsService.getAll(),
+        materialsService.getMovements(),
+        materialsService.listAlerts(),
+      ]);
+      // Demo-only extended fields must never leak into API rows.
+      const extendedById = API_MODE
+        ? new Map<string, Material>()
+        : new Map(MOCK_MATERIALS_EXTENDED.map(m => [m.id, m]));
+      // Service wins on every canonical field (stock, reservations, prices…).
+      const merged = serviceMats.map(srv => ({ ...(extendedById.get(srv.id) ?? {}), ...srv }));
+      // The mock catalogue only enriches service records: a deleted material must stay deleted.
+      setMaterials(merged);
+      setMovements(movs);
+      setAlerts(stockAlerts);
+    } catch {
+      setMaterials([]);
+      setMovements([]);
+      setAlerts([]);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void load(); }, [load]);
 
   const filtered = useMemo(() => {
     if (!search) return materials;
@@ -1073,10 +1188,10 @@ export default function MaterialsEnhanced() {
     if (!deleteTarget) return;
     if (!canDelete) { toast.error('Suppression de matériau non autorisée'); return; }
     try {
-      await materialsMockService.delete(deleteTarget.id);
+      await materialsService.delete(deleteTarget.id);
       toast.success('Matériau supprimé');
       setDeleteTarget(null);
-      load();
+      void load();
     } catch {
       toast.error('Suppression impossible');
     }
@@ -1095,13 +1210,21 @@ export default function MaterialsEnhanced() {
     { id: 'mlTraining', label: 'ML Training', icon: '🧠', badge: 0 },
   ];
 
-  // Full-screen tracking or order dialog
+  // Full-screen tracking or order dialog (simulation is demo-only)
   if (activeOrderId) {
     return (
       <DashboardLayout>
-        <div style={{ height: 'calc(100vh - 6.5rem)' }}>
-          <DeliveryTrackingView orderId={activeOrderId} onBack={() => setActiveOrderId(null)} />
-        </div>
+        {API_MODE ? (
+          <EmptyState
+            icon={<Truck className="w-8 h-8" />}
+            title="Suivi de livraison indisponible en mode API"
+            description="Le suivi simulé n'est pas utilisé avec le backend réel."
+          />
+        ) : (
+          <div style={{ height: 'calc(100vh - 6.5rem)' }}>
+            <DeliveryTrackingView orderId={activeOrderId} onBack={() => setActiveOrderId(null)} />
+          </div>
+        )}
       </DashboardLayout>
     );
   }
@@ -1116,10 +1239,18 @@ export default function MaterialsEnhanced() {
             <p className="text-sm text-muted-foreground">Real-time tracking, management and AI prediction</p>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
-            <button onClick={() => setShowDashboard(true)} className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-border hover:bg-muted/50 text-sm text-muted-foreground hover:text-foreground transition-colors">
+            <button
+              onClick={() => setShowDashboard(true)} disabled={API_MODE}
+              title={API_MODE ? 'Suivi de livraison simulé indisponible en mode API' : undefined}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-border hover:bg-muted/50 text-sm text-muted-foreground hover:text-foreground transition-colors disabled:opacity-50"
+            >
               <BarChart3 className="w-4 h-4" /> Suivi des livraisons
             </button>
-            <button onClick={() => toast.info('Rapport IA – simulé')} className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-purple-500/10 border border-purple-500/20 text-purple-400 text-sm font-medium hover:bg-purple-500/20 transition-colors">
+            <button
+              onClick={() => toast.info('Rapport IA – simulé')} disabled={API_MODE}
+              title={API_MODE ? 'Rapport IA simulé indisponible en mode API' : undefined}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-purple-500/10 border border-purple-500/20 text-purple-400 text-sm font-medium hover:bg-purple-500/20 transition-colors disabled:opacity-50"
+            >
               <Bot className="w-4 h-4" /> Generate AI Report
             </button>
             {[
@@ -1129,18 +1260,33 @@ export default function MaterialsEnhanced() {
               { label: 'Scan', icon: <Scan className="w-3.5 h-3.5" /> },
               { label: 'Refresh', icon: <RefreshCw className="w-3.5 h-3.5" /> },
             ].map(btn => (
-              <button key={btn.label} onClick={() => toast.info(`${btn.label} – simulé`)} className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-border hover:bg-muted/50 text-sm text-muted-foreground transition-colors">
+              <button
+                key={btn.label} onClick={() => toast.info(`${btn.label} – simulé`)} disabled={API_MODE}
+                title={API_MODE ? `${btn.label} simulé indisponible en mode API` : undefined}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-border hover:bg-muted/50 text-sm text-muted-foreground transition-colors disabled:opacity-50"
+              >
                 {btn.icon} {btn.label}
               </button>
             ))}
             <Can permission="materials.create" disabledHint="Création de matériau non autorisée">
-              <button onClick={() => toast.info('Formulaire nouveau matériau (simulation)')} className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary text-primary-foreground text-sm font-bold hover:bg-primary/90 transition-colors shadow-lg shadow-primary/20">
+              <button
+                onClick={() => toast.info('Formulaire nouveau matériau (simulation)')} disabled={API_MODE}
+                title={API_MODE ? 'Formulaire simulé indisponible en mode API' : undefined}
+                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary text-primary-foreground text-sm font-bold hover:bg-primary/90 transition-colors shadow-lg shadow-primary/20 disabled:opacity-50"
+              >
                 <Plus className="w-4 h-4" /> Add
               </button>
             </Can>
           </div>
         </div>
       </div>
+
+      {apiOrderNotice && (
+        <div className="mb-4 flex items-start justify-between gap-3 p-3 rounded-xl border border-primary/20 bg-primary/5">
+          <p className="text-xs text-foreground">{apiOrderNotice}</p>
+          <button onClick={() => setApiOrderNotice(null)} className="text-muted-foreground hover:text-foreground text-lg leading-none">×</button>
+        </div>
+      )}
 
       {/* ── KPI Cards ─────────────────────────────────── */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 mb-5">
@@ -1200,9 +1346,9 @@ export default function MaterialsEnhanced() {
             <div className="space-y-2">
               {filtered.map(m => {
                 const s = stockStatus(m);
-                const supplier = MOCK_SUPPLIERS.find(sup => sup.id === m.supplierId);
-                const warehouse = MOCK_WAREHOUSES.find(w => w.id === m.warehouseId);
-                const project = MOCK_PROJECTS.find(p => p.id === warehouse?.projectId);
+                const supplier = suppliers.find(sup => sup.id === m.supplierId);
+                const warehouse = warehouses.find(w => w.id === m.warehouseId);
+                const project = projects.find(p => p.id === warehouse?.projectId);
                 const daysLeft = s !== 'ok'
                   ? Math.max(0, Math.round(availableStock(m) / Math.max(1, m.minimumStock / 7)))
                   : null;
@@ -1251,12 +1397,12 @@ export default function MaterialsEnhanced() {
                       <div className="flex items-center gap-1 flex-shrink-0">
                         <button onClick={() => setDetailMat(m)} className="p-2 rounded-lg hover:bg-muted/50 text-muted-foreground hover:text-foreground transition-colors" title="Détail"><Eye className="w-4 h-4" /></button>
                         <Can permission="materials.update" fallback={null}>
-                          <button onClick={() => toast.info('Modifier matériau (simulation)')} className="p-2 rounded-lg hover:bg-muted/50 text-muted-foreground transition-colors" title="Modifier"><Pencil className="w-4 h-4" /></button>
+                          <button onClick={() => toast.info('Modifier matériau (simulation)')} disabled={API_MODE} title={API_MODE ? 'Modification simulée indisponible en mode API' : 'Modifier'} className="p-2 rounded-lg hover:bg-muted/50 text-muted-foreground transition-colors disabled:opacity-50"><Pencil className="w-4 h-4" /></button>
                         </Can>
                         <Can permission="materials.delete" fallback={null}>
                           <button onClick={() => setDeleteTarget(m)} className="p-2 rounded-lg hover:bg-destructive/10 text-destructive transition-colors" title="Supprimer"><Trash2 className="w-4 h-4" /></button>
                         </Can>
-                        <button onClick={() => toast.info('QR Code (simulation)')} className="p-2 rounded-lg hover:bg-muted/50 text-muted-foreground transition-colors" title="QR Code"><QrCode className="w-4 h-4" /></button>
+                        <button onClick={() => toast.info('QR Code (simulation)')} disabled={API_MODE} title={API_MODE ? 'QR Code simulé indisponible en mode API' : 'QR Code'} className="p-2 rounded-lg hover:bg-muted/50 text-muted-foreground transition-colors disabled:opacity-50"><QrCode className="w-4 h-4" /></button>
                         <Can permission="orders.create" fallback={null}>
                           {s === 'out' && (
                             <button onClick={() => setOrderMat(m)} className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-destructive text-destructive-foreground text-xs font-bold hover:bg-destructive/90 transition-colors">
@@ -1299,7 +1445,7 @@ export default function MaterialsEnhanced() {
               </div>
             )}
           </div>
-          <AutoOrdersTab materials={materials} onOrder={setOrderMat} />
+          <AutoOrdersTab materials={materials} suppliers={suppliers} onOrder={setOrderMat} />
         </div>
       )}
 
@@ -1325,10 +1471,10 @@ export default function MaterialsEnhanced() {
         </div>
       )}
 
-      {activeTab === 'autoOrders' && <AutoOrdersTab materials={materials} onOrder={setOrderMat} />}
-      {activeTab === 'consumption' && <ConsumptionTab materials={materials} movements={movements} />}
-      {activeTab === 'anomalies' && <AnomaliesTab materials={materials} />}
-      {activeTab === 'forecast' && <ForecastTab materials={materials} />}
+      {activeTab === 'autoOrders' && <AutoOrdersTab materials={materials} suppliers={suppliers} onOrder={setOrderMat} />}
+      {activeTab === 'consumption' && <ConsumptionTab materials={materials} movements={movements} warehouses={warehouses} projects={projects} />}
+      {activeTab === 'anomalies' && <AnomaliesTab materials={materials} movements={movements} />}
+      {activeTab === 'forecast' && <ForecastTab materials={materials} movements={movements} />}
       {activeTab === 'flowLog' && <FlowLogTab materials={materials} movements={movements} />}
       {activeTab === 'smartScore' && <SmartScoreTab materials={materials} />}
       {activeTab === 'mlTraining' && <MLTrainingTab materials={materials} />}
@@ -1337,6 +1483,9 @@ export default function MaterialsEnhanced() {
       {detailMat && (
         <MaterialDetailModal
           m={detailMat}
+          suppliers={suppliers}
+          warehouses={warehouses}
+          projects={projects}
           onClose={() => setDetailMat(null)}
           onOrder={() => { setOrderMat(detailMat); setDetailMat(null); }}
         />
@@ -1346,7 +1495,14 @@ export default function MaterialsEnhanced() {
         <NewOrderDialog
           material={orderMat}
           onClose={() => setOrderMat(null)}
-          onOrderCreated={id => { setOrderMat(null); setActiveOrderId(id); }}
+          onOrderCreated={id => {
+            setOrderMat(null);
+            if (API_MODE) {
+              setApiOrderNotice('Commande créée via l’API. Le suivi de livraison simulé est indisponible en mode API.');
+            } else {
+              setActiveOrderId(id);
+            }
+          }}
         />
       )}
 
@@ -1361,12 +1517,18 @@ export default function MaterialsEnhanced() {
       />
 
       {/* ── Delivery Dashboard overlay ────────────────── */}
-      {showDashboard && (
+      {showDashboard && (API_MODE ? (
+        <EmptyState
+          icon={<Truck className="w-8 h-8" />}
+          title="Tableau de bord de livraison indisponible en mode API"
+          description="Les livraisons simulées ne sont pas utilisées avec le backend réel."
+        />
+      ) : (
         <DeliveryDashboard
           onClose={() => setShowDashboard(false)}
           onOpenOrder={id => { setShowDashboard(false); setActiveOrderId(id); }}
         />
-      )}
+      ))}
     </DashboardLayout>
   );
 }
