@@ -1,7 +1,7 @@
 # SmartSite AI — Documentation technique
 
-> Plateforme de pilotage d'entreprise BTP (chantiers, équipes, stocks, achats, QHSE, reporting) augmentée de modules d'aide à la décision par IA **simulée**.
-> Ce document est la référence technique unique du projet : architecture, modules réalisés, sécurité, modèle de données, tests et points clés pour présenter le projet.
+> Plateforme web de pilotage d'entreprise BTP (chantiers, équipes, stocks, achats, QHSE, reporting) augmentée de modules d'aide à la décision par IA **simulée déterministe**.
+> Ce document présente l'architecture, les modules développés, la sécurité, le modèle de données et les choix techniques du projet.
 
 ---
 
@@ -18,8 +18,7 @@
 - [9. Modèle de données et API](#9-modèle-de-données-et-api)
 - [10. Qualité, tests et CI](#10-qualité-tests-et-ci)
 - [11. Lancement local](#11-lancement-local)
-- [12. Comptes de démonstration](#12-comptes-de-démonstration)
-- [13. Résumé pour entretien](#13-résumé-pour-entretien)
+- [12. Résumé pour entretien](#12-résumé-pour-entretien)
 
 ---
 
@@ -31,11 +30,11 @@ Le projet a été conçu autour de trois objectifs techniques :
 
 - **Centraliser le métier BTP** : un modèle de domaine cohérent (projet, client, employé, stock, demande matériau, commande, livraison, tâche, incident, notification, audit).
 - **Sécuriser l'accès** : contrôle d'accès basé sur les rôles (RBAC) avec permissions granulaires, appliqué côté interface et côté API.
-- **Aider à la décision** : modules IA intégrés (copilot, prédictions, vision, recherche documentaire RAG, tool calling) implémentés en mode **simulation déterministe** (règles explicables, sans modèle externe).
+- **Aider à la décision** : modules IA intégrés (copilot, prédictions, vision, recherche documentaire RAG, tool calling) implémentés en mode **simulation déterministe** (règles explicables, sans dépendance à un service IA externe).
 
-### Périmètre fonctionnel couvert
+### Périmètre fonctionnel
 
-| Domaine | Ce que la plateforme gère |
+| Domaine | Fonctionnalités |
 |---|---|
 | Pilotage | Projets/chantiers, budget, avancement, indicateurs, carte des sites |
 | Référentiels | Clients, employés, équipes, fournisseurs, entrepôts |
@@ -57,9 +56,8 @@ Le dépôt est organisé en **3 composants indépendants** qui partagent le mêm
 flowchart LR
     U[Utilisateur] --> FE[Frontend React SPA\nInterface métier + RBAC UI]
 
-    FE -->|Mode démo : localStorage| LS[(smartsite_*\nDonnées locales)]
-    FE -->|Mode API : HTTP/JWT| BE[Backend NestJS\nAPI REST /api/v1]
-    FE -.->|Préparé, non branché| AIAPI[Service IA FastAPI\n/api/v1]
+    FE -->|HTTP / JWT| BE[Backend NestJS\nAPI REST /api/v1]
+    FE -.->|Intégration prévue| AIAPI[Service IA FastAPI\n/api/v1]
 
     BE --> DB[(MongoDB)]
     BE --> MAIL[Service email\nOTP / notifications]
@@ -70,18 +68,18 @@ flowchart LR
 
 ### Rôle de chaque composant
 
-| Composant | Dossier | Rôle | État |
-|---|---|---|---|
-| Frontend | `frontend/` | SPA React/TypeScript : écrans métier, dashboard, portail client, RBAC côté UI, services mock/API | Fonctionnel. Mode démo par défaut (localStorage) ; un mode API permet de brancher l'authentification et les premiers modules sur NestJS. |
-| Backend | `backend/` | API REST NestJS + MongoDB : authentification, RBAC serveur, modules métier, audit, reporting, fichiers | Fonctionnel, testé, documenté via Swagger. |
-| Service IA | `backend-fastapi/` | Micro-service Python/FastAPI exposant les moteurs IA simulés (prédictions, RAG, vision) | Fonctionnel et testé, non consommé par le frontend. |
+| Composant | Dossier | Rôle |
+|---|---|---|
+| Frontend | `frontend/` | SPA React/TypeScript : écrans métier, dashboard, portail client, contrôle d'accès UI, consommation de l'API. |
+| Backend | `backend/` | API REST NestJS + MongoDB : authentification, RBAC serveur, modules métier, audit, reporting, gestion des fichiers. |
+| Service IA | `backend-fastapi/` | Micro-service Python/FastAPI exposant les moteurs IA simulés (prédictions, RAG, vision) via endpoints REST. |
 
-### Principe de conception
+### Principes de conception
 
 - **Séparation des responsabilités** : UI / API métier / service IA.
 - **Contrat de données cohérent** : mêmes entités métier côté frontend, NestJS et FastAPI.
-- **Frontend résilient** : le mode démo permet de présenter le produit sans dépendance infrastructure ; le mode API active progressivement les appels réels.
-- **Sécurité côté serveur** : le backend NestJS est la frontière d'autorisation réelle (JWT, rôles, permissions, portée des données).
+- **Architecture modulaire** : modules NestJS indépendants par domaine, composants frontend organisés par fonctionnalité.
+- **Sécurité côté serveur** : le backend NestJS constitue la frontière d'autorisation réelle (JWT, rôles, permissions, portée des données).
 
 ---
 
@@ -93,7 +91,7 @@ flowchart LR
 | UI | Tailwind CSS 3, Radix UI / shadcn/ui, lucide-react, thèmes clair/sombre, support RTL |
 | Visualisation | Recharts (graphiques), Leaflet / react-leaflet (cartes), Three.js / @react-three/fiber (scène 3D) |
 | Formulaires & validation | React Hook Form, Zod |
-| État frontend | Zustand (stores persistés : session, permissions, préférences UI) |
+| État frontend | Zustand (stores : session, permissions, préférences UI) |
 | Backend | NestJS 12, TypeScript (ESM), Node.js 22+ |
 | Base de données | MongoDB 7, Mongoose 9 |
 | Sécurité backend | Passport JWT, Argon2id, OTP email, reCAPTCHA v3, Helmet, Throttler, validation DTO |
@@ -114,30 +112,29 @@ SmartSite/
 │   │   ├── pages/            # Écrans métier (dashboard, projets, achats, IA, admin...)
 │   │   ├── components/       # Composants UI réutilisables, layout, cartes, formulaires
 │   │   ├── constants/        # Navigation, catalogue de permissions, registre d'outils IA
-│   │   ├── services/         # Services mock/API (auth, projets, stocks, achats, IA...)
+│   │   ├── services/         # Couche d'accès aux données / services métier
 │   │   ├── stores/           # Zustand : auth, permissions, UI
-│   │   ├── mocks/            # Jeux de données de démonstration
 │   │   ├── hooks/            # Hooks métier (permissions, commandes...)
 │   │   ├── types/            # Modèle de domaine TypeScript
 │   │   └── utils/            # Helpers (périmètre client, utilisateur courant, accès navigation)
 │   └── package.json
 ├── backend/                  # API NestJS
 │   ├── src/
-│   │   ├── modules/          # 26 modules métier/sécurité
+│   │   ├── modules/          # Modules métier et sécurité
 │   │   ├── common/           # Guards, decorators, DTO, filtres, intercepteurs, middleware
 │   │   ├── config/           # Configuration applicative
 │   │   ├── database/         # Connexion MongoDB
-│   │   └── scripts/          # Bootstrap admin / seed de référence
+│   │   └── scripts/          # Scripts d'initialisation (admin / référence)
 │   ├── test/                 # Tests e2e
 │   └── package.json
 ├── backend-fastapi/          # Service IA simulé
 │   ├── app/
 │   │   ├── routers/          # health, predictions, rag, vision
-│   │   ├── services/         # moteurs déterministes
+│   │   ├── services/         # Moteurs déterministes
 │   │   └── schemas.py        # Contrats Pydantic
 │   ├── tests/
 │   └── requirements.txt
-├── docs/                     # Documents d'audit/rapport internes
+├── docs/                     # Documents techniques internes
 └── .github/workflows/ci.yml  # Pipeline CI
 ```
 
@@ -200,7 +197,7 @@ flowchart LR
 - **Demandes matériaux** : création, soumission, approbation/rejet, historique de statut.
 - **Bons de commande** : création depuis un besoin validé, suivi fournisseur/montant/statut.
 - **Livraisons** : réception partielle ou complète, contrôle de conformité, impact sur le stock.
-- **Fournisseurs** : référentiel, fiche, sélection/proximité selon contexte chantier.
+- **Fournisseurs** : référentiel, fiche, sélection selon le contexte chantier.
 
 ### 5.7 Planning et tâches
 
@@ -219,7 +216,7 @@ flowchart LR
 ### 5.9 Notifications
 
 - Notifications métier liées aux événements (stock, achats, tâches, incidents, etc.).
-- Consultation, suivi de lecture.
+- Consultation et suivi de lecture.
 - Ciblage par utilisateur/périmètre.
 
 ### 5.10 Journal d'audit
@@ -230,7 +227,7 @@ flowchart LR
 
 ### 5.11 Administration
 
-- **Gestion des utilisateurs** : création, activation/désactivation, rôle.
+- **Gestion des utilisateurs** : création, activation/désactivation, attribution de rôle.
 - **Gestion des rôles/permissions** : matrice RBAC, dérogations par utilisateur.
 - **Paramètres** : préférences utilisateur/application.
 - **Fichiers** : gestion des ressources/documents associés au contexte métier.
@@ -270,7 +267,7 @@ Permissions effectives = (permissions du rôle ∪ granted) − revoked
 
 - Sidebar filtrée selon les permissions effectives.
 - Routes protégées par rôle et/ou permission.
-- Actions sensibles masquées ou désactivées via garde de permission (`Can` / hooks).
+- Actions sensibles masquées ou désactivées via garde de permission.
 - Vue administration pour piloter la matrice et visualiser l'impact sur la navigation.
 
 ### Application côté backend
@@ -334,13 +331,11 @@ sequenceDiagram
 - **Traçabilité** : journal d'audit des actions sensibles.
 - **Fichiers** : contrôle du type/taille, noms sécurisés, protection contre les chemins malveillants.
 
-> Les mécanismes de démonstration du frontend (comptes seed, raccourcis de rôle, reset local) facilitent la présentation produit mais ne remplacent pas les contrôles serveur.
-
 ---
 
 ## 8. Modules IA (simulation déterministe)
 
-Les fonctionnalités IA sont volontairement présentées comme des **moteurs déterministes explicables**. Elles ne font appel à aucun LLM, aucun service d'IA externe, aucun embedding et aucun modèle de vision entraîné.
+Les fonctionnalités IA sont implémentées comme des **moteurs déterministes explicables**. Elles ne font appel à aucun LLM, aucun service d'IA externe, aucun embedding et aucun modèle de vision entraîné.
 
 ### Vue d'ensemble
 
@@ -351,7 +346,7 @@ flowchart TB
     DOCS[Base documentaire locale] --> RAG[RAG lexical]
     IMG[Image / contexte chantier] --> VIS[Vision simulée]
     C --> TOOLS[Tool Calling]
-    TOOLS --> SVC[Services métier mock/API]
+    TOOLS --> SVC[Services métier]
     P --> UI[Dashboard / écran Prédictions]
     RAG --> UI2[Écran RAG]
     VIS --> UI3[Écran Vision]
@@ -366,28 +361,28 @@ flowchart TB
 
 ### 8.2 Prédictions
 
-- Calcul de scores/indicateurs de risque (retard, dépassement budget, tension stock, alertes QHSE).
-- Résultats recalculés depuis les données métier.
+- Calcul d'indicateurs de risque (retard, dépassement budget, tension stock, alertes QHSE).
+- Résultats recalculés à partir des données métier.
 - Affichage des prédictions sur le dashboard et l'écran dédié avec niveau de confiance.
 
 ### 8.3 RAG documentaire (lexical)
 
 - Recherche documentaire par scoring lexical (tokenisation, pondération, similarité).
-- Corpus documentaire local indexé côté frontend/service IA.
+- Corpus documentaire indexé et interrogé via une interface dédiée.
 - Réponses sourcées à partir des extraits les plus pertinents.
 - Le service FastAPI expose la même logique via API (`/api/v1/rag/query`, indexation, reset).
 
 ### 8.4 Vision simulée
 
 - Analyse d'image basée sur des règles/scénarios de détection (EPI, zone de risque, situation chantier).
-- Retourne des constats structurés (type, sévérité, confiance, recommandation).
-- Aucune inférence vision réelle : comportement reproductible pour la démo.
+- Retour structuré (type, sévérité, confiance, recommandation).
+- Comportement reproductible, adapté à la validation fonctionnelle et aux tests.
 
 ### 8.5 Tool Calling
 
 - Registre d'outils IA exposant des actions de lecture et d'écriture contrôlées.
-- Les actions d'écriture passent par une logique de confirmation avant exécution.
-- Permet de relier l'assistant aux services métier (ex. consultation, création/mise à jour ciblée selon le registre).
+- Les actions d'écriture passent par une confirmation avant exécution.
+- Permet de relier l'assistant aux services métier (consultation, création/mise à jour ciblée selon le registre).
 
 ---
 
@@ -414,7 +409,7 @@ flowchart TB
 - Suppression logique pour les ressources métier.
 - Mouvements de stock et audit conservés comme traces non supprimables via flux standard.
 
-### 9.3 Exemples de domaines exposés
+### 9.3 Domaines API exposés
 
 | Domaine API | Modules backend |
 |---|---|
@@ -437,7 +432,7 @@ Le backend expose une documentation Swagger/OpenAPI (route `/api/docs`) permetta
 
 | Composant | Couverture principale | Commande |
 |---|---|---|
-| Frontend | Permissions, navigation RBAC, rendu des écrans, workflows mock, achats/planning/incidents, IA/reporting | `cd frontend && npm test` |
+| Frontend | Permissions, navigation RBAC, rendu des écrans, workflows métier, achats/planning/incidents, IA/reporting | `cd frontend && npm test` |
 | Backend | Services unitaires, règles métier critiques, e2e auth/RBAC/métier | `cd backend && npm test` |
 | Backend (couverture) | Rapport de couverture Vitest | `cd backend && npm run test:cov` |
 | FastAPI | Moteurs IA (prédictions, RAG, vision), endpoints, sécurité/quota/erreurs | `cd backend-fastapi && python -m pytest -q` |
@@ -497,7 +492,7 @@ npm run start:dev
 
 API disponible sur `http://localhost:3000/api/v1` (Swagger : `/api/docs`).
 
-Pour initialiser un compte administrateur :
+Initialisation d'un compte administrateur :
 
 ```bash
 npm run bootstrap:admin
@@ -525,42 +520,17 @@ docker compose up -d
 
 ---
 
-## 12. Comptes de démonstration
-
-Les comptes seed du frontend permettent de tester les rôles et les permissions.
-
-| Rôle | Email | Mot de passe |
-|---|---|---|
-| SUPER_ADMIN | `admin@smartsite.tn` | `Demo@2026` |
-| DIRECTOR | `director@smartsite.tn` | `Demo@2026` |
-| PROJECT_MANAGER | `project.manager@smartsite.tn` | `Demo@2026` |
-| SITE_MANAGER | `site.manager@smartsite.tn` | `Demo@2026` |
-| PROCUREMENT_MANAGER | `procurement@smartsite.tn` | `Demo@2026` |
-| QHSE_MANAGER | `qhse@smartsite.tn` | `Demo@2026` |
-| CLIENT | `client@smartsite.tn` | `Demo@2026` |
-
-Scénarios utiles à démontrer :
-
-- **Admin** : matrice de permissions, gestion utilisateurs, audit.
-- **Project Manager** : projets, planning, achats, vue carte.
-- **Site Manager** : tâches, avancement, stock, incidents.
-- **Procurement** : demandes matériaux, commandes, livraisons.
-- **QHSE** : incidents, actions correctives, vision IA.
-- **Client** : portail restreint à ses projets.
-
----
-
-## 13. Résumé pour entretien
+## 12. Résumé pour entretien
 
 ### Pitch court
 
-> SmartSite AI est une plateforme web BTP que j'ai structurée autour de trois couches : un frontend React pour les workflows métier, un backend NestJS/MongoDB pour l'API sécurisée, et un service FastAPI pour des modules d'IA simulée. Le projet couvre la gestion des chantiers, des équipes, du stock, des achats, du planning, des incidents QHSE, avec un RBAC granulaire et un portail client.
+> SmartSite AI est une plateforme web BTP structurée en trois couches : un frontend React pour les workflows métier, un backend NestJS/MongoDB pour l'API sécurisée, et un service FastAPI pour des modules d'IA simulée. Le projet couvre la gestion des chantiers, des équipes, du stock, des achats, du planning, des incidents QHSE, avec un RBAC granulaire et un portail client.
 
 ### Points techniques à mettre en avant
 
 - **Architecture modulaire** : séparation frontend / backend métier / service IA, contrats de données cohérents.
 - **RBAC complet** : 7 rôles, 54 permissions, dérogations par utilisateur, guards côté API, contrôle d'accès côté UI.
-- **Sécurité backend** : JWT access/refresh, OTP email 2FA, Argon2id, throttling, validation DTO, audit.
+- **Sécurité backend** : JWT access/refresh, OTP 2FA, Argon2id, throttling, validation DTO, audit.
 - **Workflow métier** : chaîne d'achat complète (demande → approbation → commande → livraison → stock), gestion des statuts et traçabilité.
 - **Gestion de stock** : mouvements typés (entrée/sortie/transfert/réservation/ajustement), alertes seuil.
 - **Data & dashboard** : KPI, graphiques, cartes Leaflet, reporting agrégé, exports contrôlés.
@@ -575,4 +545,4 @@ Scénarios utiles à démontrer :
 | Comment la sécurité est gérée ? | Authentification JWT + refresh rotatif, OTP 2FA, RBAC permissions/rôles, filtrage par périmètre, validation stricte des entrées, audit des actions sensibles. |
 | Comment le RBAC est appliqué ? | Matrice rôle-permissions + dérogations utilisateur. Côté UI : navigation/actions conditionnées. Côté API : guards JWT/rôle/permission et contrôle de portée des données. |
 | Quel est le module le plus métier ? | Le workflow achats/stocks : demande matériau, validation, commande fournisseur, réception/livraison, mouvement de stock, traçabilité et impact sur les alertes. |
-| Comment tu valides le projet ? | Tests unitaires/e2e, type-check, lint, build, CI multi-jobs. Les règles sensibles (RBAC, auth, workflows) sont couvertes par des tests ciblés. |
+| Comment le projet est validé ? | Tests unitaires/e2e, type-check, lint, build, CI multi-jobs. Les règles sensibles (RBAC, auth, workflows) sont couvertes par des tests ciblés. |
