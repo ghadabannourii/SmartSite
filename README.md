@@ -37,6 +37,9 @@
 ### Achats et approvisionnement
 ![Achats et approvisionnement](docs/screenshots/procurement.png)
 
+### Commande matériel (sélection fournisseur, distance et trajet sur carte)
+![Commande matériel et carte trajet](docs/screenshots/procurement-order-map.png)
+
 ### Prédictions IA
 ![Prédictions IA](docs/screenshots/ai-predictions.png)
 
