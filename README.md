@@ -69,13 +69,13 @@ Le système est organisé en **3 composants** séparés, partageant le même mod
 
 ```mermaid
 flowchart LR
-    U[Utilisateur\nNavigateur] --> FE[Frontend\nReact + TypeScript\nSPA]
+    U[Utilisateur<br/>Navigateur] --> FE[Frontend<br/>React + TypeScript<br/>SPA]
 
-    FE -->|REST API / JWT| BE[Backend\nNestJS\nAPI /api/v1]
-    FE -.->|Intégration prévue| AI[Service IA\nFastAPI\n/api/v1]
+    FE -->|REST API / JWT| BE[Backend<br/>NestJS<br/>API /api/v1]
+    FE -.->|Intégration prévue| AI[Service IA<br/>FastAPI<br/>/api/v1]
 
     BE --> DB[(MongoDB)]
-    BE --> MAIL[Service Email\nOTP / notifications]
+    BE --> MAIL[Service Email<br/>OTP / notifications]
     BE --> AUD[(Audit Logs)]
 
     AI --> PRED[Moteur Prédictions]
@@ -97,7 +97,7 @@ flowchart LR
 flowchart TB
     subgraph Frontend[Frontend React]
       UI[Pages / Components]
-      STORE[Stores Zustand\nAuth / Permissions / UI]
+      STORE[Stores Zustand<br/>Auth / Permissions / UI]
       SVC[Services d'accès API]
       UI --> STORE
       UI --> SVC
@@ -113,9 +113,9 @@ flowchart TB
     end
 
     subgraph AIService[Service FastAPI]
-      A1[/predictions]
-      A2[/rag]
-      A3[/vision]
+      A1["/predictions"]
+      A2["/rag"]
+      A3["/vision"]
     end
 
     SVC -->|HTTP JWT| AUTH
@@ -302,7 +302,7 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    D[Demande matériau\nDRAFT] --> S[SUBMITTED]
+    D[Demande matériau<br/>DRAFT] --> S[SUBMITTED]
     S --> A[APPROVED]
     S --> R[REJECTED]
     A --> PO[Bon de commande]
@@ -548,12 +548,12 @@ Les modules IA sont implémentés avec des **règles déterministes et explicabl
 
 ```mermaid
 flowchart TB
-    DATA[Données métier\nProjets / Stocks / Incidents / Planning] --> COP[Copilot]
+    DATA[Données métier<br/>Projets / Stocks / Incidents / Planning] --> COP[Copilot]
     DATA --> PRED[Prédictions]
     DOCS[Corpus documentaire] --> RAG[RAG lexical]
     IMG[Image chantier] --> VIS[Vision simulée]
 
-    COP --> TOOLS[Tool Calling\nactions contrôlées]
+    COP --> TOOLS[Tool Calling<br/>actions contrôlées]
     TOOLS --> SERVICES[Services métier]
 
     PRED --> OUT1[Score risque / confiance / recommandation]
