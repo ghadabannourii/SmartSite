@@ -59,6 +59,9 @@ Fournir une plateforme unique permettant de :
 
 ## 2. Aperçu de l'application
 
+### Vue générale
+![SmartSite AI](docs/screenshots/smartsite.png)
+
 ### Tableau de bord (KPI, graphiques, carte des chantiers)
 ![Dashboard SmartSite AI](docs/screenshots/dashboard.png)
 
