@@ -59,29 +59,7 @@ Fournir une plateforme unique permettant de :
 
 ## 2. Aperçu de l'application
 
-### Vue générale
-![SmartSite AI](docs/screenshots/smartsite.png)
-
-### Tableau de bord (KPI, graphiques, carte des chantiers)
-![Dashboard SmartSite AI](docs/screenshots/dashboard.png)
-
-### Gestion des projets
-![Gestion des projets](docs/screenshots/projects.png)
-
-### Gestion des matériaux et du stock
-![Gestion des matériaux](docs/screenshots/materials.png)
-
-### Achats et approvisionnement
-![Achats et approvisionnement](docs/screenshots/procurement.png)
-
-### Commande matériel (sélection fournisseur, distance et trajet sur carte)
-![Commande matériel et carte trajet](docs/screenshots/procurement-order-map.png)
-
-### Prédictions IA
-![Prédictions IA](docs/screenshots/ai-predictions.png)
-
-### Administration RBAC (rôles & permissions)
-![Administration RBAC](docs/screenshots/permissions.png)
+![Page d'accueil SmartSite AI](docs/screenshots/smartsite.png)
 
 ---
 
