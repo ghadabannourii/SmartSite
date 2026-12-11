@@ -7,6 +7,7 @@
 
 ## Sommaire
 
+- [Aperçu](#aperçu)
 - [1. Présentation du projet](#1-présentation-du-projet)
 - [2. Architecture globale](#2-architecture-globale)
 - [3. Stack technique](#3-stack-technique)
@@ -19,6 +20,12 @@
 - [10. Qualité, tests et CI](#10-qualité-tests-et-ci)
 - [11. Lancement local](#11-lancement-local)
 - [12. Résumé pour entretien](#12-résumé-pour-entretien)
+
+---
+
+## Aperçu
+
+![Aperçu SmartSite AI](docs/screenshot.png)
 
 ---
 
