@@ -25,7 +25,23 @@
 
 ## Aperçu
 
-![Aperçu SmartSite AI](docs/screenshot.png)
+### Tableau de bord (KPI, graphiques, carte des chantiers)
+![Dashboard SmartSite AI](docs/screenshots/dashboard.png)
+
+### Gestion des projets
+![Gestion des projets](docs/screenshots/projects.png)
+
+### Gestion des matériaux et du stock
+![Gestion des matériaux](docs/screenshots/materials.png)
+
+### Achats et approvisionnement
+![Achats et approvisionnement](docs/screenshots/procurement.png)
+
+### Prédictions IA
+![Prédictions IA](docs/screenshots/ai-predictions.png)
+
+### Administration RBAC (rôles & permissions)
+![Administration RBAC](docs/screenshots/permissions.png)
 
 ---
 
